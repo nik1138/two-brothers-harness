@@ -390,7 +390,12 @@ test("per-role keys report set/not-set state without printing them", async () =>
     const stub = fakeFetch(() => modelsResponse("senior-model", "junior-model"));
     const report = await runDoctor(
       baseOptions(dir, {
-        config: openaiConfig({ seniorApiKey: seniorKey }),
+        config: openaiConfig({
+          baseUrl: "",
+          seniorBaseUrl: "http://127.0.0.1:9/v1",
+          seniorApiKey: seniorKey,
+          juniorBaseUrl: "http://127.0.0.1:9/v1",
+        }),
         fetchImpl: stub.fetchImpl,
       }),
     );
@@ -420,6 +425,122 @@ test("endpoint falls back to a role base URL when the shared one is empty", asyn
     const headers = stub.calls[0].init.headers as Record<string, string>;
     assert.equal(headers.Authorization, "Bearer sk-role-key");
     assert.equal(requireCheck(report, "endpoint").status, "pass");
+  });
+});
+
+test("doctor never attaches a shared key to a role URL when the shared URL is absent", async () => {
+  await withTempDir(async (dir) => {
+    const secret = "synthetic-doctor-shared-key";
+    const stub = fakeFetch(() => modelsResponse("senior-model", "junior-model"));
+    const report = await runDoctor(
+      baseOptions(dir, {
+        config: openaiConfig({
+          baseUrl: "",
+          apiKey: secret,
+          seniorBaseUrl: "http://127.0.0.1:8/v1",
+          juniorBaseUrl: "http://127.0.0.1:9/v1",
+        }),
+        fetchImpl: stub.fetchImpl,
+      }),
+    );
+    assert.equal(stub.calls.length, 0, "no endpoint is probed with an orphaned shared key");
+    assert.equal(requireCheck(report, "roles").status, "fail");
+    assert.equal(requireCheck(report, "endpoint").status, "fail");
+    assert.match(requireCheck(report, "endpoint").detail ?? "", /shared API key has no base URL/);
+    assert.ok(!JSON.stringify(report).includes(secret));
+  });
+});
+
+test("doctor keeps a cross-origin role URL from borrowing the shared credential", async () => {
+  await withTempDir(async (dir) => {
+    const secret = "synthetic-doctor-shared-key";
+    const stub = fakeFetch(() => modelsResponse("senior-model", "junior-model"));
+    const report = await runDoctor(
+      baseOptions(dir, {
+        config: openaiConfig({
+          baseUrl: "http://127.0.0.1:8/v1",
+          apiKey: secret,
+          seniorBaseUrl: "http://127.0.0.1:9/v1",
+          juniorBaseUrl: "http://127.0.0.1:9/v1",
+        }),
+        fetchImpl: stub.fetchImpl,
+      }),
+    );
+    assert.equal(stub.calls.length, 1);
+    assert.equal(stub.calls[0].url, "http://127.0.0.1:8/v1/models", "only the shared pair is probed");
+    assert.equal((stub.calls[0].init.headers as Record<string, string>).Authorization, `Bearer ${secret}`);
+    assert.equal(requireCheck(report, "roles").status, "fail");
+    assert.match(requireCheck(report, "roles").detail ?? "", /different origin/);
+    assert.ok(!JSON.stringify(report).includes(secret));
+  });
+});
+
+test("doctor refuses malformed endpoint URLs before transport", async () => {
+  await withTempDir(async (dir) => {
+    const stub = fakeFetch(() => modelsResponse("senior-model", "junior-model"));
+    const report = await runDoctor(
+      baseOptions(dir, {
+        config: openaiConfig({ baseUrl: "http:///ambiguous/v1" }),
+        fetchImpl: stub.fetchImpl,
+      }),
+    );
+    assert.equal(stub.calls.length, 0);
+    assert.equal(requireCheck(report, "roles").status, "fail");
+    assert.equal(requireCheck(report, "endpoint").status, "fail");
+    assert.match(requireCheck(report, "endpoint").detail ?? "", /unambiguous/);
+  });
+});
+
+test("doctor disables redirects for authenticated probes but not keyless local probes", async () => {
+  await withTempDir(async (dir) => {
+    const authenticated = fakeFetch(() => modelsResponse("senior-model", "junior-model"));
+    await runDoctor(baseOptions(dir, {
+      config: openaiConfig({ apiKey: "synthetic-doctor-key" }),
+      fetchImpl: authenticated.fetchImpl,
+    }));
+    assert.equal(authenticated.calls[0]?.init.redirect, "error");
+
+    const keyless = fakeFetch(() => modelsResponse("senior-model", "junior-model"));
+    await runDoctor(baseOptions(dir, {
+      config: openaiConfig(),
+      fetchImpl: keyless.fetchImpl,
+    }));
+    assert.equal(keyless.calls[0]?.init.redirect, undefined);
+  });
+});
+
+test("doctor uses Gemini's versioned listing and x-goog-api-key, never Bearer", async () => {
+  await withTempDir(async (dir) => {
+    const secret = "synthetic-doctor-google-key";
+    const stub = fakeFetch(() => jsonResponse({
+      models: [{ name: "models/senior-model" }, { name: "models/junior-model" }],
+    }));
+    const report = await runDoctor(baseOptions(dir, {
+      config: openaiConfig({ kind: "google", baseUrl: "http://127.0.0.1:9", apiKey: secret }),
+      fetchImpl: stub.fetchImpl,
+    }));
+    assert.equal(stub.calls.length, 1);
+    assert.equal(stub.calls[0].url, "http://127.0.0.1:9/v1beta/models?pageSize=1000");
+    const headers = stub.calls[0].init.headers as Record<string, string>;
+    assert.equal(headers["x-goog-api-key"], secret);
+    assert.equal(headers.Authorization, undefined);
+    assert.equal(stub.calls[0].init.redirect, "error");
+    assert.equal(requireCheck(report, "endpoint").status, "pass");
+    assert.ok(!JSON.stringify(report).includes(secret));
+  });
+});
+
+test("doctor does not invent an Anthropic model-listing request", async () => {
+  await withTempDir(async (dir) => {
+    const stub = fakeFetch(() => modelsResponse("never-called"));
+    const report = await runDoctor(baseOptions(dir, {
+      config: openaiConfig({ kind: "anthropic", apiKey: "synthetic-doctor-anthropic-key" }),
+      fetchImpl: stub.fetchImpl,
+    }));
+    assert.equal(stub.calls.length, 0);
+    assert.equal(requireCheck(report, "roles").status, "pass");
+    assert.equal(requireCheck(report, "endpoint").status, "skip");
+    assert.match(requireCheck(report, "endpoint").detail ?? "", /not supported for the anthropic/);
   });
 });
 

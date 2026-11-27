@@ -44,6 +44,7 @@ import {
   type ServerOptions,
 } from "../src/server.ts";
 import type { RunCost } from "../src/runtime.ts";
+import { SettingsStore } from "../src/settings_store.ts";
 import { ASK_USER_TOOL_NAME } from "../src/harness.ts";
 import {
   INTERRUPT_AGENT_TOOL_NAME,
@@ -720,7 +721,12 @@ test("settings: never expose the api key", async () => {
   const srv = await startServer();
   try {
     const res = await api<Record<string, any>>(srv.base, "PUT", "/api/settings", {
-      senior: { provider: "openai", model: "m-senior", api_key: "secret-key" },
+      senior: {
+        provider: "openai",
+        model: "m-senior",
+        base_url: "http://127.0.0.1:1234/v1",
+        api_key: "secret-key",
+      },
       junior: { model: "m-junior" },
     });
     assert.equal(res.status, 200);
@@ -801,6 +807,7 @@ test("settings: subagent route is validated, masked and preserved", async () => 
     const put = await api<Record<string, any>>(srv.base, "PUT", "/api/settings", {
       subagent: {
         provider_ref: "opencode-go",
+        base_url: "https://opencode.ai/inference/go/openai/v1",
         model: "helper-model",
         effort: "HIGH",
         api_key: secret,
@@ -966,6 +973,36 @@ test("settings: env-pinned values win at startup and are never persisted", async
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+    tmp.cleanup();
+  }
+});
+
+test("settings: one-sided shared env pairs refuse startup instead of borrowing a stored half", () => {
+  const tmp = tmpdir("tb-srv-env-pair-");
+  const savedBase = process.env.TWO_BROTHERS_BASE_URL;
+  const savedKey = process.env.TWO_BROTHERS_API_KEY;
+  try {
+    new SettingsStore(path.join(tmp.root, "settings.json")).write({
+      senior: { provider: "openai", model: "m", base_url: "http://stored.example/v1", api_key: "synthetic-stored-key" },
+    });
+    delete process.env.TWO_BROTHERS_BASE_URL;
+    process.env.TWO_BROTHERS_API_KEY = "synthetic-env-only-key";
+    assert.throws(
+      () => createServer({ configFactory: mockConfig(), sessionsDir: tmp.root, webDist: null }),
+      /shared environment base URL and API key must be supplied together/,
+    );
+
+    delete process.env.TWO_BROTHERS_API_KEY;
+    process.env.TWO_BROTHERS_BASE_URL = "http://env-only.example/v1";
+    assert.throws(
+      () => createServer({ configFactory: mockConfig(), sessionsDir: tmp.root, webDist: null }),
+      /shared environment base URL and API key must be supplied together/,
+    );
+  } finally {
+    if (savedBase === undefined) delete process.env.TWO_BROTHERS_BASE_URL;
+    else process.env.TWO_BROTHERS_BASE_URL = savedBase;
+    if (savedKey === undefined) delete process.env.TWO_BROTHERS_API_KEY;
+    else process.env.TWO_BROTHERS_API_KEY = savedKey;
     tmp.cleanup();
   }
 });
@@ -3130,13 +3167,13 @@ test("provider presets: CRUD, masking, duplicate 409, ref clearing", async () =>
     assert.equal((await post(srv.base, "/api/providers", { name: "", base_url: "http://x/v1" })).status, 400);
     assert.equal((await post(srv.base, "/api/providers", { name: "x" })).status, 400);
 
-    // update base_url only — the stored key is kept
+    // A cross-origin URL edit invalidates the stale literal key.
     const updated = await api<Record<string, any>>(srv.base, "PUT", "/api/providers/LocalLLM", {
       base_url: "http://127.0.0.1:4321/v1",
     });
     assert.equal(updated.status, 200);
     assert.equal(updated.body.provider.base_url, "http://127.0.0.1:4321/v1");
-    assert.equal(updated.body.provider.api_key_set, true);
+    assert.equal(updated.body.provider.api_key_set, false);
     // kind/models round-trip through PUT; omitted fields keep stored values
     const meta = await api<Record<string, any>>(srv.base, "PUT", "/api/providers/LocalLLM", {
       kind: "openai-compatible",
@@ -3184,6 +3221,58 @@ test("provider presets: CRUD, masking, duplicate 409, ref clearing", async () =>
     assert.equal(after.senior.provider_ref, null);
     const onDisk = fs.readFileSync(path.join(srv.dir, "settings.json"), "utf-8");
     assert.ok(!onDisk.includes("LocalLLM"));
+  } finally {
+    await srv.close();
+  }
+});
+
+test("provider presets: explicit no-auth survives same-origin edits and blocks seed-key reattachment", async () => {
+  const previous = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-seed-openai-key";
+  const srv = await startServer();
+  try {
+    const cleared = await api<Record<string, any>>(srv.base, "PUT", "/api/providers/openai", {
+      clear_api_key: true,
+    });
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+    assert.equal(cleared.body.provider.api_key_set, false);
+
+    const sameOrigin = await api<Record<string, any>>(srv.base, "PUT", "/api/providers/openai", {
+      base_url: "https://api.openai.com/proxy/v1",
+    });
+    assert.equal(sameOrigin.status, 200, JSON.stringify(sameOrigin.body));
+    assert.equal(sameOrigin.body.provider.api_key_set, false);
+    const stored = srv.handle.state.settingsStore.readProviders().find((preset) => preset.name === "openai");
+    assert.equal(stored?.api_key, "");
+    assert.equal(stored?.api_key_env, undefined);
+    assert.equal(stored?.api_key_cleared, true);
+    const raw = fs.readFileSync(path.join(srv.dir, "settings.json"), "utf-8");
+    assert.ok(!raw.includes("synthetic-seed-openai-key"));
+  } finally {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+    await srv.close();
+  }
+});
+
+test("provider preset and discovery routes reject malformed origins before writing or fetching", async () => {
+  const srv = await startServer();
+  try {
+    const malformed = "http:///ambiguous/v1";
+    const created = await post<Record<string, any>>(srv.base, "/api/providers", {
+      name: "Malformed",
+      base_url: malformed,
+    });
+    assert.equal(created.status, 400);
+    assert.match(String(created.body.detail), /unambiguous/);
+    assert.ok(!fs.existsSync(path.join(srv.dir, "settings.json")));
+
+    const discovered = await post<Record<string, any>>(srv.base, "/api/providers/discover", {
+      base_url: malformed,
+    });
+    assert.equal(discovered.status, 400);
+    assert.match(String(discovered.body.detail), /unambiguous/);
+    assert.ok(!fs.existsSync(path.join(srv.dir, "settings.json")));
   } finally {
     await srv.close();
   }
@@ -3843,8 +3932,8 @@ test("provider model discovery: probes the stored endpoint/key and persists noth
     assert.equal(blankKey.status, 200);
     assert.equal(fake.requests.length, 2);
     assert.equal(fake.requests[1]?.authorization, "Bearer stored-secret");
-    // Trailing slashes do not make it a "different" endpoint: the comparison is
-    // trimmed and slash-normalized, so the stored key still applies.
+    // Paths and trailing slashes do not change the origin, so the stored key
+    // still applies to a same-origin draft.
     const slashVariant = await post<Record<string, any>>(
       srv.base,
       "/api/providers/LocalLLM/discover",
@@ -3853,6 +3942,15 @@ test("provider model discovery: probes the stored endpoint/key and persists noth
     assert.equal(slashVariant.status, 200);
     assert.equal(fake.requests.length, 3);
     assert.equal(fake.requests[2]?.authorization, "Bearer stored-secret");
+    const pathVariant = await post<Record<string, any>>(
+      srv.base,
+      "/api/providers/LocalLLM/discover",
+      { base_url: `${fake.baseUrl}/proxy` },
+    );
+    assert.equal(pathVariant.status, 200);
+    assert.equal(fake.requests.length, 4);
+    assert.equal(fake.requests[3]?.url, "/v1/proxy/models");
+    assert.equal(fake.requests[3]?.authorization, "Bearer stored-secret");
     // Discovery is not Apply: settings are byte-identical and no key is echoed.
     assert.equal(fs.readFileSync(settingsPath, "utf-8"), settingsBefore);
     assert.ok(!JSON.stringify(discovered.body).includes("stored-secret"));
@@ -3868,7 +3966,7 @@ test("provider model discovery: probes the stored endpoint/key and persists noth
   }
 });
 
-test("provider model discovery: a saved key never goes to a different base URL", async () => {
+test("provider model discovery: a saved key never goes to a different endpoint origin", async () => {
   const srv = await startServer();
   const storedEndpoint = await startFakeModelsEndpoint();
   const otherEndpoint = await startFakeModelsEndpoint();
@@ -3887,7 +3985,7 @@ test("provider model discovery: a saved key never goes to a different base URL",
     assert.equal(refused.status, 400);
     assert.equal(
       refused.body.detail,
-      "a typed API key is required when probing a different base URL",
+      "a typed API key is required when probing a different endpoint origin",
     );
     assert.equal(otherEndpoint.requests.length, 0, "the other endpoint is not contacted");
     assert.equal(storedEndpoint.requests.length, 0);
@@ -3914,7 +4012,7 @@ test("provider model discovery: a saved key never goes to a different base URL",
     assert.ok(!JSON.stringify(typed.body).includes("typed-secret"));
 
     // A keyless preset has no stored/env secret to protect, so probing a
-    // different base URL stays unauthenticated instead of demanding a key.
+    // different origin stays unauthenticated instead of demanding a key.
     await post(srv.base, "/api/providers", {
       name: "Local",
       base_url: storedEndpoint.baseUrl,
@@ -4067,7 +4165,7 @@ test("provider model discovery: unknown provider 404 and invalid bodies 400", as
       base_url: "localhost:1234/v1",
     });
     assert.equal(scheme.status, 400);
-    assert.match(String(scheme.body.detail), /must start with http/);
+    assert.match(String(scheme.body.detail), /must use http or https/);
 
     // Non-object JSON bodies are the generic 400 (readBody contract).
     const arrayBody = await post<Record<string, any>>(srv.base, "/api/providers/lmstudio/discover", []);
@@ -4152,25 +4250,28 @@ test("provider model discovery: upstream failures are a clean 502 with no key ma
   }
 });
 
-test("provider model discovery: a seed's env-backed key is resolved server-side", async () => {
+test("provider model discovery: a seed URL edit binds only its replacement key", async () => {
   const srv = await startServer();
   const fake = await startFakeModelsEndpoint();
   const previous = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "env-openai-secret";
   try {
-    // Materialize the override (the seed itself is never persisted), then probe
-    // by the case-insensitive seed name without ever sending a key.
+    // Moving a seed to another origin invalidates its env credential; the
+    // replacement key is bound to the new URL and used by same-endpoint discovery.
     const customized = await api<Record<string, any>>(srv.base, "PUT", "/api/providers/openai", {
       base_url: fake.baseUrl,
+      api_key: "replacement-openai-secret",
     });
     assert.equal(customized.status, 200);
     assert.equal(customized.body.provider.api_key_set, true);
     const discovered = await post<Record<string, any>>(srv.base, "/api/providers/OpenAI/discover");
     assert.equal(discovered.status, 200);
     assert.equal(fake.requests.length, 1);
-    assert.equal(fake.requests[0]?.authorization, "Bearer env-openai-secret");
+    assert.equal(fake.requests[0]?.authorization, "Bearer replacement-openai-secret");
+    assert.ok(!JSON.stringify(discovered.body).includes("replacement-openai-secret"));
     assert.ok(!JSON.stringify(discovered.body).includes("env-openai-secret"));
     const settingsPath = path.join(srv.dir, "settings.json");
+    assert.ok(!fs.readFileSync(settingsPath, "utf-8").includes("replacement-openai-secret"));
     assert.ok(!fs.readFileSync(settingsPath, "utf-8").includes("env-openai-secret"));
   } finally {
     if (previous === undefined) delete process.env.OPENAI_API_KEY;
@@ -4320,7 +4421,7 @@ test("draft model discovery: invalid input and unsupported kinds are honest 400s
       base_url: "localhost:1234/v1",
     });
     assert.equal(scheme.status, 400);
-    assert.match(String(scheme.body.detail), /must start with http/);
+    assert.match(String(scheme.body.detail), /must use http or https/);
 
     for (const kind of ["anthropic"]) {
       const res = await post<Record<string, any>>(srv.base, "/api/providers/discover", {
@@ -4479,7 +4580,7 @@ test("google model discovery (edit route): v1beta listing, stored key as x-goog-
   }
 });
 
-test("google model discovery (edit route): the stored-key same-URL guard still applies", async () => {
+test("google model discovery (edit route): the stored-key same-origin guard still applies", async () => {
   const srv = await startServer();
   const own = await startFakeGoogleEndpoint({ models: [{ name: "models/own" }] });
   const other = await startFakeGoogleEndpoint({ models: [{ name: "models/other" }] });

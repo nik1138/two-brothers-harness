@@ -101,6 +101,7 @@ function storedPreset(over: Partial<ProviderPreset> = {}): ProviderPreset {
     name: "acme",
     base_url: "http://acme.example/v1",
     api_key: "acme-key",
+    credential_origin: "http://acme.example",
     kind: "openai-compatible",
     models: ["acme-small", "acme-large"],
     ...over,
@@ -509,7 +510,7 @@ test("provider save: validation errors and write failures change nothing", () =>
     const base = { cfg: resolveConfig({}), env: NO_ENV };
     for (const [manual, pattern] of [
       [{ baseUrl: "", model: "m" }, /Base URL must not be empty/],
-      [{ baseUrl: "ftp://x", model: "m" }, /http:\/\/ or https:\/\//],
+      [{ baseUrl: "ftp://x", model: "m" }, /Base URL must use http or https/],
       [{ baseUrl: "http://x/v1", model: "" }, /Model must not be empty/],
       [{ baseUrl: "http://x/v1", model: "m", provider: "bogus" }, /invalid provider/],
     ] as const) {

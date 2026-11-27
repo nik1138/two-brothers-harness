@@ -19,6 +19,7 @@ import "./promptsections.test.ts";
 import "./instructions.test.ts";
 import "./providers.test.ts";
 import "./adapters.test.ts";
+import "./credentialorigin.test.ts";
 import "./effort.test.ts";
 import "./modelcatalog.test.ts";
 import "./subagent.test.ts";

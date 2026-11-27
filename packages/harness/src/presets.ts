@@ -22,12 +22,19 @@
  * `provider_ref` resolution and the settings write-path validation read the
  * merged table via `mergeSeedPresets(store.readProviders())`, resolve keys
  * through `presetApiKey(preset)` and keep `publicProvider`'s masking (the
- * resolved key is never echoed). `SettingsStore.write()` does not persist
- * `api_key_env` — a stored preset always speaks for itself, so an
- * env-backed seed that gets edited turns into a normal stored preset.
+ * resolved key is never echoed). `SettingsStore.write()` persists a validated
+ * `api_key_env` reference and its `credential_origin`, never the environment
+ * value itself. A stored seed override may inherit that reference only while
+ * its base URL stays on the seed's exact origin.
  */
 import type { ProviderPreset } from "./settings_store.ts";
 import { PROVIDER_KIND_DEFAULT } from "./settings_store.ts";
+import {
+  CredentialOriginError,
+  httpUrlOrigin,
+  normalizeEndpointBaseUrl,
+  sameHttpOrigin,
+} from "./credential_origin.ts";
 
 /** A seeded preset: the persisted shape plus the key's env-var name. */
 export interface Preset extends ProviderPreset {
@@ -216,7 +223,11 @@ const SEED_PRESETS: readonly Preset[] = [
 ];
 
 function copyPreset(preset: Preset): Preset {
-  return { ...preset, models: [...preset.models] };
+  const copy: Preset = { ...preset, models: [...preset.models] };
+  if (preset.api_key || preset.api_key_env) {
+    copy.credential_origin = httpUrlOrigin(preset.base_url, `preset "${preset.name}" base URL`);
+  }
+  return copy;
 }
 
 /** The seed list, fresh copies so callers may mutate their own view. */
@@ -265,6 +276,11 @@ export function mergeSeedPresets(stored: readonly ProviderPreset[] = []): Preset
       api_key: preset.api_key,
       kind: preset.kind || PROVIDER_KIND_DEFAULT,
       models: [...preset.models],
+      ...(preset.api_key_env ? { api_key_env: preset.api_key_env } : {}),
+      ...(preset.credential_origin !== undefined
+        ? { credential_origin: preset.credential_origin }
+        : {}),
+      ...(preset.api_key_cleared === true ? { api_key_cleared: true } : {}),
       // A stored override's context window survives the merge; 0/invalid means
       // unknown and keeps the field absent (byte-compatible with old presets).
       ...(typeof preset.context_window === "number" &&
@@ -283,6 +299,20 @@ export function mergeSeedPresets(stored: readonly ProviderPreset[] = []): Preset
       indexByName.set(copy.name.toLowerCase(), merged.length);
       merged.push(copy);
     } else {
+      const seed = merged[index];
+      // A seed environment reference is inherited only while the override is
+      // proven to remain on the seed origin. URL edits, legacy overrides with
+      // unknown provenance and explicit clearance never reattach it.
+      if (!copy.api_key && !copy.api_key_env && copy.api_key_cleared !== true && seed.api_key_env) {
+        try {
+          if (sameHttpOrigin(copy.base_url, seed.base_url)) {
+            copy.api_key_env = seed.api_key_env;
+            copy.credential_origin = seed.credential_origin;
+          }
+        } catch {
+          // Invalid legacy URLs stay visible but cannot borrow a seed key.
+        }
+      }
       merged[index] = copy;
     }
   }
@@ -298,8 +328,20 @@ export function presetApiKey(
   preset: Preset,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
+  if (preset.api_key_cleared === true) return "";
   const name = preset.api_key_env?.trim();
+  if (!preset.api_key && !name) return "";
+  const baseUrl = normalizeEndpointBaseUrl(preset.base_url, `preset "${preset.name}" base URL`);
+  if (!preset.credential_origin || !sameHttpOrigin(preset.credential_origin, baseUrl)) {
+    throw new CredentialOriginError(
+      `preset "${preset.name}" API key has no verified endpoint origin; ` +
+        "set a replacement API key or explicitly clear it",
+    );
+  }
   if (name) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
+      throw new CredentialOriginError(`preset "${preset.name}" has an invalid API-key environment reference`);
+    }
     const value = env[name];
     if (value) return value;
   }

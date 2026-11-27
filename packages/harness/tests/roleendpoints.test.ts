@@ -35,7 +35,12 @@ import { main, type CliIO } from "../src/cli.ts";
 // resolver fixtures
 // ---------------------------------------------------------------------------
 
-const ACME = { name: "acme", base_url: "http://acme.example/v1", api_key: "acme-key" };
+const ACME = {
+  name: "acme",
+  base_url: "http://acme.example/v1",
+  api_key: "acme-key",
+  credential_origin: "http://acme.example",
+};
 
 function snap(over: Partial<RuntimeSettingsSnapshot["senior"]> = {}): RuntimeSettingsSnapshot {
   return {
@@ -92,10 +97,12 @@ test("resolver: shared env pair beats preset and manual (all-or-nothing)", () =>
   assert.equal(out.senior.apiKey, "env-key");
   assert.equal(out.junior.baseUrl, "http://env/v1");
   assert.deepEqual(out.warnings, []);
-  // only the key set: the pair still wins outright, with an empty base
+  // A key without its bound URL is incomplete and cannot win.
   const keyOnly = { TWO_BROTHERS_API_KEY: "env-key" };
-  const partial = resolveRoleEndpoints(snap({ provider_ref: "acme" }), [ACME], keyOnly);
-  assert.deepEqual([partial.senior.baseUrl, partial.senior.apiKey], ["", "env-key"]);
+  assert.throws(
+    () => resolveRoleEndpoints(snap({ provider_ref: "acme" }), [ACME], keyOnly),
+    /base URL and API key must be supplied together/,
+  );
 });
 
 test("resolver: role env pair beats shared env pair and preset", () => {
@@ -148,8 +155,7 @@ test("resolver: connection fields gap-fill across roles, never provider/model", 
   assert.equal(out.junior.model, "");
 });
 
-test("resolver: a key borrowed across DIFFERENT base URLs warns, the fill still happens", () => {
-  // senior: local endpoint, no key. junior: a paid provider with its own key.
+test("resolver: a key is never borrowed across DIFFERENT origins", () => {
   const snapshot = snap({ base_url: "http://local.example/v1", api_key: "" });
   snapshot.junior = {
     provider: "",
@@ -158,18 +164,13 @@ test("resolver: a key borrowed across DIFFERENT base URLs warns, the fill still 
     api_key: "junior-key",
     provider_ref: "",
   };
-  const out = resolveRoleEndpoints(snapshot, [], NO_ENV);
-  // The fill precedence/behavior is unchanged (that change is owner-gated)...
-  assert.equal(out.senior.apiKey, "junior-key");
-  assert.equal(out.junior.apiKey, "junior-key");
-  // ...but the cross-endpoint reuse is reported as an additive warning.
-  assert.equal(out.warnings.length, 1, out.warnings.join("\n"));
-  assert.match(out.warnings[0], /senior role has no API key of its own/);
-  assert.match(out.warnings[0], /junior role's key/);
-  assert.match(out.warnings[0], /--senior-api-key/);
+  assert.throws(
+    () => resolveRoleEndpoints(snapshot, [], NO_ENV),
+    /credentials are not borrowed across origins/,
+  );
 });
 
-test("resolver: the cross-URL key warning mirrors for a borrowing junior", () => {
+test("resolver: the cross-origin refusal mirrors for a borrowing junior", () => {
   const snapshot = snap();
   snapshot.junior = {
     provider: "",
@@ -178,12 +179,10 @@ test("resolver: the cross-URL key warning mirrors for a borrowing junior", () =>
     api_key: "",
     provider_ref: "",
   };
-  const out = resolveRoleEndpoints(snapshot, [], NO_ENV);
-  assert.equal(out.junior.apiKey, "manual-key");
-  assert.equal(out.warnings.length, 1, out.warnings.join("\n"));
-  assert.match(out.warnings[0], /junior role has no API key of its own/);
-  assert.match(out.warnings[0], /senior role's key/);
-  assert.match(out.warnings[0], /--junior-api-key/);
+  assert.throws(
+    () => resolveRoleEndpoints(snapshot, [], NO_ENV),
+    /credentials are not borrowed across origins/,
+  );
 });
 
 test("resolver: a key borrowed for the SAME base URL does not warn", () => {
@@ -331,15 +330,17 @@ test("harness: senior and junior providers use their own endpoints", async () =>
   }
 });
 
-test("harness: endpoint fields fall back per field to the shared config", async () => {
-  const seniorEp = await startFakeEndpoint([PAYLOADS.consult, PAYLOADS.review, PAYLOADS.decision]);
-  const juniorEp = await startFakeEndpoint([PAYLOADS.proposal]);
+test("harness: same-origin endpoint fields fall back to the shared pair", async () => {
+  const endpoint = await startFakeEndpoint([
+    PAYLOADS.consult,
+    PAYLOADS.proposal,
+    PAYLOADS.review,
+    PAYLOADS.decision,
+  ]);
   try {
-    // junior endpoint leaves apiKey/model empty: the shared apiKey and the
-    // role's shared juniorModel kick in (Python's per-field `or cfg` fallback)
     const cfg = resolveConfig({
       provider: "openai",
-      baseUrl: juniorEp.baseUrl,
+      baseUrl: endpoint.baseUrl,
       apiKey: "shared-key",
       seniorModel: "senior-model",
       juniorModel: "junior-model",
@@ -347,19 +348,22 @@ test("harness: endpoint fields fall back per field to the shared config", async 
     });
     const harness = new TwoBrothersHarness(cfg, {
       endpoints: {
-        senior: { provider: "openai", baseUrl: seniorEp.baseUrl, apiKey: "", model: "" },
+        senior: { provider: "openai", baseUrl: endpoint.baseUrl, apiKey: "", model: "" },
         junior: { provider: "openai", baseUrl: "", apiKey: "", model: "" },
       },
     });
     const result = await harness.run("cooperate");
     assert.equal(result.errors.length, 0);
-    assert.equal(seniorEp.requests[0].authorization, "Bearer shared-key");
-    assert.equal(seniorEp.requests[0].body.model, "senior-model");
-    assert.equal(juniorEp.requests[0].authorization, "Bearer shared-key");
-    assert.equal(juniorEp.requests[0].body.model, "junior-model");
+    assert.equal(endpoint.requests.length, 4);
+    for (const request of endpoint.requests) {
+      assert.equal(request.authorization, "Bearer shared-key");
+    }
+    assert.deepEqual(
+      endpoint.requests.map((request) => request.body.model),
+      ["senior-model", "junior-model", "senior-model", "senior-model"],
+    );
   } finally {
-    await seniorEp.close();
-    await juniorEp.close();
+    await endpoint.close();
   }
 });
 
@@ -478,6 +482,7 @@ const ACME_ANTHROPIC = {
   name: "acme",
   base_url: "http://acme.example/v1",
   api_key: "acme-key",
+  credential_origin: "http://acme.example",
   kind: "anthropic",
 };
 
