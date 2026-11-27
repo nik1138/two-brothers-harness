@@ -435,7 +435,13 @@ test("both run APIs reject malformed budgets before creating a session or run", 
 
 test("settings run_budget is strict, replace-only, key-free, and clearable", async () => {
   const server = await startServer({}, (store) => {
-    store.write({ senior: { model: "gpt-4o-mini", api_key: "http-secret-key" } });
+    store.write({
+      senior: {
+        model: "gpt-4o-mini",
+        base_url: "https://api.openai.com/v1",
+        api_key: "http-secret-key",
+      },
+    });
   });
   try {
     const initial = await api<Record<string, any>>(server.base, "GET", "/api/settings");

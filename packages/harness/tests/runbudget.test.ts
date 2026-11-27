@@ -238,6 +238,7 @@ test("every tool-loop iteration is admitted before dispatch", async () => {
     name: "note",
     description: "Record a note",
     parameters: { type: "object", properties: {} },
+    mutability: "none",
     execute: () => {
       executions += 1;
       return "noted";
