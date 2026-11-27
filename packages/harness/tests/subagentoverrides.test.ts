@@ -77,6 +77,7 @@ function fakeState(): Record<string, unknown> {
     errors: [],
     verifyEvidence: [],
     verifySummary: "",
+    budget: null,
     compactNow: false,
     promptAudits: [],
     approvalDenials: new Map(),

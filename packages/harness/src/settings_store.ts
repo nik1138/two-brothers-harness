@@ -89,6 +89,14 @@
  * section is unencrypted. A serve CLI flag/env pin wins over a persisted
  * value per field and is never written here.
  *
+ * The `run_budget` section (top level) is the whole-run token/cost allowance
+ * shared by senior and junior: `{"max_tokens"?: int, "max_cost_nano_usd"?: int}`.
+ * Unlike compaction, zero is an active allowance. Reads retain only known
+ * non-negative safe integers; `writeRunBudget()` is the strict atomic write
+ * path and an empty object clears the section. Unrelated saves preserve valid
+ * values, and serve CLI/env or per-request overrides are never persisted.
+ * Custom per-role model prices remain programmatic-only.
+ *
  * Env pinning: Python strips `TWO_BROTHERS_*`-pinned fields in
  * `server._persistence_snapshot` because the server owns RuntimeSettings.
  * This port has no server module, so `write()` strips the pinned
@@ -193,6 +201,9 @@ export const APPROVAL_POLICY_SECTION = "approval_policy";
 /** Top-level settings section carrying the run-level compaction budgets. */
 export const COMPACTION_SECTION = "compaction";
 
+/** Top-level settings section carrying the whole-run cross-role allowance. */
+export const RUN_BUDGET_SECTION = "run_budget";
+
 /** Schema version written by every settings write path. */
 export const SETTINGS_SCHEMA_VERSION = 1;
 
@@ -287,6 +298,7 @@ const KNOWN_SECTIONS = new Set<string>([
   "approvals",
   APPROVAL_POLICY_SECTION,
   COMPACTION_SECTION,
+  RUN_BUDGET_SECTION,
   "version",
 ]);
 
@@ -360,6 +372,51 @@ export function strictCompactionSettings(value: unknown): PersistedCompactionSet
       );
     }
     out[key as keyof PersistedCompactionSettings] = budget;
+  }
+  return out;
+}
+
+/**
+ * Persisted whole-run cross-role allowance. Zero is meaningful: it is an active
+ * zero-token/nano-USD allowance, not "off". Custom per-role prices remain a
+ * programmatic-only RunBudget feature and are deliberately not persisted.
+ */
+export interface PersistedRunBudgetSettings {
+  max_tokens?: number;
+  max_cost_nano_usd?: number;
+}
+
+const RUN_BUDGET_KEYS = ["max_tokens", "max_cost_nano_usd"] as const;
+
+/** Tolerant read: retain only known, non-negative safe-integer allowances. */
+function runBudgetSection(value: unknown): PersistedRunBudgetSettings {
+  const out: PersistedRunBudgetSettings = {};
+  if (!isRecord(value)) return out;
+  for (const key of RUN_BUDGET_KEYS) {
+    const budget = value[key];
+    if (typeof budget === "number" && Number.isSafeInteger(budget) && budget >= 0) {
+      out[key] = budget;
+    }
+  }
+  return out;
+}
+
+/** Strict write/API validation: no coercion and no unknown budget fields. */
+export function strictRunBudgetSettings(value: unknown): PersistedRunBudgetSettings {
+  if (!isRecord(value)) throw new TypeError("run_budget must be an object");
+  const out: PersistedRunBudgetSettings = {};
+  for (const key of Object.keys(value)) {
+    if (!(RUN_BUDGET_KEYS as readonly string[]).includes(key)) {
+      throw new TypeError(`unknown run_budget field: ${key}`);
+    }
+    const budget = value[key];
+    if (budget === undefined) continue;
+    if (typeof budget !== "number" || !Number.isSafeInteger(budget) || budget < 0) {
+      throw new TypeError(
+        `invalid run_budget ${key}: ${String(budget)} (use a non-negative safe integer)`,
+      );
+    }
+    out[key as keyof PersistedRunBudgetSettings] = budget;
   }
   return out;
 }
@@ -801,6 +858,25 @@ export class SettingsStore {
     this.writeRaw(raw);
   }
 
+  /** Stored whole-run allowance, tolerant and key-free (`{}` when unusable). */
+  readRunBudget(): PersistedRunBudgetSettings {
+    return runBudgetSection(this.readRaw()[RUN_BUDGET_SECTION]);
+  }
+
+  /**
+   * Replace the whole-run allowance atomically. Zero is retained as an active
+   * allowance; an empty object clears the section. Every other settings section
+   * survives unchanged, and newer/unreadable documents still refuse the write.
+   */
+  writeRunBudget(settings: PersistedRunBudgetSettings): void {
+    const normalized = strictRunBudgetSettings(settings);
+    const raw = this.readRaw();
+    this.assertWritable(raw);
+    if (Object.keys(normalized).length > 0) raw[RUN_BUDGET_SECTION] = normalized;
+    else delete raw[RUN_BUDGET_SECTION];
+    this.writeRaw(raw);
+  }
+
   /**
    * Persisted session-allowed `approvalPairKey` pairs for one session file
    * (empty when the session has none, when the section is missing/corrupt, or
@@ -1008,6 +1084,12 @@ export class SettingsStore {
     const storedCompaction = compactionSection(raw[COMPACTION_SECTION]);
     if (Object.keys(storedCompaction).length > 0) {
       payload[COMPACTION_SECTION] = storedCompaction;
+    }
+    // A whole-run allowance survives unrelated role/plugin/provider saves. Zero
+    // is valid and retained; malformed values are dropped rather than invented.
+    const storedRunBudget = runBudgetSection(raw[RUN_BUDGET_SECTION]);
+    if (Object.keys(storedRunBudget).length > 0) {
+      payload[RUN_BUDGET_SECTION] = storedRunBudget;
     }
 
     if (pending.length > 0) {

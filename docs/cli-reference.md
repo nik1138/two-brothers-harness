@@ -1544,6 +1544,8 @@ per-role connection without leaving the terminal.
 | `TWO_BROTHERS_TUI_KEYS_WATCH` | `--keys-watch` (`1`/`true`/`yes`/`on`; TS package, `tui` only; pinned, never persisted) |
 | `TWO_BROTHERS_REPEAT_GUARD` | — (runtime-only, no flag: `off`/`0`/`false`/`no` disables the default-on advisory [repeat-tool-call guard](#repeat-tool-call-guard-ts-package) for `run`/`chat`/`tui`/`serve`; never persisted) |
 | `TWO_BROTHERS_PROJECT_INSTRUCTIONS` | — (runtime-only, no flag: `off`/`0`/`false`/`no` disables root-level workspace instruction loading for TUI workspace runs and `serve`; never persisted) |
+| `TWO_BROTHERS_BUDGET_MAX_TOKENS` | — (runtime-only, no flag: whole-run token allowance shared by both roles and every helper subagent of one run; non-negative safe integer; see [whole-run budget](#whole-run-budget-ts-package)) |
+| `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` | — (runtime-only, no flag: whole-run cost allowance in nano-USD (1 USD = 1 000 000 000), shared like the token allowance; zero prices are allowed for local weights; see [whole-run budget](#whole-run-budget-ts-package)) |
 
 **Precedence:** CLI flags > environment variables > defaults. Persisted
 settings from `onboard` / the web Settings sit between env vars and defaults,
@@ -2143,6 +2145,46 @@ given).
 node dist/cli.js run "Pick a testing scheme" --provider mock --mode print
 node dist/cli.js run "Pick a testing scheme" --provider mock --mode json | ConvertFrom-Json
 ```
+
+## Whole-run budget (TS package)
+
+One allowance covers a whole run across both roles — the Senior's and the
+Junior's calls, the compaction summarizer's calls and every helper subagent's
+calls charge the same ledger, so a chatty Junior cannot outspend the run while
+the Senior stays inside its own per-call cap.
+
+Two fields, either of which may be used alone:
+
+| Field | Env var (CLI) | Settings key (`sessions/settings.json`, `GET/PUT /api/settings`) | Run request (`POST /api/runs`) |
+|---|---|---|---|
+| token allowance | `TWO_BROTHERS_BUDGET_MAX_TOKENS` | `run_budget.max_tokens` | `budget.max_tokens` |
+| cost allowance (nano-USD) | `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` | `run_budget.max_cost_nano_usd` | `budget.max_cost_nano_usd` |
+
+A cost is an integer number of nano-USD (1 USD = 1 000 000 000); zero prices
+are valid, which is what local weights should use. Prices come from the
+per-role model price (explicit prices are validated as finite and
+non-negative), and each prompt token is priced at the worst case of the
+input / cached-input / cache-write rates so a cache miss can never overspend
+the allowance.
+
+**Precedence** (per field): a run request's `budget` > `ServerOptions.budget` >
+`--`/env config > the persisted `run_budget` section. A flag/env or
+server-option pin is never written to the settings file; `two-brothers config`
+reports it as `whole-run budget: max-tokens … (stored …; source …)`.
+
+**Enforcement.** Each provider call — and each HTTP attempt inside it —
+reserves its worst-case cost before dispatch and settles the reservation with
+the counters the response actually reported, so retries and a failed attempt
+with attached usage are charged once, never twice. Under an active budget the
+counters are validated strictly: a missing or malformed usage block fails the
+run closed instead of being treated as free. Exhaustion raises
+`RunBudgetExceededError`; the run fails with its measured usage attached, and
+`serve` answers `422`. Helper subagent usage is charged to the run ledger once,
+with its own per-call overrides for model family, output cap and price.
+
+There are no `--budget-*` CLI flags today: the CLI surface is env-only (the
+two variables above), while `serve`, the web Settings and the API carry the
+persisted/per-request fields.
 
 ## Features beyond the original prototype
 

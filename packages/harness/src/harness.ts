@@ -158,7 +158,17 @@
  *   session-format change; nothing is appended after cancellation and a broken
  *   callback is fail-soft (one warning in `result.warnings`).
  */
+import {
+  assertValidUsage,
+  RunBudgetExceededError,
+  RunBudgetLedger,
+  RunBudgetUsageError,
+  type BudgetCallConfig,
+  type BudgetReservation,
+  type RunBudget,
+} from "./budget.ts";
 import { maxTokensForRole, thinkingBudgetForRole, type Config } from "./config.ts";
+import { priceForModel, type ModelPrice } from "./cost.ts";
 import { SharedContext, type ChatMessage } from "./context.ts";
 import {
   compactContext,
@@ -221,6 +231,8 @@ import {
   ProviderAbortError,
   ProviderContextOverflowError,
   type Provider,
+  type ProviderAttemptAccounting,
+  type ToolChatOptions,
   type ProviderKind,
   resolveProviderKind,
   roleProviderKind,
@@ -1139,6 +1151,8 @@ export interface HarnessOptions {
   repeatToolGuard?: RepeatToolGuardOptions | false;
   /** Overrides `cfg.maxRounds` for this harness instance. */
   maxRounds?: number;
+  /** Whole-run cross-role token/nano-USD admission budget (requires per-role maxTokens). */
+  budget?: RunBudget;
   /**
    * Resume-only task-envelope dedupe (default `false`). When `false`, `run`
    * always appends the submitted task as the opening `user`/`message`
@@ -1345,6 +1359,12 @@ export interface HarnessResult {
   reviewDegraded?: boolean;
 }
 
+interface ProviderCallTarget {
+  provider: Provider;
+  overrides?: BudgetCallConfig;
+  helper?: boolean;
+}
+
 interface CooperationState {
   task: string;
   mode: string;
@@ -1366,6 +1386,12 @@ interface CooperationState {
    * per-call provider deltas (see {@link PromptAuditEntry.usage}).
    */
   usageByRole: { senior: RoleUsage; junior: RoleUsage };
+  /** Helper-provider deltas, folded into whole-run usage exactly once. */
+  helperUsage: UsageTotals;
+  /** A background helper's fail-closed budget error, surfaced at a run boundary. */
+  backgroundFailure?: unknown;
+  /** Shared pre-dispatch admission ledger for this run, or null when unbounded. */
+  budget: RunBudgetLedger | null;
   /**
    * Denied `(action, target)` approval pairs and their denial counts. When a
    * pair reaches `APPROVAL_DENY_LIMIT` operator denials, further identical
@@ -1408,9 +1434,48 @@ type NodeName =
 
 type NodeResult = NodeName | "END";
 
-function usageOf(provider: Provider): UsageTotals {
-  const tracked = provider as Provider & { usageSnapshot?: () => UsageTotals };
-  return typeof tracked.usageSnapshot === "function" ? tracked.usageSnapshot() : emptyUsage();
+function mergeChatOptions(
+  base: ToolChatOptions | undefined,
+  extra: ChatOptions | undefined,
+): ToolChatOptions | undefined;
+function mergeChatOptions(
+  base: ChatOptions | undefined,
+  extra: ChatOptions | undefined,
+): ChatOptions | undefined;
+function mergeChatOptions(
+  base: ChatOptions | undefined,
+  extra: ChatOptions | undefined,
+): ChatOptions | undefined {
+  if (base === undefined && extra === undefined) return undefined;
+  const merged = { ...base, ...extra };
+  return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+function usageOf(provider: Provider, strict = false): UsageTotals {
+  const tracked = provider as Provider & {
+    usageSnapshot?: () => UsageTotals;
+    usageSnapshotStrict?: () => UsageTotals;
+  };
+  if (typeof tracked.usageSnapshot !== "function") {
+    if (strict) throw new RunBudgetUsageError("run budget requires a readable usage snapshot");
+    return emptyUsage();
+  }
+  let snapshot: UsageTotals;
+  try {
+    snapshot =
+      strict && typeof tracked.usageSnapshotStrict === "function"
+        ? tracked.usageSnapshotStrict()
+        : tracked.usageSnapshot();
+  } catch (error) {
+    if (!strict) throw error;
+    if (error instanceof RunBudgetUsageError) throw error;
+    throw new RunBudgetUsageError(
+      `run budget usage snapshot unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (strict) assertValidUsage(snapshot, "provider usage snapshot");
+  return snapshot;
 }
 
 /** A provider's usage snapshot, fail-soft: a throwing tracker reads as zeros. */
@@ -1427,19 +1492,40 @@ function usageInt(value: unknown): number {
   return Number.isFinite(num) ? Math.trunc(num) : 0;
 }
 
+function usageDifference(before: number, after: number, key: string, strict: boolean): number {
+  const difference = after - before;
+  if (strict && difference < 0) {
+    throw new RunBudgetUsageError(`invalid run budget usage delta: ${key} decreased`);
+  }
+  return Math.max(0, difference);
+}
+
 /**
  * Per-counter difference `after - before`, clamped at zero. The role
  * providers report CUMULATIVE counters, so one request's own tokens are the
  * delta across the call. `prompt_tokens` is copied only when either side has
- * it, keeping the OpenAI-compatible omission intact.
+ * it, keeping the OpenAI-compatible omission intact. A budgeted run validates
+ * both snapshots and rejects a decreasing counter instead of hiding it as a
+ * zero delta.
  */
-function usageDelta(before: UsageTotals, after: UsageTotals): UsageTotals {
+function usageDelta(before: UsageTotals, after: UsageTotals, strict = false): UsageTotals {
+  if (strict) {
+    assertValidUsage(before, "usage snapshot before call");
+    assertValidUsage(after, "usage snapshot after call");
+  }
   const delta = emptyUsage();
   for (const key of USAGE_KEYS) {
-    delta[key] = Math.max(0, usageInt(after[key]) - usageInt(before[key]));
+    const beforeValue = strict ? before[key]! : usageInt(before[key]);
+    const afterValue = strict ? after[key]! : usageInt(after[key]);
+    delta[key] = usageDifference(beforeValue, afterValue, key, strict);
   }
   if (after.prompt_tokens !== undefined || before.prompt_tokens !== undefined) {
-    delta.prompt_tokens = Math.max(0, usageInt(after.prompt_tokens) - usageInt(before.prompt_tokens));
+    delta.prompt_tokens = usageDifference(
+      strict ? (before.prompt_tokens ?? 0) : usageInt(before.prompt_tokens),
+      strict ? (after.prompt_tokens ?? 0) : usageInt(after.prompt_tokens),
+      "prompt_tokens",
+      strict,
+    );
   }
   return delta;
 }
@@ -1977,9 +2063,91 @@ export class TwoBrothersHarness {
 
   // -- usage -----------------------------------------------------------------
 
+  private createRunBudget(): RunBudgetLedger | null {
+    const budget = this.options.budget;
+    if (budget === undefined) return null;
+    if (budget.maxTokens === undefined && budget.maxCostNanoUsd === undefined) return null;
+    for (const [name, value] of [
+      ["maxTokens", budget.maxTokens],
+      ["maxCostNanoUsd", budget.maxCostNanoUsd],
+    ] as const) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new Error(`run budget ${name} must be a non-negative safe integer`);
+      }
+    }
+    const roles = {} as Record<"senior" | "junior", {
+      family: "openai-compatible" | "anthropic" | "google";
+      maxOutputTokens: number;
+      price?: ModelPrice;
+    }>;
+    for (const role of ["senior", "junior"] as const) {
+      const provider = this.providers[role] as Provider & {
+        usageSnapshot?: () => UsageTotals;
+        maxTokens?: number;
+        maxOutputTokens?: number;
+      };
+      if (typeof provider.usageSnapshot !== "function") {
+        throw new Error(`run budget requires usage tracking for the ${role} provider`);
+      }
+      const maxOutputTokens =
+        provider.maxOutputTokens ?? provider.maxTokens ?? maxTokensForRole(this.cfg, role);
+      if (maxOutputTokens === undefined || !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens <= 0) {
+        throw new Error(`run budget requires a positive maxTokens cap for the ${role} role`);
+      }
+      const model = (
+        this.options.endpoints?.[role]?.model ||
+        (role === "senior" ? this.cfg.seniorModel : this.cfg.juniorModel) ||
+        ""
+      ).trim();
+      const explicitPrice = budget.prices?.[role];
+      const price = explicitPrice ?? priceForModel(model);
+      if (budget.maxCostNanoUsd !== undefined && price === undefined) {
+        throw new Error(`run cost budget requires a price for the ${role} model${model === "" ? "" : ` "${model}"`}`);
+      }
+      if (explicitPrice !== undefined) {
+        if (explicitPrice === null || typeof explicitPrice !== "object" || Array.isArray(explicitPrice)) {
+          throw new Error(`run budget price for ${role} must be an object`);
+        }
+        for (const key of ["inputPer1M", "outputPer1M"] as const) {
+          const value = explicitPrice[key];
+          if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+            throw new Error(`run budget price ${key} for ${role} must be finite and non-negative`);
+          }
+        }
+      }
+      if (price !== undefined) {
+        for (const key of ["inputPer1M", "outputPer1M", "cachedInputPer1M", "cacheWritePer1M"] as const) {
+          const value = price[key];
+          if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+            throw new Error(`run budget price ${key} for ${role} must be finite and non-negative`);
+          }
+        }
+      }
+      roles[role] = {
+        family: roleProviderKind(this.cfg, this.options.endpoints?.[role], role) ?? "openai-compatible",
+        maxOutputTokens,
+        ...(price !== undefined ? { price } : {}),
+      };
+    }
+    return new RunBudgetLedger(budget, roles);
+  }
+
   /** Merged token usage of both roles' providers (zeros when untracked). */
   usageSnapshot(): UsageTotals {
     return mergeUsage(usageOf(this.providers.senior), usageOf(this.providers.junior));
+  }
+
+  /** Run-boundary usage, including helper-provider calls not owned by either role. */
+  private runUsageSnapshot(
+    budget: RunBudgetLedger | null,
+    helperUsage: UsageTotals = emptyUsage(),
+  ): UsageTotals {
+    if (budget !== null) assertValidUsage(helperUsage, "helper run usage");
+    const senior = budget === null ? safeUsageOf(this.providers.senior) : usageOf(this.providers.senior, true);
+    const junior = budget === null ? safeUsageOf(this.providers.junior) : usageOf(this.providers.junior, true);
+    const merged = mergeUsage(mergeUsage(senior, junior), helperUsage);
+    if (budget !== null) assertValidUsage(merged, "merged run usage");
+    return merged;
   }
 
   /**
@@ -2174,17 +2342,9 @@ export class TwoBrothersHarness {
   }
 
   /**
-   * Run ONE provider request and attribute the tokens it consumed to the
-   * acting role and node kind: the role provider's cumulative counters are
-   * snapshotted before and after the call, the difference is added to the
-   * run's per-role aggregate, copied onto the call's audit entry (when the
-   * seam has one) and emitted as an additive `call_usage` runtime event.
-   *
-   * Attribution is telemetry: it is fail-soft (a throwing usage tracker reads
-   * as zeros and a throwing event consumer never reaches the caller), and a
-   * provider that tracks no usage simply contributes nothing. The mapping of
-   * cache reads/writes stays the adapter's own — this seam only subtracts
-   * counters, it never re-derives them.
+   * Admit and run ONE logical provider request, then attribute its actual token
+   * delta. Used for unbudgeted calls and custom providers without a retry-aware
+   * accounting seam. Attribution stays fail-soft; budget settlement does not.
    */
   private async measureCall<T>(
     state: CooperationState,
@@ -2192,21 +2352,136 @@ export class TwoBrothersHarness {
     kind: string,
     entry: PromptAuditEntry | undefined,
     call: () => Promise<T>,
+    messages?: ChatMessage[],
+    tools: Tool[] = [],
+    reservations: BudgetReservation[] = [],
+    target: ProviderCallTarget = { provider: this.providers[role] },
   ): Promise<T> {
-    const before = safeUsageOf(this.providers[role]);
+    const before =
+      state.budget === null ? safeUsageOf(target.provider) : usageOf(target.provider, true);
     try {
+      if (state.budget !== null && messages !== undefined) {
+        state.budget.reserve(role, kind, messages, tools, reservations, target.overrides);
+      }
       return await call();
     } finally {
+      let delta = emptyUsage();
       try {
-        const delta = usageDelta(before, safeUsageOf(this.providers[role]));
-        if (hasCalls(delta)) {
-          addUsage(state.usageByRole[role], delta);
-          if (entry !== undefined) entry.usage = delta;
-          this.emitRuntime({ type: "call_usage", role, kind, usage: { ...delta } });
+        const after =
+          state.budget === null ? safeUsageOf(target.provider) : usageOf(target.provider, true);
+        delta = usageDelta(before, after, state.budget !== null);
+      } catch (error) {
+        if (state.budget !== null) {
+          state.budget.release(reservations);
+          throw error;
         }
-      } catch {
-        // usage attribution never changes a run's outcome
       }
+      this.attributeMeasuredUsage(state, role, kind, entry, delta, target);
+      if (state.budget !== null) {
+        state.budget.settle(reservations, delta, role, kind, target.overrides);
+      }
+    }
+  }
+
+  /** Fold one measured logical call or retry-attempt sum into run telemetry. */
+  private attributeMeasuredUsage(
+    state: CooperationState,
+    role: "senior" | "junior",
+    kind: string,
+    entry: PromptAuditEntry | undefined,
+    delta: UsageTotals,
+    target: ProviderCallTarget,
+  ): void {
+    try {
+      if (!hasCalls(delta)) return;
+      if (target.helper === true) {
+        // An injected factory may return a role's own provider. Its tracker is
+        // already merged by runUsageSnapshot; charging helperUsage too would
+        // count the same request twice.
+        if (target.provider !== this.providers.senior && target.provider !== this.providers.junior) {
+          addUsage(state.helperUsage, delta);
+        }
+        return;
+      }
+      addUsage(state.usageByRole[role], delta);
+      if (entry !== undefined) entry.usage = delta;
+      this.emitRuntime({ type: "call_usage", role, kind, usage: { ...delta } });
+    } catch {
+      // usage attribution never changes a run's outcome
+    }
+  }
+
+  /** Build the lifecycle used by providers that admit each HTTP retry separately. */
+  private providerAttemptAccounting(
+    state: CooperationState,
+    role: "senior" | "junior",
+    kind: string,
+    target: ProviderCallTarget,
+    onAttempt: (usage: UsageTotals) => void,
+  ): ProviderAttemptAccounting | undefined {
+    const budget = state.budget;
+    if (budget === null || target.provider.supportsAttemptAccounting !== true) return undefined;
+    return {
+      reserve: (messages, tools) =>
+        budget.reserve(role, kind, messages, tools, undefined, target.overrides),
+      settle: (reservation, usage, _error) => {
+        try {
+          budget.settle(
+            [reservation as BudgetReservation],
+            usage ?? emptyUsage(),
+            role,
+            kind,
+            target.overrides,
+          );
+        } finally {
+          // Keep actual spend visible even when settlement fails closed after
+          // an over-limit response or on malformed strict counters.
+          if (usage !== undefined) onAttempt(usage);
+        }
+      },
+    };
+  }
+
+  /**
+   * Run a provider call with per-attempt accounting when it owns HTTP retries;
+   * otherwise retain the logical-call fallback. The attempt sum completes the
+   * prompt audit only after every retry has settled.
+   */
+  private async measureProviderCall<T>(
+    state: CooperationState,
+    role: "senior" | "junior",
+    kind: string,
+    entry: PromptAuditEntry | undefined,
+    target: ProviderCallTarget,
+    call: (options: ChatOptions) => Promise<T>,
+    messages: ChatMessage[],
+    tools: Tool[] = [],
+  ): Promise<T> {
+    let attempted = emptyUsage();
+    const accounting = this.providerAttemptAccounting(
+      state,
+      role,
+      kind,
+      target,
+      (usage) => addUsage(attempted, usage),
+    );
+    if (accounting === undefined) {
+      return this.measureCall(
+        state,
+        role,
+        kind,
+        entry,
+        () => call({}),
+        messages,
+        tools,
+        [],
+        target,
+      );
+    }
+    try {
+      return await call({ attemptAccounting: accounting, strictUsage: true });
+    } finally {
+      this.attributeMeasuredUsage(state, role, kind, entry, attempted, target);
     }
   }
 
@@ -2248,8 +2523,20 @@ export class TwoBrothersHarness {
     try {
       const audit = this.auditPrompt(state, role, responseKind, messages, []);
       try {
-        text = await this.measureCall(state, role, responseKind, audit, () =>
-          this.providers[role].chat(messages, responseKind, this.options.signal, capture.options),
+        text = await this.measureProviderCall(
+          state,
+          role,
+          responseKind,
+          audit,
+          { provider: this.providers[role] },
+          (options) =>
+            this.providers[role].chat(
+              messages,
+              responseKind,
+              this.options.signal,
+              mergeChatOptions(capture.options, options),
+            ),
+          messages,
         );
       } catch (err) {
         if (!(err instanceof ProviderContextOverflowError)) throw err;
@@ -2258,8 +2545,20 @@ export class TwoBrothersHarness {
         if (!(await this.compactAfterOverflow(state))) throw err;
         const retry = withReplyFormat(rebuild === undefined ? messages : rebuild(), responseKind);
         const retryAudit = this.auditPrompt(state, role, responseKind, retry, []);
-        text = await this.measureCall(state, role, responseKind, retryAudit, () =>
-          this.providers[role].chat(retry, responseKind, this.options.signal, capture.options),
+        text = await this.measureProviderCall(
+          state,
+          role,
+          responseKind,
+          retryAudit,
+          { provider: this.providers[role] },
+          (options) =>
+            this.providers[role].chat(
+              retry,
+              responseKind,
+              this.options.signal,
+              mergeChatOptions(capture.options, options),
+            ),
+          retry,
         );
       }
     } finally {
@@ -2428,8 +2727,20 @@ export class TwoBrothersHarness {
     try {
       const audit = this.auditPrompt(state, role, kind, repaired, []);
       try {
-        return await this.measureCall(state, role, kind, audit, () =>
-          this.providers[role].chat(repaired, kind, this.options.signal, capture.options),
+        return await this.measureProviderCall(
+          state,
+          role,
+          kind,
+          audit,
+          { provider: this.providers[role] },
+          (options) =>
+            this.providers[role].chat(
+              repaired,
+              kind,
+              this.options.signal,
+              mergeChatOptions(capture.options, options),
+            ),
+          repaired,
         );
       } catch (err) {
         if (!(err instanceof ProviderContextOverflowError)) throw err;
@@ -2437,8 +2748,20 @@ export class TwoBrothersHarness {
         // the repair turn already rides in the shared context; rebuild from it
         const retry = withReplyFormat(rebuild === undefined ? repaired : rebuild(), kind);
         const retryAudit = this.auditPrompt(state, role, kind, retry, []);
-        return await this.measureCall(state, role, kind, retryAudit, () =>
-          this.providers[role].chat(retry, kind, this.options.signal, capture.options),
+        return await this.measureProviderCall(
+          state,
+          role,
+          kind,
+          retryAudit,
+          { provider: this.providers[role] },
+          (options) =>
+            this.providers[role].chat(
+              retry,
+              kind,
+              this.options.signal,
+              mergeChatOptions(capture.options, options),
+            ),
+          retry,
         );
       }
     } finally {
@@ -2466,8 +2789,27 @@ export class TwoBrothersHarness {
       // The summarizer is a real provider call on the role's provider, so its
       // tokens are attributed to that role (kind `compaction`) even though it
       // has no prompt-audit row.
-      const changed = await this.measureCall(state, role, "compaction", undefined, () =>
-        compactContext(state.ctx, this.providers[role], settings, this.options.signal),
+      const source = this.providers[role];
+      // Each summarizer attempt gets its own admission and settlement. Retry
+      // attempts therefore never stack reservations, while HTTP providers still
+      // account each transport attempt through measureProviderCall.
+      const changed = await compactContext(
+        state.ctx,
+        source,
+        settings,
+        this.options.signal,
+        undefined,
+        (messages) =>
+          this.measureProviderCall(
+            state,
+            role,
+            "compaction",
+            undefined,
+            { provider: source },
+            (options) =>
+              source.chat(messages, "compaction", this.options.signal, mergeChatOptions(undefined, options)),
+            messages,
+          ),
       );
       if (changed) {
         const summary = state.ctx.events.find(isCompactionSummary);
@@ -2477,7 +2819,13 @@ export class TwoBrothersHarness {
       }
       return changed;
     } catch (err) {
-      if (err instanceof ProviderAbortError) throw err; // a stop must unwind, not retry
+      if (
+        err instanceof ProviderAbortError ||
+        err instanceof RunBudgetExceededError ||
+        err instanceof RunBudgetUsageError
+      ) {
+        throw err;
+      }
       this.compactionFailed = true;
       const outcome =
         trigger === "overflow"
@@ -2973,6 +3321,96 @@ export class TwoBrothersHarness {
     return junior?.model || this.cfg.juniorModel || "junior";
   }
 
+  /** Resolve the helper's own family, output cap and price for ledger settlement. */
+  private helperBudgetConfig(
+    state: CooperationState,
+    role: "senior" | "junior",
+    model: string,
+    provider: Provider,
+  ): BudgetCallConfig | undefined {
+    if (state.budget === null) return undefined;
+    const tracked = provider as Provider & {
+      model?: string;
+      maxTokens?: number;
+      maxOutputTokens?: number;
+    };
+    const family =
+      provider instanceof AnthropicProvider
+        ? "anthropic"
+        : provider instanceof GoogleProvider
+          ? "google"
+          : provider instanceof OpenAICompatibleProvider
+            ? "openai-compatible"
+            : roleProviderKind(
+                this.cfg,
+                this.options.endpoints?.[role],
+                role,
+              ) ?? "openai-compatible";
+    const roleProvider = this.providers[role] as Provider & {
+      maxTokens?: number;
+      maxOutputTokens?: number;
+    };
+    const maxOutputTokens =
+      tracked.maxOutputTokens ??
+      tracked.maxTokens ??
+      roleProvider.maxOutputTokens ??
+      roleProvider.maxTokens ??
+      maxTokensForRole(this.cfg, role);
+    if (
+      maxOutputTokens === undefined ||
+      !Number.isSafeInteger(maxOutputTokens) ||
+      maxOutputTokens <= 0
+    ) {
+      throw new RunBudgetUsageError(
+        `run budget requires a positive maxTokens cap for subagent model "${model}"`,
+      );
+    }
+    const actualModel =
+      typeof tracked.model === "string" && tracked.model.trim() !== ""
+        ? tracked.model.trim()
+        : model;
+    const roleModel = (
+      this.options.endpoints?.[role]?.model ||
+      (role === "senior" ? this.cfg.seniorModel : this.cfg.juniorModel) ||
+      ""
+    ).trim();
+    const explicitPrice = actualModel === roleModel ? this.options.budget?.prices?.[role] : undefined;
+    const price = explicitPrice ?? priceForModel(actualModel);
+    if (this.options.budget?.maxCostNanoUsd !== undefined && price === undefined) {
+      throw new RunBudgetUsageError(
+        `run cost budget requires a price for subagent model "${actualModel}"`,
+      );
+    }
+    if (explicitPrice !== undefined) {
+      if (explicitPrice === null || typeof explicitPrice !== "object" || Array.isArray(explicitPrice)) {
+        throw new RunBudgetUsageError(`run budget price for subagent model "${actualModel}" must be an object`);
+      }
+      for (const key of ["inputPer1M", "outputPer1M"] as const) {
+        const value = explicitPrice[key];
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+          throw new RunBudgetUsageError(
+            `run budget price ${key} for subagent model "${actualModel}" must be finite and non-negative`,
+          );
+        }
+      }
+    }
+    if (price !== undefined) {
+      for (const key of ["inputPer1M", "outputPer1M", "cachedInputPer1M", "cacheWritePer1M"] as const) {
+        const value = price[key];
+        if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+          throw new RunBudgetUsageError(
+            `run budget price ${key} for subagent model "${actualModel}" must be finite and non-negative`,
+          );
+        }
+      }
+    }
+    return {
+      family,
+      maxOutputTokens,
+      ...(price !== undefined ? { price } : {}),
+    };
+  }
+
   /**
    * The read-only handle the server registers for one live child. `interrupt`
    * aborts the child's own controller only (never the parent run); it is
@@ -3437,7 +3875,13 @@ export class TwoBrothersHarness {
     control.settled = run.then(
       () => undefined,
       (exc) => {
-        if (exc instanceof ProviderAbortError) return; // parent unwind: already terminal
+        if (
+          exc instanceof ProviderAbortError ||
+          exc instanceof RunBudgetExceededError ||
+          exc instanceof RunBudgetUsageError
+        ) {
+          return; // parent unwind or the fail-closed error recorded by runChild
+        }
         const message = exc instanceof Error ? exc.message : String(exc);
         this.options.onProviderWarning?.(`subagent ${id} failed to settle: ${message}`);
       },
@@ -3598,11 +4042,27 @@ export class TwoBrothersHarness {
     };
 
     try {
+      const target: ProviderCallTarget = {
+        provider,
+        overrides: this.helperBudgetConfig(state, role, model, provider),
+        helper: true,
+      };
       const result = await runSubagent({
         id,
         task,
         role,
         provider,
+        measureCall: (messages, tools, call) =>
+          this.measureProviderCall(
+            state,
+            role,
+            "subagent",
+            undefined,
+            target,
+            (options) => call({ chat: options, toolChat: { ...options } }),
+            messages,
+            tools,
+          ),
         tools: childTools,
         systemPrompt,
         signal: childSignal,
@@ -3740,6 +4200,13 @@ export class TwoBrothersHarness {
       if (parentSignal?.aborted) throw new ProviderAbortError();
       return JSON.stringify(payload);
     } catch (exc) {
+      if (
+        exc instanceof RunBudgetExceededError ||
+        exc instanceof RunBudgetUsageError
+      ) {
+        state.backgroundFailure ??= exc;
+        throw exc;
+      }
       if (exc instanceof ProviderAbortError) throw exc;
       const message = exc instanceof Error ? exc.message : String(exc);
       const endedAt = Date.now();
@@ -3826,6 +4293,20 @@ export class TwoBrothersHarness {
    * cancelled, thrown) reaps. Fail-soft: a reap never blocks the session
    * release.
    */
+  private throwBackgroundFailure(state: CooperationState): void {
+    if (state.backgroundFailure !== undefined) throw state.backgroundFailure;
+  }
+
+  /** A budgeted result must include every helper attempt admitted before run end. */
+  private async reapBudgetedChildren(state: CooperationState): Promise<void> {
+    if (state.budget === null) return;
+    try {
+      await this.reapBackgroundChildren();
+    } catch {
+      // Matches the terminal reap: accounting never blocks session release.
+    }
+  }
+
   private async reapBackgroundChildren(): Promise<void> {
     const pending: ChildControl[] = [];
     for (const control of this.childRecords.values()) {
@@ -4004,6 +4485,12 @@ export class TwoBrothersHarness {
     try {
       result = String(await tool.execute(args, this.options.signal));
     } catch (exc) {
+      if (
+        exc instanceof RunBudgetExceededError ||
+        exc instanceof RunBudgetUsageError
+      ) {
+        throw exc;
+      }
       result = `tool error: ${exc instanceof Error ? exc.message : String(exc)}`;
       status = "error";
     }
@@ -4131,16 +4618,30 @@ export class TwoBrothersHarness {
       try {
         const audit = this.auditPrompt(state, role, auditKind, messages, tools);
         try {
-          response = await this.measureCall(state, role, auditKind, audit, () =>
-            chatWithTools(messages, tools, callOptions),
+          response = await this.measureProviderCall(
+            state,
+            role,
+            auditKind,
+            audit,
+            { provider },
+            (options) => chatWithTools(messages, tools, mergeChatOptions(callOptions, options)),
+            messages,
+            tools,
           );
         } catch (err) {
           if (!(err instanceof ProviderContextOverflowError)) throw err;
           if (!(await this.compactAfterOverflow(state))) throw err;
           messages = withReplyFormat(rebuild(), formatKind);
           const retryAudit = this.auditPrompt(state, role, auditKind, messages, tools);
-          response = await this.measureCall(state, role, auditKind, retryAudit, () =>
-            chatWithTools(messages, tools, callOptions),
+          response = await this.measureProviderCall(
+            state,
+            role,
+            auditKind,
+            retryAudit,
+            { provider },
+            (options) => chatWithTools(messages, tools, mergeChatOptions(callOptions, options)),
+            messages,
+            tools,
           );
         }
       } finally {
@@ -4656,6 +5157,7 @@ export class TwoBrothersHarness {
    */
   async run(task: string, context?: SharedContext): Promise<HarnessResult> {
     this.checkCancel(); // stopped before the start: raise, write nothing
+    const budget = this.createRunBudget();
     this.compactionFailed = false;
     this.compactionWarnings = [];
     this.lastErrors = [];
@@ -4690,6 +5192,8 @@ export class TwoBrothersHarness {
       compactNow: this.options.compaction?.force === true,
       promptAudits: [],
       usageByRole: { senior: emptyUsage(), junior: emptyUsage() },
+      helperUsage: emptyUsage(),
+      budget,
       approvalDenials: new Map(),
       injectedSkills: new Set(),
       todos: [],
@@ -4725,7 +5229,7 @@ export class TwoBrothersHarness {
       // without pretending a partial in-flight call already has usage.
       let lastUsage = emptyUsage();
       const emitUsageIfChanged = (): void => {
-        const current = this.usageSnapshot();
+        const current = this.runUsageSnapshot(budget, state.helperUsage);
         if (
           current.model_calls === lastUsage.model_calls &&
           current.input_tokens === lastUsage.input_tokens &&
@@ -4741,6 +5245,7 @@ export class TwoBrothersHarness {
         this.emitStream({ type: "usage", usage, at: nowIso() });
       };
       while (node !== "END") {
+        this.throwBackgroundFailure(state);
         await this.maybeCompact(state);
         // Operator steering lands at the state-machine node boundary. Draining
         // AFTER maybeCompact keeps the just-drained text out of a summary this
@@ -4748,9 +5253,12 @@ export class TwoBrothersHarness {
         // normal context envelope from here on. A stopped run drains nothing.
         this.drainSteering(state);
         node = await this.nodes[node](state);
+        this.throwBackgroundFailure(state);
         emitUsageIfChanged();
       }
 
+      await this.reapBudgetedChildren(state);
+      this.throwBackgroundFailure(state);
       const result: HarnessResult = {
         task,
         messages: state.runEvents,
@@ -4767,7 +5275,7 @@ export class TwoBrothersHarness {
           ...this.instructionWarnings,
         ],
         cancelled: false,
-        usage: this.usageSnapshot(),
+        usage: this.runUsageSnapshot(budget, state.helperUsage),
         promptAudits: state.promptAudits,
         ...this.usageByRoleField(state),
         ...(state.todos.length > 0
@@ -4780,6 +5288,7 @@ export class TwoBrothersHarness {
       this.emitStream({ type: "result", result: this.streamSummary(result, ctx), at: nowIso() });
       return result;
     } catch (err) {
+      await this.reapBudgetedChildren(state);
       if (err instanceof ProviderAbortError) {
         status = "cancelled";
         this.emitStream({ type: "run_status", status: "cancelled", at: nowIso() });
@@ -4802,7 +5311,7 @@ export class TwoBrothersHarness {
             ...this.instructionWarnings,
           ],
           cancelled: true,
-          usage: this.usageSnapshot(),
+          usage: this.runUsageSnapshot(budget, state.helperUsage),
           promptAudits: state.promptAudits,
           ...this.usageByRoleField(state),
           ...(state.todos.length > 0
@@ -4818,7 +5327,7 @@ export class TwoBrothersHarness {
       // `run_error`/`run_end` and the failed run record. Purely additive; the
       // error's identity and message are unchanged.
       try {
-        attachRunFailureUsage(err, this.usageSnapshot());
+        attachRunFailureUsage(err, this.runUsageSnapshot(budget, state.helperUsage));
       } catch {
         // a broken usage tracker never replaces the real run failure
       }

@@ -27,6 +27,7 @@ import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
 import {
   compactionSettingsFromConfig,
+  runBudgetFromConfig,
   resolveConfig,
   maxTokensForRole,
   thinkingBudgetForRole,
@@ -1496,6 +1497,7 @@ async function runOnce(
   try {
     const hasScopes = Object.values(toolScopes).some((list) => list !== undefined);
     const compaction = compactionSettingsFromConfig(cfg);
+    const budget = runBudgetFromConfig(cfg);
     const providerWarnings = providerWarningSink(io, 3, textStyle);
     const native = nativeProviders(cfg, endpoints, providerWarnings);
     // Advisory repeat guard: default on; `TWO_BROTHERS_REPEAT_GUARD=off`
@@ -1508,6 +1510,7 @@ async function runOnce(
       ...(endpoints ? { endpoints } : {}),
       ...native,
       ...(compaction ? { compaction } : {}),
+      ...(budget ? { budget } : {}),
       ...(repeatToolGuard !== undefined ? { repeatToolGuard } : {}),
       ...(options.dedupeInitialTask === true ? { dedupeInitialTask: true } : {}),
       ...(spillRoot ? { spill: { root: spillRoot } } : {}),
@@ -4426,6 +4429,7 @@ function doConfig(
     config: cfg,
     env: process.env,
     settings: store.read(),
+    runBudget: store.readRunBudget(),
     flags: values,
     presets: mergeSeedPresets(store.readProviders()),
     cwd: process.cwd(),

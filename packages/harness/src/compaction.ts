@@ -634,6 +634,8 @@ export async function compactContext(
   provider: Provider,
   settings: CompactionSettings = {},
   signal?: AbortSignal,
+  beforeChat?: (messages: ChatMessage[]) => void,
+  chat?: (messages: ChatMessage[]) => Promise<string>,
 ): Promise<boolean> {
   const events = ctx.events;
   if (events.length === 0) return false;
@@ -682,9 +684,12 @@ export async function compactContext(
       content: requestFor(budget === undefined ? source : boundSummarizerSource(source, budget)),
     },
   ];
+  const sendChat = chat ?? ((messages: ChatMessage[]) => provider.chat(messages, "compaction", signal));
   let raw: string;
   try {
-    raw = await provider.chat(summarizerMessages(sourceBudget), "compaction", signal);
+    const messages = summarizerMessages(sourceBudget);
+    beforeChat?.(messages);
+    raw = await sendChat(messages);
   } catch (err) {
     // One tighter retry on a summarizer overflow, char mode only (token mode
     // keeps its known-window path unchanged): halve the budget the request
@@ -703,7 +708,9 @@ export async function compactContext(
       ENTRY_MAX_CHARS,
       Math.floor(Math.min(sourceBudget, source.length) / 2),
     );
-    raw = await provider.chat(summarizerMessages(tighter), "compaction", signal);
+    const messages = summarizerMessages(tighter);
+    beforeChat?.(messages);
+    raw = await sendChat(messages);
   }
   const trimmed = String(raw ?? "").trim();
   const summary = (

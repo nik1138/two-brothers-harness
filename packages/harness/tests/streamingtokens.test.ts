@@ -501,7 +501,9 @@ test("a mid-stream disconnect is retryable and the retry delivers the full text"
     assert.equal(text, FULL_TEXT);
     assert.equal(deltas[0], "Hel", "the partial delta was already delivered");
     assert.deepEqual(deltas.slice(1), TEXT_CHUNKS, "the retry re-sent the whole reply");
-    assert.equal(provider.usageSnapshot().model_calls, 1, "usage records the successful attempt only");
+    assert.equal(provider.usageSnapshot().model_calls, 2, "both transport attempts are recorded");
+    assert.equal(provider.usageSnapshot().input_tokens, 11, "the failed attempt supplied no token counters");
+    assert.equal(provider.usageSnapshot().output_tokens, 7);
   } finally {
     await stub.close();
   }

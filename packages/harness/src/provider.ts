@@ -110,6 +110,13 @@ export interface Provider {
     tools: Tool[],
     options?: ToolChatOptions,
   ): Promise<ToolChatResponse>;
+
+  /**
+   * True only when the provider owns an HTTP retry loop and honors
+   * `ChatOptions.attemptAccounting` for every attempt. Custom providers leave
+   * this unset and are accounted once around the logical call by the harness.
+   */
+  readonly supportsAttemptAccounting?: boolean;
 }
 
 /** A tool the model may call: JSON-schema description + local execution. */
@@ -171,9 +178,25 @@ export type ChatDeltaKind = "text" | "thinking";
  * that ignores the stream request answers with a normal JSON completion; it is
  * parsed as such and no deltas are emitted (see the module header).
  */
+/**
+ * Per-attempt budget lifecycle for providers that own retries. `reserve` runs
+ * immediately before each HTTP attempt; `settle` runs exactly once after it,
+ * before any retry delay. A settlement exception escapes the retry loop and is
+ * never treated as a provider failure. `usage` is undefined only when the
+ * failed attempt supplied no usage at all.
+ */
+export interface ProviderAttemptAccounting {
+  reserve(messages: ChatMessage[], tools: Tool[]): unknown;
+  settle(reservation: unknown, usage: UsageTotals | undefined, error: unknown): void;
+}
+
 export interface ChatOptions {
   onDelta?: (delta: string) => void;
   onThinkingDelta?: (delta: string) => void;
+  /** Per-attempt admission/settlement, honored by BaseHttpProvider subclasses. */
+  attemptAccounting?: ProviderAttemptAccounting;
+  /** Preserve malformed supplied counters so a budget can fail closed. */
+  strictUsage?: boolean;
 }
 
 export interface ToolChatOptions extends ChatOptions {
@@ -472,9 +495,111 @@ export function emptyUsage(): UsageTotals {
   };
 }
 
+function emptyAttemptUsage(): UsageTotals {
+  return { ...emptyUsage(), model_calls: 1 };
+}
+
+function invalidAttemptUsage(strict: boolean): UsageTotals {
+  const value = strict ? Number.NaN : 0;
+  return {
+    model_calls: 1,
+    input_tokens: value,
+    output_tokens: value,
+    cached_tokens: value,
+    cache_write_tokens: value,
+  };
+}
+
+function invalidUsageCounters(strict: boolean): Omit<UsageTotals, "model_calls"> {
+  const value = strict ? Number.NaN : 0;
+  return {
+    input_tokens: value,
+    output_tokens: value,
+    cached_tokens: value,
+    cache_write_tokens: value,
+  };
+}
+
 function coerceInt(value: unknown): number {
   const num = Number(value);
   return Number.isFinite(num) ? Math.trunc(num) : 0;
+}
+
+function exactAdd(total: number, value: unknown): number {
+  if (value === undefined) return total;
+  try {
+    return total + Number(value);
+  } catch {
+    return Number.NaN;
+  }
+}
+
+/** Missing wire counters are zero; supplied malformed ones stay malformed. */
+function usageCounter(value: unknown, strict: boolean): number {
+  if (value === undefined) return 0;
+  if (!strict) return coerceInt(value);
+  try {
+    return Number(value);
+  } catch {
+    return Number.NaN;
+  }
+}
+
+function isUsageCounterValue(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function wireUsage(data: unknown, key: string): Record<string, unknown> | undefined {
+  return isRecord(data) && isRecord(data[key]) ? data[key] : undefined;
+}
+
+function wireCounterIssue(
+  usage: Record<string, unknown>,
+  key: string,
+  required = false,
+): string | undefined {
+  const value = usage[key];
+  if (value === undefined && !required) return undefined;
+  return isUsageCounterValue(value)
+    ? undefined
+    : `${key} must be a non-negative safe integer`;
+}
+
+function openAIUsageIssue(data: unknown): string | undefined {
+  const usage = wireUsage(data, "usage");
+  if (usage === undefined) return "missing usage";
+  const details = usage.prompt_tokens_details;
+  if (details !== undefined && !isRecord(details)) {
+    return "prompt_tokens_details must be an object";
+  }
+  return (
+    wireCounterIssue(usage, "prompt_tokens", true) ??
+    wireCounterIssue(usage, "completion_tokens", true) ??
+    wireCounterIssue(usage, "prompt_cache_hit_tokens") ??
+    (isRecord(details) ? wireCounterIssue(details, "cached_tokens") : undefined)
+  );
+}
+
+function anthropicUsageIssue(data: unknown): string | undefined {
+  const usage = wireUsage(data, "usage");
+  if (usage === undefined) return "missing usage";
+  return (
+    wireCounterIssue(usage, "input_tokens", true) ??
+    wireCounterIssue(usage, "output_tokens", true) ??
+    wireCounterIssue(usage, "cache_read_input_tokens") ??
+    wireCounterIssue(usage, "cache_creation_input_tokens")
+  );
+}
+
+function googleUsageIssue(data: unknown): string | undefined {
+  const usage = wireUsage(data, "usageMetadata");
+  if (usage === undefined) return "missing usageMetadata";
+  return (
+    wireCounterIssue(usage, "promptTokenCount", true) ??
+    wireCounterIssue(usage, "candidatesTokenCount", true) ??
+    wireCounterIssue(usage, "cachedContentTokenCount") ??
+    wireCounterIssue(usage, "thoughtsTokenCount")
+  );
 }
 
 /**
@@ -490,7 +615,7 @@ function coerceInt(value: unknown): number {
  * to read, so nothing is guessed. Anthropic's `cache_creation_input_tokens`
  * is mapped by its own adapter.
  */
-export function extractUsage(data: unknown): Omit<UsageTotals, "model_calls"> {
+export function extractUsage(data: unknown, strict = false): Omit<UsageTotals, "model_calls"> {
   const usage =
     data && typeof data === "object"
       ? ((data as Record<string, unknown>).usage as Record<string, unknown> | undefined)
@@ -500,10 +625,11 @@ export function extractUsage(data: unknown): Omit<UsageTotals, "model_calls"> {
     raw.prompt_tokens_details && typeof raw.prompt_tokens_details === "object"
       ? (raw.prompt_tokens_details as Record<string, unknown>)
       : {};
-  const cached = coerceInt(details.cached_tokens) || coerceInt(raw.prompt_cache_hit_tokens);
+  const cached =
+    usageCounter(details.cached_tokens, strict) || usageCounter(raw.prompt_cache_hit_tokens, strict);
   return {
-    input_tokens: coerceInt(raw.prompt_tokens),
-    output_tokens: coerceInt(raw.completion_tokens),
+    input_tokens: usageCounter(raw.prompt_tokens, strict),
+    output_tokens: usageCounter(raw.completion_tokens, strict),
     cached_tokens: cached,
     cache_write_tokens: 0,
   };
@@ -553,6 +679,31 @@ export class UsageTracker {
       (this.totals.cache_write_tokens ?? 0) + coerceInt(cacheWriteTokens);
     if (promptTokens !== undefined) {
       this.totals.prompt_tokens = (this.totals.prompt_tokens ?? 0) + coerceInt(promptTokens);
+    }
+  }
+
+  /**
+   * Budgeted accounting keeps malformed supplied counters visible (NaN,
+   * negative or unsafe values) instead of coercing them to zero. The ordinary
+   * telemetry path above remains tolerant.
+   */
+  recordExact(
+    inputTokens: unknown,
+    outputTokens: unknown,
+    cachedTokens: unknown,
+    cacheWriteTokens: unknown,
+    promptTokens?: unknown,
+  ): void {
+    this.totals.model_calls += 1;
+    this.totals.input_tokens = exactAdd(this.totals.input_tokens, inputTokens);
+    this.totals.output_tokens = exactAdd(this.totals.output_tokens, outputTokens);
+    this.totals.cached_tokens = exactAdd(this.totals.cached_tokens, cachedTokens);
+    this.totals.cache_write_tokens = exactAdd(
+      this.totals.cache_write_tokens ?? 0,
+      cacheWriteTokens,
+    );
+    if (promptTokens !== undefined) {
+      this.totals.prompt_tokens = exactAdd(this.totals.prompt_tokens ?? 0, promptTokens);
     }
   }
 
@@ -882,9 +1033,12 @@ const RETRYABLE_TRANSPORT_PATTERN = providerErrorPattern([
 
 /** Raised when the run's cancel signal fires; never retried, never swallowed. */
 export class ProviderAbortError extends Error {
-  constructor(message = "run cancelled") {
+  readonly usage?: unknown;
+
+  constructor(message = "run cancelled", usage?: unknown) {
     super(message);
     this.name = "AbortError";
+    this.usage = usage;
   }
 }
 
@@ -894,9 +1048,12 @@ export class ProviderAbortError extends Error {
  * because a small timeout is the usual cause of a slow-model failure.
  */
 export class ProviderTimeoutError extends Error {
-  constructor(message: string) {
+  readonly usage?: unknown;
+
+  constructor(message: string, usage?: unknown) {
     super(message);
     this.name = "ProviderTimeoutError";
+    this.usage = usage;
   }
 }
 
@@ -940,6 +1097,8 @@ export class ProviderHttpError extends Error {
    * loop.
    */
   readonly retryAfterSeconds?: number;
+  /** Raw response usage when the failed response supplied it. */
+  readonly usage?: unknown;
 
   constructor(
     status: number,
@@ -947,6 +1106,7 @@ export class ProviderHttpError extends Error {
     retryable: boolean,
     reason?: string,
     retryAfterSeconds?: number,
+    usage?: unknown,
   ) {
     super(message);
     this.name = "ProviderHttpError";
@@ -954,6 +1114,7 @@ export class ProviderHttpError extends Error {
     this.retryable = retryable;
     this.reason = reason ?? (retryable ? "http-retryable" : "http-fatal");
     this.retryAfterSeconds = retryAfterSeconds;
+    this.usage = usage;
   }
 }
 
@@ -962,8 +1123,8 @@ export class ProviderHttpError extends Error {
  * should compact the context and run again, not resend the same request.
  */
 export class ProviderContextOverflowError extends ProviderHttpError {
-  constructor(status: number, message: string) {
-    super(status, message, false, "context-overflow");
+  constructor(status: number, message: string, usage?: unknown) {
+    super(status, message, false, "context-overflow", undefined, usage);
     this.name = "ProviderContextOverflowError";
   }
 }
@@ -1147,6 +1308,34 @@ function describeFetchError(exc: unknown): string {
   const code = (cause as { code?: unknown } | undefined)?.code;
   if (typeof code === "string" && code) return `${exc.message} (${code})`;
   return exc.message;
+}
+
+/** Usage supplied directly by a transport error or nested under `cause`. */
+function attachedErrorUsage(error: unknown): unknown {
+  let current = error;
+  for (let depth = 0; depth < 8 && current !== null && typeof current === "object"; depth += 1) {
+    const record = current as Record<string, unknown>;
+    if ("usage" in record) return record.usage;
+    if ("usageMetadata" in record) return record.usageMetadata;
+    current = record.cause;
+  }
+  return undefined;
+}
+
+/** Preserve usage on stream/timeout wrappers without replacing the real error. */
+function attachErrorUsage(error: unknown, usage: unknown): unknown {
+  if (usage === undefined) return error;
+  if (error !== null && typeof error === "object") {
+    try {
+      (error as Record<string, unknown>).usage = usage;
+      return error;
+    } catch {
+      // Frozen/non-extensible transport errors are wrapped below.
+    }
+  }
+  const wrapped = new Error(`provider attempt failed: ${String(error)}`, { cause: error });
+  (wrapped as Error & { usage?: unknown }).usage = usage;
+  return wrapped;
 }
 
 /** Tolerant read of a models payload: array, `{data: [...]}` or `{models: [...]}`. */
@@ -1402,6 +1591,9 @@ export interface StreamState {
    * what a non-streaming call would return.
    */
   thinking: string;
+  /** Strict usage accounting remembers missing or malformed streamed counters. */
+  usageSeen?: boolean;
+  usageInvalid?: boolean;
 }
 
 /** The earliest blank-line frame boundary, or null while a frame is incomplete. */
@@ -1535,6 +1727,7 @@ function clipErrorDetail(message: string): string {
  * no deltas, same retry/error classification.
  */
 export abstract class BaseHttpProvider implements Provider {
+  readonly supportsAttemptAccounting = true;
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
@@ -1558,6 +1751,15 @@ export abstract class BaseHttpProvider implements Provider {
   /** Per-instance diagnostics sink (subclasses may use it for their own warns). */
   protected readonly onWarning: (line: string) => void;
   private timeoutWarnings = 0;
+  private usageInvalidReason: string | undefined;
+  private attemptUsageIssue: string | undefined;
+
+  protected noteUsageIssue(issue: string | undefined): void {
+    if (issue !== undefined) {
+      this.usageInvalidReason ??= issue;
+      this.attemptUsageIssue ??= issue;
+    }
+  }
 
   constructor(cfg: ModelProviderConfig) {
     this.baseUrl = cfg.baseUrl.replace(/\/+$/, "");
@@ -1601,6 +1803,22 @@ export abstract class BaseHttpProvider implements Provider {
     return this.usage.snapshot();
   }
 
+  usageSnapshotStrict(): UsageTotals {
+    if (this.usageInvalidReason !== undefined) {
+      throw new Error(`invalid provider usage: ${this.usageInvalidReason}`);
+    }
+    const snapshot = this.usage.snapshot();
+    for (const key of USAGE_KEYS) {
+      if (!isUsageCounterValue(snapshot[key])) {
+        throw new Error(`invalid provider usage: ${key} must be a non-negative safe integer`);
+      }
+    }
+    if (snapshot.prompt_tokens !== undefined && !isUsageCounterValue(snapshot.prompt_tokens)) {
+      throw new Error("invalid provider usage: prompt_tokens must be a non-negative safe integer");
+    }
+    return snapshot;
+  }
+
   /**
    * Provider identity headers for this endpoint. Only OpenCode needs any
    * (client user agent + stable session); every other target stays empty so
@@ -1630,8 +1848,19 @@ export abstract class BaseHttpProvider implements Provider {
     tools: Tool[] | undefined,
   ): Record<string, unknown>;
 
-  /** Record one successful response's token usage. */
-  protected abstract recordUsage(data: unknown): void;
+  /** Adapter-specific usage extraction; undefined means the payload supplied none. */
+  protected abstract usageForData(
+    data: unknown,
+    strict?: boolean,
+  ): Omit<UsageTotals, "model_calls"> | undefined;
+
+  /** Usage accumulated by a failed stream, when its adapter exposed any. */
+  protected streamUsage(
+    _state: StreamState,
+    _strict?: boolean,
+  ): Omit<UsageTotals, "model_calls"> | undefined {
+    return undefined;
+  }
 
   /**
    * Normalize a failed response into the text the registry classifies. The
@@ -1723,27 +1952,98 @@ export abstract class BaseHttpProvider implements Provider {
     options?: ChatOptions,
   ): Promise<unknown> {
     const delays = backoffDelays(this.retries, this.backoffBase, this.backoffCap);
+    const attemptTools = tools ?? [];
+    const accounting = options?.attemptAccounting;
     let attempt = 0;
     while (true) {
       this.checkAbort(signal);
+      this.attemptUsageIssue = undefined;
+      // Admission belongs to one HTTP attempt. It is settled before the retry
+      // decision/backoff, so a later attempt can reuse the released allowance.
+      const reservation = accounting?.reserve(messages, attemptTools);
+      let data: unknown;
+      let failure: unknown;
+      let failed = false;
+      let usage: UsageTotals | undefined;
       try {
-        const data = await this.attempt(messages, tools, signal, options);
-        this.recordUsage(data);
-        return data;
+        data = await this.attempt(messages, tools, signal, options);
+        usage = this.normalizeUsage(data, options?.strictUsage === true) ?? emptyAttemptUsage();
+        this.recordAttemptUsage(usage, options?.strictUsage === true);
       } catch (err) {
-        if (err instanceof ProviderAbortError) throw err; // a stop must unwind, not retry
-        if (!classifyProviderError(err).retryable) throw err; // fatal: fail fast with its message
-        if (attempt >= delays.length) throw err;
-        if (err instanceof ProviderTimeoutError) this.warnTimeout(attempt);
-        const retryAfter = err instanceof ProviderHttpError ? err.retryAfterSeconds : undefined;
-        // Provider-supplied delays are honored exactly; only the scheduled
-        // exponential backoff is jittered.
-        const delay =
-          retryAfter ?? jitterBackoffSeconds(delays[attempt], this.random);
+        failed = true;
+        failure = err;
+        usage = this.normalizeUsage(attachedErrorUsage(err), options?.strictUsage === true);
+        if (usage !== undefined) this.recordAttemptUsage(usage, options?.strictUsage === true);
+      }
+      // Deliberately outside the attempt catch: a budget/accounting exception
+      // must escape unchanged and must never trigger a provider retry.
+      accounting?.settle(reservation, usage, failure);
+      if (failed) {
+        if (failure instanceof ProviderAbortError) throw failure;
+        if (!classifyProviderError(failure).retryable) throw failure;
+        if (attempt >= delays.length) throw failure;
+        if (failure instanceof ProviderTimeoutError) this.warnTimeout(attempt);
+        const retryAfter =
+          failure instanceof ProviderHttpError ? failure.retryAfterSeconds : undefined;
+        const delay = retryAfter ?? jitterBackoffSeconds(delays[attempt], this.random);
         await this.wait(delay, signal);
         attempt += 1;
+        continue;
       }
+      return data;
     }
+  }
+
+  /** Normalize response/transport usage without losing strict malformed values. */
+  private normalizeUsage(data: unknown, strict: boolean): UsageTotals | undefined {
+    if (strict && this.attemptUsageIssue !== undefined) return invalidAttemptUsage(true);
+    if (data === undefined) return undefined;
+    if (data === null || typeof data !== "object") return invalidAttemptUsage(strict);
+    if (Array.isArray(data)) return invalidAttemptUsage(strict);
+    const raw = data as Record<string, unknown>;
+    const normalized =
+      "model_calls" in raw || "cached_tokens" in raw || "cache_write_tokens" in raw;
+    const extracted = normalized ? undefined : this.usageForData(data, strict);
+    if (!normalized && extracted === undefined) return undefined;
+    const counter = (key: keyof Omit<UsageTotals, "model_calls">): number =>
+      normalized
+        ? strict && !(key in raw)
+          ? Number.NaN
+          : usageCounter(raw[key], strict)
+        : usageCounter(extracted?.[key], strict);
+    const out: UsageTotals = {
+      model_calls: 1,
+      input_tokens: counter("input_tokens"),
+      output_tokens: counter("output_tokens"),
+      cached_tokens: counter("cached_tokens"),
+      cache_write_tokens: counter("cache_write_tokens"),
+    };
+    if (normalized) {
+      if (raw.prompt_tokens !== undefined) out.prompt_tokens = counter("prompt_tokens");
+    } else if (extracted?.prompt_tokens !== undefined) {
+      out.prompt_tokens = extracted.prompt_tokens;
+    }
+    return out;
+  }
+
+  private recordAttemptUsage(usage: UsageTotals, strict: boolean): void {
+    if (strict) {
+      this.usage.recordExact(
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.cached_tokens,
+        usage.cache_write_tokens,
+        usage.prompt_tokens,
+      );
+      return;
+    }
+    this.usage.record(
+      usage.input_tokens,
+      usage.output_tokens,
+      usage.cached_tokens,
+      usage.cache_write_tokens,
+      usage.prompt_tokens,
+    );
   }
 
   /**
@@ -1892,6 +2192,8 @@ export abstract class BaseHttpProvider implements Provider {
       buffer += tail;
       rememberUnframed(tail);
       if (!finished && buffer.trim() !== "") dispatch(buffer);
+    } catch (err) {
+      throw attachErrorUsage(err, this.streamUsage(state, options?.strictUsage === true));
     } finally {
       await reader.cancel().catch(() => undefined);
     }
@@ -1942,7 +2244,13 @@ export abstract class BaseHttpProvider implements Provider {
         );
         const { message, overflow } = described;
         const clipped = clipErrorDetail(message);
-        if (overflow) throw new ProviderContextOverflowError(response.status, clipped);
+        const parsed = parseJson(detail);
+        const responseUsage =
+          parsed !== null && typeof parsed === "object" &&
+          ("usage" in parsed || "usageMetadata" in parsed)
+            ? parsed
+            : undefined;
+        if (overflow) throw new ProviderContextOverflowError(response.status, clipped, responseUsage);
         const { retryable, reason } = classifyProviderErrorContext({
           status: response.status,
           message: clipped,
@@ -1960,6 +2268,7 @@ export abstract class BaseHttpProvider implements Provider {
           retryable,
           reason,
           retryable ? retryAfterSeconds : undefined,
+          responseUsage,
         );
       }
       if (!streaming) return (await response.json()) as unknown;
@@ -1970,16 +2279,24 @@ export abstract class BaseHttpProvider implements Provider {
       if (!this.isEventStream(response)) return await this.readJsonCompletion(response);
       return await this.consumeStream(response, options);
     } catch (err) {
+      const usage = attachedErrorUsage(err);
       if (signal?.aborted || this.runSignal?.aborted) {
-        throw new ProviderAbortError();
+        throw new ProviderAbortError(undefined, usage);
       }
       if (controller.signal.aborted) {
-        throw new ProviderTimeoutError(`request to ${url} timed out after ${this.timeout}s`);
+        throw new ProviderTimeoutError(
+          `request to ${url} timed out after ${this.timeout}s`,
+          usage,
+        );
       }
       // A dropped/broken stream is a transport failure: wrap it with the
-      // underlying cause so the registry's transport rules classify it.
+      // underlying cause so the registry's transport rules classify it, while
+      // retaining any usage reported before the stream broke.
       if (streaming && !(err instanceof ProviderHttpError)) {
-        throw new Error(`stream from ${url} failed: ${describeFetchError(err)}`);
+        throw attachErrorUsage(
+          new Error(`stream from ${url} failed: ${describeFetchError(err)}`, { cause: err }),
+          usage,
+        );
       }
       throw err;
     } finally {
@@ -2080,8 +2397,29 @@ export class OpenAICompatibleProvider extends BaseHttpProvider {
     return body;
   }
 
-  protected recordUsage(data: unknown): void {
-    this.usage.recordResponse(data);
+  protected usageForData(data: unknown, strict = false): Omit<UsageTotals, "model_calls"> | undefined {
+    const issue = openAIUsageIssue(data);
+    this.noteUsageIssue(issue);
+    if (!isRecord(data) || !("usage" in data)) return strict ? invalidUsageCounters(true) : undefined;
+    if (strict && issue !== undefined) return invalidUsageCounters(true);
+    return isRecord(data.usage) ? extractUsage(data, strict) : invalidUsageCounters(strict);
+  }
+
+  protected override streamUsage(
+    state: StreamState,
+    strict = false,
+  ): Omit<UsageTotals, "model_calls"> | undefined {
+    const stream = state as OpenAIStreamState;
+    const usage = stream.usage;
+    const issue =
+      stream.usageInvalid === true || stream.usageSeen !== true || usage === undefined
+        ? "missing or malformed streamed usage"
+        : openAIUsageIssue({ usage });
+    this.noteUsageIssue(issue);
+    if (stream.usageInvalid === true || stream.usageSeen !== true) return invalidUsageCounters(strict);
+    if (usage === undefined) return strict ? invalidUsageCounters(true) : undefined;
+    if (strict && issue !== undefined) return invalidUsageCounters(true);
+    return isRecord(usage) ? extractUsage({ usage }, strict) : invalidUsageCounters(strict);
   }
 
   protected override streamBodyExtras(): Record<string, unknown> {
@@ -2102,7 +2440,14 @@ export class OpenAICompatibleProvider extends BaseHttpProvider {
     const stream = state as OpenAIStreamState;
     const parsed = parseJson(frame.data);
     if (!isRecord(parsed)) return false;
-    if (isRecord(parsed.usage)) stream.usage = parsed.usage;
+    if ("usage" in parsed) {
+      stream.usageSeen = true;
+      if (isRecord(parsed.usage)) stream.usage = parsed.usage;
+      else {
+        stream.usageInvalid = true;
+        this.noteUsageIssue("usage must be an object");
+      }
+    }
     const choice = Array.isArray(parsed.choices) && isRecord(parsed.choices[0])
       ? parsed.choices[0]
       : undefined;
@@ -2145,6 +2490,10 @@ export class OpenAICompatibleProvider extends BaseHttpProvider {
     if (calls.length > 0) message.tool_calls = calls;
     const data: Record<string, unknown> = { choices: [{ message }] };
     if (stream.usage !== undefined) data.usage = stream.usage;
+    if (stream.usageSeen !== true) {
+      stream.usageInvalid = true;
+      this.noteUsageIssue("missing streamed usage");
+    }
     return data;
   }
 }
@@ -2377,14 +2726,14 @@ function anthropicCompletion(data: unknown, url: string): ToolChatResponse {
  * 0 — honest accounting never invents cache activity from a request that
  * merely carried a breakpoint.
  */
-function anthropicUsage(data: unknown): Omit<UsageTotals, "model_calls"> {
+function anthropicUsage(data: unknown, strict = false): Omit<UsageTotals, "model_calls"> {
   const usage = isRecord(data) && isRecord(data.usage) ? data.usage : {};
-  const input = coerceInt(usage.input_tokens);
-  const cached = coerceInt(usage.cache_read_input_tokens);
-  const written = coerceInt(usage.cache_creation_input_tokens);
+  const input = usageCounter(usage.input_tokens, strict);
+  const cached = usageCounter(usage.cache_read_input_tokens, strict);
+  const written = usageCounter(usage.cache_creation_input_tokens, strict);
   return {
     input_tokens: input,
-    output_tokens: coerceInt(usage.output_tokens),
+    output_tokens: usageCounter(usage.output_tokens, strict),
     cached_tokens: cached,
     cache_write_tokens: written,
     // Anthropic's input_tokens is uncached only; the prompt total is all three.
@@ -2456,6 +2805,8 @@ interface AnthropicStreamState extends StreamState {
  */
 export class AnthropicProvider extends BaseHttpProvider {
   readonly maxTokens: number;
+  /** Worst-case output cap actually sent on the wire, including thinking headroom. */
+  readonly maxOutputTokens: number;
   /** Effective extended-thinking budget; undefined = thinking not requested. */
   readonly thinkingBudgetTokens?: number;
   private thinkingCapWarned = false;
@@ -2478,6 +2829,10 @@ export class AnthropicProvider extends BaseHttpProvider {
       );
     }
     this.thinkingBudgetTokens = normalized;
+    this.maxOutputTokens =
+      normalized !== undefined && normalized >= this.maxTokens
+        ? normalized + ANTHROPIC_THINKING_MAX_TOKENS_HEADROOM
+        : this.maxTokens;
   }
 
   /**
@@ -2488,16 +2843,15 @@ export class AnthropicProvider extends BaseHttpProvider {
    */
   private requestMaxTokens(): number {
     const budget = this.thinkingBudgetTokens;
-    if (budget === undefined || budget < this.maxTokens) return this.maxTokens;
-    const raised = budget + ANTHROPIC_THINKING_MAX_TOKENS_HEADROOM;
+    if (this.maxOutputTokens === this.maxTokens) return this.maxTokens;
     if (!this.thinkingCapWarned) {
       this.thinkingCapWarned = true;
       this.onWarning(
         `[warn] thinking budget ${budget} needs max_tokens greater than it; ` +
-          `sending max_tokens ${raised} (raise --max-tokens to choose the cap)`,
+          `sending max_tokens ${this.maxOutputTokens} (raise --max-tokens to choose the cap)`,
       );
     }
-    return raised;
+    return this.maxOutputTokens;
   }
 
   /**
@@ -2567,7 +2921,12 @@ export class AnthropicProvider extends BaseHttpProvider {
     }
     if (type === "message_start") {
       const message = isRecord(parsed.message) ? parsed.message : {};
+      stream.usageSeen = true;
       if (isRecord(message.usage)) Object.assign(stream.usage, message.usage);
+      else {
+        stream.usageInvalid = true;
+        this.noteUsageIssue("message_start.usage must be an object");
+      }
       return false;
     }
     if (type === "content_block_start") {
@@ -2643,7 +3002,12 @@ export class AnthropicProvider extends BaseHttpProvider {
       return false;
     }
     if (type === "message_delta") {
+      stream.usageSeen = true;
       if (isRecord(parsed.usage)) Object.assign(stream.usage, parsed.usage);
+      else {
+        stream.usageInvalid = true;
+        this.noteUsageIssue("message_delta.usage must be an object");
+      }
       return false;
     }
     return type === "message_stop";
@@ -2679,6 +3043,10 @@ export class AnthropicProvider extends BaseHttpProvider {
       }
     }
     if (content.length === 0 && stream.text) content.push({ type: "text", text: stream.text });
+    if (stream.usageSeen !== true) {
+      stream.usageInvalid = true;
+      this.noteUsageIssue("missing streamed usage");
+    }
     return { content, usage: stream.usage };
   }
 
@@ -2730,15 +3098,28 @@ export class AnthropicProvider extends BaseHttpProvider {
     return body;
   }
 
-  protected recordUsage(data: unknown): void {
-    const usage = anthropicUsage(data);
-    this.usage.record(
-      usage.input_tokens,
-      usage.output_tokens,
-      usage.cached_tokens,
-      usage.cache_write_tokens,
-      usage.prompt_tokens,
-    );
+  protected usageForData(data: unknown, strict = false): Omit<UsageTotals, "model_calls"> | undefined {
+    const issue = anthropicUsageIssue(data);
+    this.noteUsageIssue(issue);
+    if (!isRecord(data) || !("usage" in data)) return strict ? invalidUsageCounters(true) : undefined;
+    if (strict && issue !== undefined) return invalidUsageCounters(true);
+    return isRecord(data.usage) ? anthropicUsage(data, strict) : invalidUsageCounters(strict);
+  }
+
+  protected override streamUsage(
+    state: StreamState,
+    strict = false,
+  ): Omit<UsageTotals, "model_calls"> | undefined {
+    const stream = state as AnthropicStreamState;
+    const usage = stream.usage;
+    const issue =
+      stream.usageInvalid === true || stream.usageSeen !== true
+        ? "missing or malformed streamed usage"
+        : anthropicUsageIssue({ usage });
+    this.noteUsageIssue(issue);
+    if (stream.usageInvalid === true || stream.usageSeen !== true) return invalidUsageCounters(strict);
+    if (strict && issue !== undefined) return invalidUsageCounters(true);
+    return Object.keys(usage).length === 0 ? undefined : anthropicUsage({ usage }, strict);
   }
 
   protected describeError(status: number, detail: string, statusText: string): ProviderErrorDetail {
@@ -2925,13 +3306,14 @@ function googleCompletion(data: unknown, url: string): ToolChatResponse {
  * implicit caching has no write charge — so there is no clear equivalent to
  * map, and none is guessed.
  */
-function googleUsage(data: unknown): Omit<UsageTotals, "model_calls"> {
+function googleUsage(data: unknown, strict = false): Omit<UsageTotals, "model_calls"> {
   const meta = isRecord(data) && isRecord(data.usageMetadata) ? data.usageMetadata : {};
-  const prompt = Math.max(0, coerceInt(meta.promptTokenCount));
-  const cached = coerceInt(meta.cachedContentTokenCount);
+  const prompt = usageCounter(meta.promptTokenCount, strict);
+  const cached = usageCounter(meta.cachedContentTokenCount, strict);
   return {
-    input_tokens: Math.max(0, prompt - cached),
-    output_tokens: coerceInt(meta.candidatesTokenCount) + coerceInt(meta.thoughtsTokenCount),
+    input_tokens: strict ? prompt - cached : Math.max(0, prompt - cached),
+    output_tokens:
+      usageCounter(meta.candidatesTokenCount, strict) + usageCounter(meta.thoughtsTokenCount, strict),
     cached_tokens: cached,
     cache_write_tokens: 0,
     // Gemini's promptTokenCount already includes the cached content.
@@ -3020,7 +3402,14 @@ export class GoogleProvider extends BaseHttpProvider {
     const stream = state as GoogleStreamState;
     const parsed = parseJson(frame.data);
     if (!isRecord(parsed)) return false;
-    if (isRecord(parsed.usageMetadata)) stream.usageMetadata = parsed.usageMetadata;
+    if ("usageMetadata" in parsed) {
+      stream.usageSeen = true;
+      if (isRecord(parsed.usageMetadata)) stream.usageMetadata = parsed.usageMetadata;
+      else {
+        stream.usageInvalid = true;
+        this.noteUsageIssue("usageMetadata must be an object");
+      }
+    }
     const candidates = parsed.candidates;
     if (!Array.isArray(candidates) || !isRecord(candidates[0])) return false;
     const content = candidates[0].content;
@@ -3055,6 +3444,10 @@ export class GoogleProvider extends BaseHttpProvider {
     }
     const data: Record<string, unknown> = { candidates: [{ content: { parts } }] };
     if (stream.usageMetadata !== undefined) data.usageMetadata = stream.usageMetadata;
+    if (stream.usageSeen !== true) {
+      stream.usageInvalid = true;
+      this.noteUsageIssue("missing streamed usage");
+    }
     return data;
   }
 
@@ -3086,15 +3479,35 @@ export class GoogleProvider extends BaseHttpProvider {
     return body;
   }
 
-  protected recordUsage(data: unknown): void {
-    const usage = googleUsage(data);
-    this.usage.record(
-      usage.input_tokens,
-      usage.output_tokens,
-      usage.cached_tokens,
-      0,
-      usage.prompt_tokens,
-    );
+  protected usageForData(data: unknown, strict = false): Omit<UsageTotals, "model_calls"> | undefined {
+    const issue = googleUsageIssue(data);
+    this.noteUsageIssue(issue);
+    if (!isRecord(data) || !("usageMetadata" in data)) {
+      return strict ? invalidUsageCounters(true) : undefined;
+    }
+    if (strict && issue !== undefined) return invalidUsageCounters(true);
+    return isRecord(data.usageMetadata)
+      ? googleUsage(data, strict)
+      : invalidUsageCounters(strict);
+  }
+
+  protected override streamUsage(
+    state: StreamState,
+    strict = false,
+  ): Omit<UsageTotals, "model_calls"> | undefined {
+    const stream = state as GoogleStreamState;
+    const usage = stream.usageMetadata;
+    const issue =
+      stream.usageInvalid === true || stream.usageSeen !== true || usage === undefined
+        ? "missing or malformed streamed usage"
+        : googleUsageIssue({ usageMetadata: usage });
+    this.noteUsageIssue(issue);
+    if (stream.usageInvalid === true || stream.usageSeen !== true) return invalidUsageCounters(strict);
+    if (usage === undefined) return strict ? invalidUsageCounters(true) : undefined;
+    if (strict && issue !== undefined) return invalidUsageCounters(true);
+    return isRecord(usage)
+      ? googleUsage({ usageMetadata: usage }, strict)
+      : invalidUsageCounters(strict);
   }
 
   protected describeError(status: number, detail: string, statusText: string): ProviderErrorDetail {

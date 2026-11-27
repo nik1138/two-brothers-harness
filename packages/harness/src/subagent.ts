@@ -28,8 +28,16 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { RunBudgetExceededError, RunBudgetUsageError } from "./budget.ts";
 import type { ChatMessage } from "./context.ts";
-import type { Provider, ProviderKind, Tool, UsageTotals } from "./provider.ts";
+import type {
+  ChatOptions,
+  Provider,
+  ProviderKind,
+  Tool,
+  ToolChatOptions,
+  UsageTotals,
+} from "./provider.ts";
 import {
   emptyUsage,
   isProviderKind,
@@ -893,6 +901,11 @@ export function subagentFollowUpMessage(
   return `Follow-up from ${who}:\n${followup.text}`;
 }
 
+export interface SubagentProviderCallOptions {
+  chat: ChatOptions;
+  toolChat: ToolChatOptions;
+}
+
 export interface SubagentRunOptions {
   id: string;
   task: string;
@@ -917,6 +930,15 @@ export interface SubagentRunOptions {
    * refused honestly while the runner owns the conversation.
    */
   onContextChars?: (chars: number) => void;
+  /**
+   * Parent-owned accounting wrapper for each logical provider call. The harness
+   * uses it to charge custom providers once and HTTP providers per attempt.
+   */
+  measureCall?: <T>(
+    messages: ChatMessage[],
+    tools: Tool[],
+    call: (options: SubagentProviderCallOptions) => Promise<T>,
+  ) => Promise<T>;
 }
 
 export interface SubagentRunResult {
@@ -1084,7 +1106,11 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
     if (chatWithTools === undefined) {
       if (options.signal?.aborted) throw new ProviderAbortError();
       text = sanitizeOutput(
-        await options.provider.chat(messages, "subagent", options.signal),
+        await (options.measureCall === undefined
+          ? options.provider.chat(messages, "subagent", options.signal)
+          : options.measureCall(messages, [], (callOptions) =>
+              options.provider.chat(messages, "subagent", options.signal, callOptions.chat),
+            )),
       );
       if (text.trim() !== "") {
         transcript(options, {
@@ -1109,10 +1135,18 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
         // Between-step delivery point (R5): step >= 1 means the previous
         // message is a tool result, never the task.
         if (step >= 1) drainFollowUps();
-        const response = await chatWithTools(messages, options.tools, {
-          signal: options.signal,
-          responseKind: "subagent",
-        });
+        const response = await (options.measureCall === undefined
+          ? chatWithTools(messages, options.tools, {
+              signal: options.signal,
+              responseKind: "subagent",
+            })
+          : options.measureCall(messages, options.tools, (callOptions) =>
+              chatWithTools(messages, options.tools, {
+                ...callOptions.toolChat,
+                signal: options.signal,
+                responseKind: "subagent",
+              }),
+            ));
         messages.push({
           role: "assistant",
           content: response.content,
@@ -1194,6 +1228,7 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
       }
     }
   } catch (exc) {
+    if (exc instanceof RunBudgetExceededError || exc instanceof RunBudgetUsageError) throw exc;
     if (exc instanceof ProviderAbortError) {
       status = "cancelled";
       error = "stopped by operator";
