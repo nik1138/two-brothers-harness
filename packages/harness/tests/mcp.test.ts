@@ -32,6 +32,7 @@ import {
   type McpToolSet,
 } from "../src/mcp.ts";
 import { MockProvider, type MockScriptStep, type Tool } from "../src/provider.ts";
+import { Decision, StaticBroker } from "../src/permissions.ts";
 import { main, type CliIO } from "../src/cli.ts";
 import {
   configOf,
@@ -52,6 +53,7 @@ const THREE_TOOLS: FakeToolDef[] = [
     name: "mem_read",
     description: "Read the shared memory.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
     run: () => "memory: hello",
   },
   {
@@ -68,6 +70,7 @@ const THREE_TOOLS: FakeToolDef[] = [
     name: "senior_audit",
     description: "Audit log readable only by the senior.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
     run: () => "audit: clean",
   },
 ];
@@ -381,6 +384,7 @@ async function scopedRun(): Promise<{
   const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }), {
     senior,
     junior,
+    approvals: new StaticBroker(Decision.ALLOW),
     toolScopes: {
       shared: mcp.sharedTools,
       senior: mcp.seniorTools,

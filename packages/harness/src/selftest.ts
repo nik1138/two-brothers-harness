@@ -91,6 +91,7 @@ export async function selftest(): Promise<number> {
     const readTool: Tool = {
       name: "workspace_read_file",
       description: "read a file",
+      mutability: "none",
       parameters: { type: "object", properties: { path: { type: "string" } } },
       execute: (args) =>
         JSON.stringify({ tool: "workspace_read_file", status: "ok", path: String(args.path ?? "") }),
@@ -100,7 +101,10 @@ export async function selftest(): Promise<number> {
       {
         junior: new MockProvider([{ tool: "workspace_read_file", args: { path: "proto.py" } }]),
         senior: new MockProvider([{ tool: "workspace_read_file", args: { path: "proto.py" } }]),
-        tools: [readTool, { ...readTool, name: "workspace_write_file" }],
+        tools: [
+          readTool,
+          { ...readTool, name: "workspace_write_file", mutability: "external" },
+        ],
         onEvent: (e) => toolEvents.push(e as unknown as Record<string, unknown>),
       },
     );

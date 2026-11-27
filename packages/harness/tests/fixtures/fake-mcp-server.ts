@@ -14,6 +14,13 @@ export interface FakeToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  /** Advisory MCP annotations forwarded unchanged by `tools/list`. */
+  annotations?: {
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint?: boolean;
+  };
   run?: (args: Record<string, unknown>) => string;
   /** Never answer `tools/call` — exercises the per-call timeout / abort. */
   hang?: boolean;
@@ -65,6 +72,7 @@ export function startFakeServer(defs: FakeToolDef[]): FakeServer {
           name: def.name,
           description: def.description,
           inputSchema: def.inputSchema,
+          ...(def.annotations !== undefined ? { annotations: def.annotations } : {}),
         })),
       });
     } else if (msg.method === "tools/call") {

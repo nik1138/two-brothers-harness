@@ -145,6 +145,7 @@ function fixtureTool(): Tool {
   return {
     name: "notes_lookup",
     description: "Look up a migration note by name (modebytes fixture).",
+    mutability: "none",
     parameters: { type: "object", properties: { name: { type: "string" } } },
     execute: () => JSON.stringify({ tool: "notes_lookup", status: "ok", note: "dual-write first" }),
   };

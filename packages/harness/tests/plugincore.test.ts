@@ -239,6 +239,35 @@ test("add_tool options are validated (PluginError on bad values)", () => {
   assert.equal(ctx._tools.length, 0);
 });
 
+test("plugin mutability defaults external and only explicit none opts out", () => {
+  const ctx = new PluginContext("unit");
+  ctx.add_tool("legacy", () => "");
+  ctx.add_tool("readonly", () => "", { mutability: "none" });
+  ctx.add_tool("mutating", () => "", { mutability: "external" });
+  ctx.add_tool("positional", () => "", "", {}, "senior");
+
+  assert.deepEqual(
+    ctx._tools.map((tool) => tool.mutability),
+    ["external", "none", "external", "external"],
+  );
+  assert.deepEqual(
+    ctx._tools.map((tool) => asHarnessTool(tool).mutability),
+    ["external", "none", "external", "external"],
+  );
+
+  for (const invalid of ["workspace", "read", true]) {
+    assert.throws(
+      () => ctx.add_tool(`bad_${String(invalid)}`, () => "", { mutability: invalid as never }),
+      (exc: unknown) => exc instanceof PluginError && /mutability/.test(exc.message),
+    );
+  }
+  // A manually built legacy/invalid record cannot claim a safer class.
+  const manual = registeredTool({ name: "manual", handler: () => "" });
+  assert.equal(asHarnessTool(manual).mutability, "external");
+  manual.mutability = "workspace" as never;
+  assert.equal(asHarnessTool(manual).mutability, "external");
+});
+
 test("add_tool validates the tool name grammar (^[a-z0-9_-]{1,64}$)", () => {
   const ctx = new PluginContext("unit");
   // the 64-char boundary is valid and stored verbatim

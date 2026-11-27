@@ -157,6 +157,7 @@ function tokenEvents(events: readonly StreamEvent[]): TokenStreamEvent[] {
 const READ_TOOL: Tool = {
   name: "workspace_read_file",
   description: "Read a file from the workspace.",
+  mutability: "none",
   parameters: { type: "object", properties: {} },
   execute: () =>
     JSON.stringify({ tool: "workspace_read_file", status: "ok", path: "notes.txt", content: "hi" }),

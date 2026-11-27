@@ -270,6 +270,7 @@ test("overflow recovery: a tool-loop overflow compacts and retries with rebuilt 
   const tool: Tool = {
     name: "read_file",
     description: "read a file",
+    mutability: "none",
     parameters: {},
     execute: () => "contents",
   };
@@ -339,6 +340,7 @@ test("overflow recovery: a deliverable repair overflow retries against the compa
   const tool: Tool = {
     name: "read_file",
     description: "read a file",
+    mutability: "none",
     parameters: {},
     execute: () => "contents",
   };
@@ -404,6 +406,7 @@ test("overflow recovery: a consult repair overflow retries against the compacted
   const tool: Tool = {
     name: "read_file",
     description: "read a file",
+    mutability: "none",
     parameters: {},
     execute: () => "contents",
   };

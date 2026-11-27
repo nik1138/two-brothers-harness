@@ -139,6 +139,7 @@ function fakeTool(name: string, execute?: () => string): Tool {
   return {
     name,
     description: `fake ${name}`,
+    mutability: "none",
     parameters: { type: "object", properties: {} },
     execute: execute ?? (() => JSON.stringify({ tool: name, status: "ok", content: "grounded evidence" })),
   };

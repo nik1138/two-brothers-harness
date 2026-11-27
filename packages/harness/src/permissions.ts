@@ -545,6 +545,8 @@ export interface ApprovalRequest {
   context?: Record<string, unknown>;
   /** Additive bounded preview (diff/command) for the operator UI. */
   detail?: ApprovalDetail;
+  /** Internal authorization boundary; absent workspace requests keep their legacy shape. */
+  boundary?: "workspace" | "external";
   /**
    * Additive, internal-only: aborts a parked wait when the requester is a
    * child whose own control was interrupted. It is never persisted, never part

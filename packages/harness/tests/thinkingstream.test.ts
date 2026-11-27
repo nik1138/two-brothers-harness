@@ -543,6 +543,7 @@ const TOOLS: Tool[] = [
   {
     name: "lookup",
     description: "look something up",
+    mutability: "none",
     parameters: { type: "object", properties: { q: { type: "string" } } },
     execute: () => "looked up",
   },

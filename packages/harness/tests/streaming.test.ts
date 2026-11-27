@@ -36,6 +36,7 @@ function fakeTool(name: string, execute?: (args: Record<string, unknown>) => str
   return {
     name,
     description: `fake ${name}`,
+    mutability: "none",
     parameters: { type: "object", properties: {} },
     execute: execute ?? (() => "tool output"),
   };

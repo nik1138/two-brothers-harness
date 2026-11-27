@@ -53,6 +53,7 @@ function tool(name: string, description = `fake ${name}`): Tool {
   return {
     name,
     description,
+    mutability: "none",
     parameters: { type: "object", properties: {} },
     execute: () => "ok",
   };

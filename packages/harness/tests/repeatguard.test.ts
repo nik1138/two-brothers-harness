@@ -218,6 +218,7 @@ function notesReadTool(): Tool {
   return {
     name: "notes_read",
     description: "Read a notes file.",
+    mutability: "none",
     parameters: { type: "object", properties: { path: { type: "string" } } },
     execute: () => READ_RESULT,
   };

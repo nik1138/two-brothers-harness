@@ -2992,8 +2992,8 @@ test("session-scope approval persists first, auto-allows repeats, isolates sessi
     assert.equal(fs.readFileSync(hello, "utf-8"), "hello content");
 
     // Persisted immediately, keyed by the session file; the value is the
-    // action + target pair only (no request payload, no secret).
-    const pair = "write\u0000hello.txt";
+    // boundary + action + target pair only (no request payload, no secret).
+    const pair = "workspace\u0000write\u0000hello.txt";
     assert.deepEqual(srv.handle.state.settingsStore.readSessionApprovals(`${session}.jsonl`), [pair]);
     const rawSettings = JSON.parse(
       fs.readFileSync(path.join(sessions.root, "settings.json"), "utf-8"),

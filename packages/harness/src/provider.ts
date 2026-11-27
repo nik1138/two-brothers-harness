@@ -112,13 +112,30 @@ export interface Provider {
   ): Promise<ToolChatResponse>;
 }
 
+/** What a model-facing tool may change, and who owns its approval boundary. */
+export type ToolMutability = "none" | "workspace" | "external";
+
 /** A tool the model may call: JSON-schema description + local execution. */
 export interface Tool {
   name: string;
   description: string;
   /** JSON Schema for the arguments (OpenAI `function.parameters`). */
   parameters: Record<string, unknown>;
+  /**
+   * Additive mutation classification. `none` is read/display-only, `workspace`
+   * is already confined and approval-brokered by `Workspace`, and `external`
+   * needs the harness operator broker. Omitted/unknown values fail closed as
+   * `external`; built-ins declare their classification explicitly.
+   */
+  mutability?: ToolMutability;
   execute(args: Record<string, unknown>, signal?: AbortSignal): string | Promise<string>;
+}
+
+/** Effective mutability with a fail-closed default for legacy/custom tools. */
+export function effectiveToolMutability(tool: Tool): ToolMutability {
+  return tool.mutability === "none" || tool.mutability === "workspace"
+    ? tool.mutability
+    : "external";
 }
 
 /**

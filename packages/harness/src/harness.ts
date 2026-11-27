@@ -42,11 +42,10 @@
  *   right belt; the legacy `tools`/`seniorTools` options still work and map
  *   to the junior / senior scopes respectively. MCP servers load via
  *   `mcp.ts` (`loadMcpTools`) and their `client` must stay alive for the run.
- * - A confined `Workspace` is wired via `HarnessOptions.workspace`: its
- *   `workspace_*` tools become the junior's tool set and the senior's verify
- *   slice falls out of the SENIOR_VERIFY_TOOL_NAMES filter (the analogue of
- *   Python's `CooperationGraph(workspace=...)`); approvals ride on the
- *   workspace's PermissionManager broker.
+ * - A confined `Workspace` is wired via `HarnessOptions.workspace`: its tools
+ *   carry explicit mutability metadata, the senior's verify slice keeps the
+ *   read-only entries plus `workspace_run_shell`, and approvals ride on the
+ *   workspace's PermissionManager broker without a second harness prompt.
  * - Context compaction (`compaction.ts`, pi's algorithm ported per the
  *   design notes) runs between nodes when the rendered context passes
  *   `thresholdChars - reserveChars` (char mode), or
@@ -189,6 +188,7 @@ import {
 import {
   Action,
   Decision,
+  normalizeDecision,
   questionIssues,
   sanitizeQuestion,
   type ApprovalBroker,
@@ -214,6 +214,7 @@ import {
   buildProvider,
   type ChatOptions,
   emptyUsage,
+  effectiveToolMutability,
   GoogleProvider,
   mergeUsage,
   MockProvider,
@@ -432,13 +433,10 @@ function strictReplyCheck(
 // ---------------------------------------------------------------------------
 
 /**
- * The senior verifies the junior's deliverable with a read-only slice of the
- * workspace: it may inspect files and run tests, but never write/edit/delete.
- * Shell commands still pass through the same permission checks (Stage 5).
- * This is the WORK-MODE verify slice; its documented approval-brokered
- * `workspace_run_shell` stays available there. The consult-mode read-only
- * belt filters {@link WORKSPACE_MUTATION_TOOL_NAMES} instead, so a consult
- * node never offers the senior any of them.
+ * Compatibility catalog of the senior's historical workspace verify names.
+ * Authorization and belt filtering now use `Tool.mutability`, not this set:
+ * work verification keeps `none` tools plus `workspace_run_shell`, while
+ * consult nodes offer only `none` tools.
  */
 export const SENIOR_VERIFY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "workspace_read_file",
@@ -448,11 +446,8 @@ export const SENIOR_VERIFY_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Workspace built-ins that change the workspace or run arbitrary commands.
- * The consult-mode read-only belt offers none of them to either brother; the
- * junior's work-mode deliverable belt keeps them (mutating work-mode
- * behavior is unchanged), and the senior's work-mode verify slice keeps its
- * documented `workspace_run_shell` carve-out.
+ * Compatibility catalog of workspace mutation names. Belt policy uses tool
+ * mutability metadata; these names alone never authorize or deny execution.
  */
 export const WORKSPACE_MUTATION_TOOL_NAMES: ReadonlySet<string> = new Set([
   "workspace_write_file",
@@ -1004,15 +999,13 @@ export type ToolRoleScope = "shared" | "senior" | "junior";
 
 /**
  * Role-scoped tool registry. Belt composition (workspace built-ins aside):
- * the junior belt is `shared + junior`, the senior's verify slice is
- * `shared + senior` — the workspace's read-only filter
- * (`SENIOR_VERIFY_TOOL_NAMES`) still applies to the workspace built-ins at
- * verify time; explicitly scoped tools join unfiltered.
+ * the junior belt is `shared + junior`, while the senior's verify slice keeps
+ * only non-mutating entries from those scopes plus `workspace_run_shell`.
  */
 export interface ToolScopes {
-  /** Callable by both brothers (e.g. a shared memory tool). */
+  /** Callable by both brothers when their node's mutability policy permits. */
   shared?: Tool[];
-  /** Senior-only: joins the verify slice unfiltered. */
+  /** Senior-only: joins the verify slice only when non-mutating. */
   senior?: Tool[];
   /** Junior-only: joins the junior's delegation belt. */
   junior?: Tool[];
@@ -1049,15 +1042,15 @@ export interface HarnessOptions {
    * A confined workspace: its tools (`workspace_*`) become the junior's tool
    * set (prepended to the junior belt), with mutations gated by the
    * workspace's PermissionManager/approval broker. The senior automatically
-   * gets the read-only verify slice via SENIOR_VERIFY_TOOL_NAMES.
+   * gets non-mutating workspace tools plus `workspace_run_shell`.
    */
   workspace?: Workspace;
   /**
    * Additive: the run's approval broker (a `RunApprovalBroker` on `serve`/TUI).
-   * When set, the built-in `ask_user` tool joins both roles' belts in every
-   * mode and parks structured operator questions on this broker — no workspace
-   * is required. Without it the tool is not advertised and prompts stay
-   * byte-identical.
+   * External tool mutations require an explicit allow from this broker; absent
+   * a broker they are denied without execution. When set, the built-in
+   * `ask_user` tool also joins both roles' belts and parks structured operator
+   * questions here — no workspace is required.
    */
   approvals?: ApprovalBroker;
   /**
@@ -1558,6 +1551,42 @@ const APPROVAL_TOOL_SPECS: Record<string, { action: string; record: string }> = 
   workspace_delete_file: { action: "delete", record: "delete_file" },
   workspace_run_shell: { action: "shell", record: "run_shell" },
 };
+
+const EXTERNAL_APPROVAL_ARG_KEYS = 16;
+const EXTERNAL_APPROVAL_ARG_KEY_CHARS = 64;
+const EXTERNAL_APPROVAL_ARG_VALUE_CHARS = 200;
+const EXTERNAL_APPROVAL_ARGS_MAX_CHARS = 2048;
+const EXTERNAL_APPROVAL_ARGS_RESERVE_CHARS = 128;
+const EXTERNAL_APPROVAL_TOOL_CHARS = 128;
+
+/** A bounded, operator-readable view of post-hook arguments for an approval. */
+function boundedExternalApprovalArgs(args: Record<string, unknown>): Record<string, string> {
+  const entries = Object.entries(args);
+  const out: Record<string, string> = {};
+  let shown = 0;
+  for (const [rawKey, rawValue] of entries) {
+    if (shown >= EXTERNAL_APPROVAL_ARG_KEYS) break;
+    const key = clipText(rawKey, EXTERNAL_APPROVAL_ARG_KEY_CHARS) || "(empty)";
+    let value: string;
+    try {
+      value = clipText(rawValue, EXTERNAL_APPROVAL_ARG_VALUE_CHARS);
+    } catch {
+      value = "[unprintable]";
+    }
+    const candidate = { ...out, [key]: value };
+    if (
+      JSON.stringify(candidate).length >
+      EXTERNAL_APPROVAL_ARGS_MAX_CHARS - EXTERNAL_APPROVAL_ARGS_RESERVE_CHARS
+    ) {
+      break;
+    }
+    Object.assign(out, candidate);
+    shown += 1;
+  }
+  const omitted = entries.length - shown;
+  if (omitted > 0) out._truncated = `${omitted} more argument(s) omitted`;
+  return out;
+}
 
 export interface ApprovalPair {
   /** Comparison key: `action\0normalized-target` (case-folded on Windows). */
@@ -2631,6 +2660,7 @@ export class TwoBrothersHarness {
   private spillReadTool(): Tool {
     return {
       name: SPILL_READ_TOOL_NAME,
+      mutability: "none",
       description: SPILL_READ_TOOL_DESCRIPTION,
       parameters: SPILL_READ_TOOL_PARAMETERS,
       execute: async (args) => {
@@ -2667,6 +2697,7 @@ export class TwoBrothersHarness {
   private askUserTool(): Tool {
     return {
       name: ASK_USER_TOOL_NAME,
+      mutability: "none",
       description: ASK_USER_TOOL_DESCRIPTION,
       parameters: ASK_USER_TOOL_PARAMETERS,
       execute: async (args) => {
@@ -2724,22 +2755,24 @@ export class TwoBrothersHarness {
   }
 
   /**
-   * The senior's belt (the read-only verify slice): the workspace built-ins
-   * and the legacy `options.tools` filtered to `SENIOR_VERIFY_TOOL_NAMES`
-   * (the pre-registry behavior, kept for back-compat), plus the `shared` and
-   * `senior` scopes of the role-scoped registry and the legacy
-   * `seniorTools` — all unfiltered, like Python's operator-installed senior
-   * plugin tools — plus the built-in plan tool.
+   * The senior's belt (the read-only verify slice): non-mutating tools plus
+   * the documented `workspace_run_shell` carve-out. Classification, not a
+   * tool's origin or name, decides whether an extension may be offered here;
+   * undeclared legacy tools therefore fail closed out of this belt.
    */
   private verificationToolSet(state: CooperationState): Tool[] {
     const scopes = this.options.toolScopes;
-    const verifyName = (tool: Tool): boolean => SENIOR_VERIFY_TOOL_NAMES.has(tool.name);
+    const verifyTool = (tool: Tool): boolean => {
+      const mutability = effectiveToolMutability(tool);
+      return mutability === "none" ||
+        (mutability === "workspace" && tool.name === "workspace_run_shell");
+    };
     return [
-      ...(this.options.workspace?.asTools() ?? []).filter(verifyName),
-      ...(scopes?.shared ?? []),
-      ...(scopes?.senior ?? []),
-      ...(this.options.tools ?? []).filter(verifyName),
-      ...(this.options.seniorTools ?? []),
+      ...(this.options.workspace?.asTools() ?? []).filter(verifyTool),
+      ...(scopes?.shared ?? []).filter(verifyTool),
+      ...(scopes?.senior ?? []).filter(verifyTool),
+      ...(this.options.tools ?? []).filter(verifyTool),
+      ...(this.options.seniorTools ?? []).filter(verifyTool),
       ...(this.spillReadOffered() ? [this.spillReadTool()] : []),
       ...(this.options.approvals !== undefined ? [this.askUserTool()] : []),
       // Helper surface, gated exactly like the `subagent` tool itself: a
@@ -2781,18 +2814,14 @@ export class TwoBrothersHarness {
   }
 
   /**
-   * The read-only belt a consult-mode node offers its role: the role's normal
-   * belt minus the workspace mutations ({@link WORKSPACE_MUTATION_TOOL_NAMES})
-   * and minus the display-only plan tool. The senior's source belt is its
-   * verify slice, so `shared` / `senior` scoped tools and the legacy
-   * `seniorTools` stay available; the junior's is its full belt, so the
-   * `shared` / `junior` scopes and the legacy `tools` stay available while
-   * every workspace mutation is filtered out.
+   * The read-only belt a consult-mode node offers its role: only tools
+   * explicitly classified non-mutating, minus the display-only plan tool.
+   * Workspace mutations and external mutators are never offered on this belt.
    */
   private consultToolSet(state: CooperationState, role: "senior" | "junior"): Tool[] {
     const belt = role === "senior" ? this.verificationToolSet(state) : this.toolSet(state);
     return belt.filter(
-      (tool) => tool.name !== TODO_TOOL_NAME && !WORKSPACE_MUTATION_TOOL_NAMES.has(tool.name),
+      (tool) => tool.name !== TODO_TOOL_NAME && effectiveToolMutability(tool) === "none",
     );
   }
 
@@ -2806,6 +2835,7 @@ export class TwoBrothersHarness {
   private todoWriteTool(state: CooperationState): Tool {
     return {
       name: TODO_TOOL_NAME,
+      mutability: "none",
       description: TODO_TOOL_DESCRIPTION,
       parameters: TODO_TOOL_PARAMETERS,
       execute: (args) => {
@@ -2844,6 +2874,7 @@ export class TwoBrothersHarness {
   private subagentTool(state: CooperationState): Tool {
     return {
       name: SUBAGENT_TOOL_NAME,
+      mutability: "none",
       description: SUBAGENT_TOOL_DESCRIPTION,
       parameters: SUBAGENT_TOOL_PARAMETERS,
       execute: async (args, signal) => this.runSubagentTool(state, args, signal),
@@ -2872,7 +2903,10 @@ export class TwoBrothersHarness {
     // pass fake workspace_* tools through a tool scope.
     const belt = role === "senior" ? this.verificationToolSet(state) : this.toolSet(state);
     return belt
-      .filter((tool) => SUBAGENT_READ_TOOL_NAMES.has(tool.name))
+      .filter(
+        (tool) =>
+          SUBAGENT_READ_TOOL_NAMES.has(tool.name) && effectiveToolMutability(tool) === "none",
+      )
       .concat(this.spillReadOffered() ? [this.spillReadTool()] : []);
   }
 
@@ -3056,6 +3090,7 @@ export class TwoBrothersHarness {
   private listAgentsTool(): Tool {
     return {
       name: LIST_AGENTS_TOOL_NAME,
+      mutability: "none",
       description: LIST_AGENTS_TOOL_DESCRIPTION,
       parameters: LIST_AGENTS_TOOL_PARAMETERS,
       execute: () => {
@@ -3100,6 +3135,7 @@ export class TwoBrothersHarness {
   private sendMessageTool(): Tool {
     return {
       name: SEND_MESSAGE_TOOL_NAME,
+      mutability: "none",
       description: SEND_MESSAGE_TOOL_DESCRIPTION,
       parameters: SEND_MESSAGE_TOOL_PARAMETERS,
       execute: (args) => {
@@ -3177,6 +3213,7 @@ export class TwoBrothersHarness {
   private interruptAgentTool(): Tool {
     return {
       name: INTERRUPT_AGENT_TOOL_NAME,
+      mutability: "none",
       description: INTERRUPT_AGENT_TOOL_DESCRIPTION,
       parameters: INTERRUPT_AGENT_TOOL_PARAMETERS,
       execute: (args) => {
@@ -3213,6 +3250,7 @@ export class TwoBrothersHarness {
   private subagentReportTool(): Tool {
     return {
       name: SUBAGENT_REPORT_TOOL_NAME,
+      mutability: "none",
       description: SUBAGENT_REPORT_TOOL_DESCRIPTION,
       parameters: SUBAGENT_REPORT_TOOL_PARAMETERS,
       execute: (args) => {
@@ -3923,14 +3961,78 @@ export class TwoBrothersHarness {
   }
 
   /**
+   * Authorize one external mutation after hook argument rewriting. Workspace
+   * tools never enter this seam: `Workspace`/`PermissionManager` remains their
+   * single approval owner. Only an explicit normalized allow authorizes the
+   * call; an absent broker, cancellation, any other answer, or a broker error
+   * denies without execution.
+   */
+  private async externalToolDenial(
+    tool: Tool,
+    args: Record<string, unknown>,
+    actor: string,
+  ): Promise<string | undefined> {
+    const name = clipText(tool.name, EXTERNAL_APPROVAL_TOOL_CHARS) || "(unnamed tool)";
+    const broker = this.options.approvals;
+    if (broker === undefined) {
+      return `external tool ${name} denied: no operator approval broker is configured`;
+    }
+    const signal = this.options.signal;
+    if (signal?.aborted) {
+      return `external tool ${name} denied: the run was cancelled before approval`;
+    }
+
+    const boundedArgs = boundedExternalApprovalArgs(args);
+    const request: ApprovalRequest = {
+      kind: "approval",
+      action: Action.WRITE,
+      target: name,
+      boundary: "external",
+      // `reason` is the operator-visible field in the existing approval UI;
+      // context is retained for brokers that inspect the structured request.
+      reason: `${actor} requests external mutation with tool ${name}; post-hook arguments: ${JSON.stringify(boundedArgs)}`,
+      context: { tool: name, actor, args: boundedArgs },
+    };
+    let answer: Decision | string;
+    let onAbort: (() => void) | undefined;
+    const cancelled = signal === undefined
+      ? null
+      : new Promise<Decision>((resolve) => {
+          onAbort = () => resolve(Decision.DENY);
+          signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        });
+    try {
+      const approval = Promise.resolve().then(() => broker.approve(request));
+      answer = await (cancelled === null ? approval : Promise.race([approval, cancelled]));
+    } catch {
+      return `external tool ${name} denied: operator approval failed`;
+    } finally {
+      if (signal !== undefined && onAbort !== undefined) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    }
+    if (signal?.aborted) {
+      return `external tool ${name} denied: the run was cancelled before approval completed`;
+    }
+    if (normalizeDecision(answer) !== Decision.ALLOW) {
+      return `external tool ${name} denied: the operator did not allow this mutation`;
+    }
+    return undefined;
+  }
+
+  /**
    * Run one tool call, emitting compact started/completed runtime events.
    *
    * Plugin hooks bracket the execution: `before_tool_call` runs first (it may
    * rewrite `args` in place — the rewritten arguments are what the tool and
    * the `tool_started` event carry — or deny the call, which emits a
-   * `blocked` completion and returns the denial text as the tool result);
-   * `after_tool_call` runs after the tool returned and may rewrite `result`
-   * before it is compacted and reported. Both dispatches are fail-soft.
+   * `blocked` completion and returns the denial text as the tool result).
+   * External mutations then require an explicit operator allow on the rewritten
+   * arguments; a denial emits the normal `denied` completion and never reaches
+   * `execute`. `after_tool_call` runs after an authorized tool returned and may
+   * rewrite `result` before it is compacted and reported. Both hook dispatches
+   * are fail-soft.
    *
    * Workspace mutations also carry the approval-deny repeat cap: once the
    * operator has denied the same `(action, target)` pair `APPROVAL_DENY_LIMIT`
@@ -3969,7 +4071,37 @@ export class TwoBrothersHarness {
       this.emitStream({ type: "tool_result", role, tool: call.name, status: "blocked", at: nowIso(), callId });
       return denial;
     }
-    const pair = this.options.workspace === undefined ? null : approvalPair(call.name, args);
+    if (effectiveToolMutability(tool) === "external") {
+      const externalDenial = await this.externalToolDenial(tool, args, actor);
+      if (externalDenial !== undefined) {
+        const result = JSON.stringify({
+          tool: clipText(call.name, EXTERNAL_APPROVAL_TOOL_CHARS),
+          status: "denied",
+          error: externalDenial,
+        });
+        this.emitRuntime({
+          type: "tool_completed",
+          tool: call.name,
+          status: "denied",
+          result: compactToolResult(result),
+          actor,
+        });
+        this.emitStream({
+          type: "tool_result",
+          role,
+          tool: call.name,
+          status: streamToolStatus("denied"),
+          at: nowIso(),
+          callId,
+          result,
+        });
+        return result;
+      }
+    }
+    const pair =
+      this.options.workspace !== undefined && effectiveToolMutability(tool) === "workspace"
+        ? approvalPair(call.name, args)
+        : null;
     if (pair !== null && (state.approvalDenials.get(pair.key) ?? 0) >= APPROVAL_DENY_LIMIT) {
       const denied: Record<string, unknown> = {
         tool: pair.record,

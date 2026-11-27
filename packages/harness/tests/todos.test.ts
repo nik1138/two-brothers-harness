@@ -207,6 +207,7 @@ function fakeTool(name: string): Tool {
   return {
     name,
     description: `fake ${name}`,
+    mutability: "none",
     parameters: { type: "object", properties: {} },
     execute: () => "ok",
   };
