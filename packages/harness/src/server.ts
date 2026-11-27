@@ -3162,7 +3162,13 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         const before = context.events.length;
         let compacted: boolean;
         try {
-          compacted = await compactContext(context, provider, settings, abort.signal);
+          compacted = await compactContext(
+            context,
+            provider,
+            settings,
+            abort.signal,
+            settings.summarizerRole ?? "senior",
+          );
         } catch (exc) {
           // An operator disconnect is not a provider failure. The client is
           // gone, so the status is only for logs/tests; the reservation still

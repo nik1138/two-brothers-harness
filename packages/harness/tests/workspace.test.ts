@@ -801,17 +801,20 @@ test("work mode end-to-end: junior writes, senior verifies, evidence in payloads
       ["message", "delegation", "deliverable", "review", "decision"],
     );
 
-    // the deliverable carries clipped tool evidence for the senior
-    const deliverable = result.messages[2].payload;
+    // Harness-recorded junior evidence reaches the review, not model artifacts.
+    const review = result.messages[3].payload;
     assert.ok(
-      (deliverable.artifacts as string[]).some((a) => a.startsWith("tool: workspace_write_file")),
+      (review.points as string[]).some((line) =>
+        line.startsWith("junior-tool: workspace_write_file"),
+      ),
     );
     assert.ok(
-      (deliverable.artifacts as string[]).some((a) => a.startsWith("tool: workspace_run_shell")),
+      (review.points as string[]).some((line) =>
+        line.startsWith("junior-tool: workspace_run_shell"),
+      ),
     );
 
     // the review is grounded in the senior's own read of the file
-    const review = result.messages[3].payload;
     assert.equal(review.verdict, "accept");
     assert.ok(
       (review.points as string[]).some((p) => p.startsWith("verify: workspace_read_file")),

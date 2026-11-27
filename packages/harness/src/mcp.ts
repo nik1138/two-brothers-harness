@@ -113,6 +113,12 @@ export const MCP_SERVER_ROLES: readonly McpServerRole[] = ["shared", "senior", "
 /** Cap for model-facing MCP tool names (the provider limit pi targets). */
 export const MCP_TOOL_NAME_MAX_LENGTH = 64;
 
+/** Maximum server-controlled description characters forwarded to a model. */
+export const MCP_TOOL_DESCRIPTION_MAX_CHARS = 4 * 1024;
+
+/** Maximum serialized input-schema characters forwarded to a model. */
+export const MCP_TOOL_SCHEMA_MAX_CHARS = 64 * 1024;
+
 /** Model-facing text of one MCP result beyond this is cut in the middle
  *  (20 KiB, pi's `MCP_OUTPUT_MAX_BYTES`). Measured in characters, matching
  *  `output.ts`'s bounded-window convention. */
@@ -543,6 +549,32 @@ function callToolResultToString(result: CallToolResult, maxChars?: number): stri
   return text || "(empty result)";
 }
 
+function boundedMcpDescription(value: unknown): string {
+  const text = sanitizeOutput(typeof value === "string" ? value : "");
+  return text.length <= MCP_TOOL_DESCRIPTION_MAX_CHARS
+    ? text
+    : `${text.slice(0, MCP_TOOL_DESCRIPTION_MAX_CHARS - 1)}…`;
+}
+
+function boundedMcpSchema(value: unknown): Record<string, unknown> {
+  const fallback: Record<string, unknown> = {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+    description: `MCP input schema omitted: exceeded ${MCP_TOOL_SCHEMA_MAX_CHARS} characters`,
+  };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return fallback;
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized !== undefined && serialized.length <= MCP_TOOL_SCHEMA_MAX_CHARS) {
+      return value as Record<string, unknown>;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
 /** Convert one MCP tool listing into our `Tool` (execution via `client.callTool`). */
 function mcpToolToTool(
   serverName: string,
@@ -558,12 +590,8 @@ function mcpToolToTool(
     displayName,
     server: serverName,
     tool: tool.name,
-    description:
-      tool.description ?? `MCP tool '${tool.name}'`,
-    parameters: (tool.inputSchema ?? { type: "object", properties: {} }) as Record<
-      string,
-      unknown
-    >,
+    description: boundedMcpDescription(tool.description ?? `MCP tool '${tool.name}'`),
+    parameters: boundedMcpSchema(tool.inputSchema ?? { type: "object", properties: {} }),
     execute: async (args: Record<string, unknown>, signal?: AbortSignal): Promise<string> => {
       try {
         return callToolResultToString(

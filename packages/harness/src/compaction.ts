@@ -70,7 +70,12 @@
  *   senior preset 1M + junior preset 200K ⇒ effective window 200K, so the
  *   trigger (window − reserveTokens) can never overflow the smaller model.
  */
-import type { ChatMessage, SharedContext } from "./context.ts";
+import {
+  isRolePrivateSkill,
+  messageVisibleToRole,
+  type ChatMessage,
+  type SharedContext,
+} from "./context.ts";
 import type { Message } from "./protocol.ts";
 import { createMessage, validateMessage } from "./protocol.ts";
 import { ProviderContextOverflowError, type Provider } from "./provider.ts";
@@ -634,6 +639,7 @@ export async function compactContext(
   provider: Provider,
   settings: CompactionSettings = {},
   signal?: AbortSignal,
+  role?: string,
 ): Promise<boolean> {
   const events = ctx.events;
   if (events.length === 0) return false;
@@ -652,14 +658,25 @@ export async function compactContext(
   const previousIndex = prefix.findIndex(isCompactionSummary);
   const previousSummary =
     previousIndex >= 0 ? compactionSummaryText(prefix[previousIndex]!) : undefined;
-  const sourceEvents =
+  const sourceCandidates =
     previousIndex >= 0 ? prefix.filter((_, index) => index !== previousIndex) : prefix;
-  const splitIndex =
+  const sourceEvents = sourceCandidates.filter(
+    (event) =>
+      !isRolePrivateSkill(event) &&
+      (role === undefined || messageVisibleToRole(event, role)),
+  );
+  const originalSplitIndex =
     cut.splitIndex === undefined || cut.splitIndex === previousIndex
       ? undefined
       : previousIndex >= 0 && cut.splitIndex > previousIndex
         ? cut.splitIndex - 1
         : cut.splitIndex;
+  const splitEvent =
+    originalSplitIndex === undefined ? undefined : sourceCandidates[originalSplitIndex];
+  const splitIndex =
+    splitEvent !== undefined && sourceEvents.includes(splitEvent)
+      ? sourceEvents.indexOf(splitEvent)
+      : undefined;
   const source = serializeConversation(sourceEvents, { splitIndex });
 
   const basePrompt = previousSummary === undefined ? SUMMARIZATION_PROMPT : UPDATE_SUMMARIZATION_PROMPT;

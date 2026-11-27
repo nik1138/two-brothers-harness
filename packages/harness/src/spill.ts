@@ -41,6 +41,14 @@ export const SPILL_DEFAULT_MAX_INLINE_CHARS = 20_000;
 /** Hard cap on one `read` chunk (16 KiB), matching the MCP output budget. */
 export const SPILL_READ_MAX_CHARS = 16 * 1024;
 
+/**
+ * Hard cap on the artifact size a read will inspect. Tool output can be large,
+ * but a planted or corrupted artifact must not make `spill_read` allocate or
+ * scan an unbounded file. Saves are not capped; an artifact above this bound is
+ * simply unreadable through `spill_read` and fails closed.
+ */
+export const SPILL_READ_MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
+
 /** A spill id is random lowercase hex; anything else is rejected before use. */
 export const SPILL_ID_PATTERN = /^[a-f0-9]{16,64}$/;
 
@@ -259,9 +267,15 @@ export function assertSpillId(id: unknown): string {
   return id;
 }
 
-/** True when a string already carries a spill marker (avoid double spill). */
+const SPILL_MARKER_PATTERN = /\[\[SPILL id=[a-f0-9]{16,64} chars=\d+\]\]/;
+
+/**
+ * True when a string carries a syntactically complete spill marker. This is a
+ * shape check only: model-controlled text can forge the shape, so callers must
+ * never treat it as proof that an artifact exists or use it to bypass bounds.
+ */
 export function isSpilledText(text: string): boolean {
-  return text.includes(SPILL_MARKER_PREFIX);
+  return SPILL_MARKER_PATTERN.test(text);
 }
 
 /** The model-facing marker for one saved artifact. Carries no path. */
@@ -426,28 +440,65 @@ export class SpillStore {
     const valid = assertSpillId(id);
     this.assertSafeRoot();
     const file = this.filePath(valid);
-    const full = await fs.promises.readFile(file, "utf8");
-    const totalChars = full.length;
-    const rawOffset = Number(options.offset ?? 0);
-    const offset = Math.min(
-      totalChars,
-      Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0,
-    );
-    const requested = options.maxChars === undefined ? SPILL_READ_MAX_CHARS : options.maxChars;
-    const maxChars = Math.min(
-      SPILL_READ_MAX_CHARS,
-      Math.max(1, Number.isFinite(Number(requested)) ? Math.trunc(Number(requested)) : SPILL_READ_MAX_CHARS),
-    );
-    const end = Math.min(totalChars, offset + maxChars);
-    const text = full.slice(offset, end);
-    return {
-      id: valid,
-      text,
-      offset,
-      nextOffset: end,
-      totalChars,
-      eof: end >= totalChars,
-    };
+    const entry = fs.lstatSync(file);
+    if (entry.isSymbolicLink()) throw new Error("spill artifact must not be a symbolic link");
+    if (!entry.isFile()) throw new Error("spill artifact is not a regular file");
+    if (entry.size > SPILL_READ_MAX_ARTIFACT_BYTES) {
+      throw new Error("spill artifact exceeds the maximum readable size");
+    }
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    const handle = await fs.promises.open(file, flags);
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile()) throw new Error("spill artifact is not a regular file");
+      if (opened.size > SPILL_READ_MAX_ARTIFACT_BYTES) {
+        throw new Error("spill artifact exceeds the maximum readable size");
+      }
+      const buffer = Buffer.alloc(opened.size);
+      let bytesRead = 0;
+      while (bytesRead < buffer.length) {
+        const chunk = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+        if (chunk.bytesRead === 0) break;
+        bytesRead += chunk.bytesRead;
+      }
+      const full = buffer.subarray(0, bytesRead).toString("utf8");
+      const totalChars = full.length;
+      const rawOffset = Number(options.offset ?? 0);
+      const requestedOffset = Math.min(
+        totalChars,
+        Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0,
+      );
+      const requested = options.maxChars === undefined ? SPILL_READ_MAX_CHARS : options.maxChars;
+      const maxChars = Math.min(
+        SPILL_READ_MAX_CHARS,
+        Math.max(1, Number.isFinite(Number(requested)) ? Math.trunc(Number(requested)) : SPILL_READ_MAX_CHARS),
+      );
+      const requestedEnd = Math.min(totalChars, requestedOffset + maxChars);
+      const offset =
+        requestedOffset > 0 &&
+        requestedOffset < totalChars &&
+        /[\uDC00-\uDFFF]/.test(full[requestedOffset]!) &&
+        /[\uD800-\uDBFF]/.test(full[requestedOffset - 1]!)
+          ? requestedOffset - 1
+          : requestedOffset;
+      const end =
+        requestedEnd > offset &&
+        requestedEnd < totalChars &&
+        /[\uD800-\uDBFF]/.test(full[requestedEnd - 1]!) &&
+        /[\uDC00-\uDFFF]/.test(full[requestedEnd]!)
+          ? requestedEnd - 1
+          : requestedEnd;
+      return {
+        id: valid,
+        text: full.slice(offset, end),
+        offset,
+        nextOffset: end,
+        totalChars,
+        eof: end >= totalChars,
+      };
+    } finally {
+      await handle.close();
+    }
   }
 
   /**

@@ -213,6 +213,31 @@ test("compactContext summarizes through the provider and rewrites the context", 
   }
 });
 
+test("compaction never summarizes a role-private skill into shared context", async () => {
+  for (const scope of ["senior", "junior"] as const) {
+    const other = scope === "senior" ? "junior" : "senior";
+    const secret = `PRIVATE-${scope.toUpperCase()}-SKILL-BODY`;
+    const task = createMessage(null, "user", "senior", "message", { text: "synthetic task" });
+    const privateSkill = createMessage(null, "user", scope, "message", {
+      text: `<skill-loaded name="private">\n${secret}\n</skill-loaded>`,
+    });
+    const ctx = buildContext([
+      task,
+      privateSkill,
+      consult(800),
+      proposal(400, "p1"),
+      proposal(400, "p2"),
+      proposal(400, "p3"),
+    ]);
+    const provider = new RecordingProvider();
+    await compactContext(ctx, provider, { keepRecentChars: 1 }, undefined, scope);
+    const requests = compactionRequests(provider);
+    assert.ok(requests.length > 0);
+    assert.equal(JSON.stringify(requests).includes(secret), false);
+    assert.equal(ctx.renderTranscript(other).includes(secret), false);
+  }
+});
+
 test("compactContext renders a byte-stable transcript with the original task", async () => {
   const { ctx } = longTranscript();
   await compactContext(ctx, new RecordingProvider(), { keepRecentChars: 1000 });

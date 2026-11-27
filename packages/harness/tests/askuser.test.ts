@@ -233,15 +233,13 @@ test("harness: ask_user parks; the operator answer reaches the transcript and th
   ) as Record<string, any>;
   assert.equal(completed.status, "ok");
   assert.equal(completed.result, "operator answer: Valkey (valkey)");
-  // the answer is visible in the deliverable's evidence
-  const deliverable = result.messages.find((m: { kind: string }) => m.kind === "deliverable") as
-    | { payload: { artifacts?: string[] } }
-    | undefined;
+  // The answer is visible in harness-recorded review evidence.
+  const review = result.messages.find((message) => message.kind === "review")!;
   assert.ok(
-    (deliverable?.payload.artifacts ?? []).some((line: string) =>
+    (review.payload.points as string[]).some((line) =>
       line.includes("operator answer: Valkey (valkey)"),
     ),
-    "expected the answer in the deliverable evidence",
+    "expected the answer in the review evidence",
   );
 });
 

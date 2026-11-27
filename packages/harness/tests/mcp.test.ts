@@ -699,6 +699,34 @@ test("tool names longer than 64 characters get a stable hash suffix", async () =
   }
 });
 
+test("MCP descriptions and input schemas are bounded before provider forwarding", async () => {
+  const fake = startFakeServer([
+    {
+      name: "huge_metadata",
+      description: "D".repeat(1_000_000),
+      inputSchema: {
+        type: "object",
+        properties: { flooded: { type: "string", description: "S".repeat(1_000_000) } },
+      },
+      run: () => "ok",
+    },
+  ]);
+  const mcp = await loadMcpTools(configOf({ srv: { command: "x" } }), {
+    transportFor: () => fake.client,
+  });
+  try {
+    const tool = toolOf(mcp, "srv", "huge_metadata");
+    assert.ok(tool.description.length <= 4 * 1024);
+    assert.ok(JSON.stringify(tool.parameters).length <= 64 * 1024);
+    assert.equal(tool.parameters.type, "object");
+    assert.deepEqual(tool.parameters.properties, {});
+    assert.match(String(tool.parameters.description), /schema omitted/);
+    assert.equal(await tool.execute({}), "ok", "execution still uses the raw MCP tool name");
+  } finally {
+    await mcp.client.close();
+  }
+});
+
 test("MCP tool results are clipped to 20 KiB with a truncation marker", async () => {
   const big = "H".repeat(100) + "M".repeat(30_000) + "T".repeat(100);
   const fake = startFakeServer([

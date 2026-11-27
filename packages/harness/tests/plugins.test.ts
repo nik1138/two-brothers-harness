@@ -929,11 +929,11 @@ test("a denied plugin write surfaces in the evidence, not a crashed run", async 
     const completed = toolCompleted(run.events, "write_note");
     assert.equal(completed.length, 1);
     assert.equal(completed[0].status, "denied");
-    // the denial rides in the deliverable evidence, exactly like a built-in
-    const deliverable = run.result.messages.find((message) => message.kind === "deliverable");
-    assert.ok(deliverable);
-    const artifacts = (deliverable.payload.artifacts ?? []) as string[];
-    assert.ok(artifacts.some((line) => line.includes("denied")));
+    // The denial rides in harness-recorded review evidence, not model artifacts.
+    const review = run.result.messages.find((message) => message.kind === "review");
+    assert.ok(review);
+    const points = (review.payload.points ?? []) as string[];
+    assert.ok(points.some((line) => line.includes("denied")));
   } finally {
     run.cleanup();
   }

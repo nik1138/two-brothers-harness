@@ -2454,7 +2454,13 @@ async function doChat(
       );
       // `compactContext` rewrites `context.store` (dense seq) when a
       // `--session-file` is open, so `--resume` keeps working — same as a run.
-      const changed = await compactContext(context, provider, settings);
+      const changed = await compactContext(
+        context,
+        provider,
+        settings,
+        undefined,
+        settings.summarizerRole ?? "senior",
+      );
       if (!changed) {
         io.log("nothing to compact");
         return;

@@ -105,12 +105,12 @@ test("a pair denied twice is auto-denied on the third identical request", async 
     // nothing was written
     assert.equal(fs.existsSync(path.join(fixture.root, "notes.txt")), false);
 
-    // the auto-denial is visible to the model as tool evidence
-    const deliverable = result.messages[2].payload;
-    const artifactLines = (deliverable.artifacts as string[]) ?? [];
+    // The auto-denial is visible to the model as harness-recorded review evidence.
+    const review = result.messages.find((message) => message.kind === "review")!;
+    const points = (review.payload.points as string[]) ?? [];
     assert.ok(
-      artifactLines.some((line) => line.includes("auto-denied")),
-      `expected auto-denial evidence, got: ${artifactLines.join(" | ")}`,
+      points.some((line) => line.includes("auto-denied")),
+      `expected auto-denial evidence, got: ${points.join(" | ")}`,
     );
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
