@@ -7,6 +7,7 @@ import type { Message } from "./protocol.ts";
 import { createMessage, validateMessage } from "./protocol.ts";
 import type { ThinkingBlock } from "./provider.ts";
 import type { SessionStore } from "./session.ts";
+import { sanitizeOutput } from "./output.ts";
 
 const TASK_START = "[[TASK]]";
 const TASK_END = "[[/TASK]]";
@@ -40,6 +41,20 @@ export interface ChatMessage {
   thinkingBlocks?: ThinkingBlock[];
 }
 
+export function isRolePrivateSkill(event: Message): boolean {
+  return (
+    event.from === "user" &&
+    event.kind === "message" &&
+    event.to !== "user" &&
+    String(event.payload.text ?? "").startsWith("<skill-loaded")
+  );
+}
+
+export function messageVisibleToRole(event: Message, role: string): boolean {
+  if (!isRolePrivateSkill(event)) return true;
+  return event.to === role;
+}
+
 export class SharedContext {
   events: Message[] = [];
   store: SessionStore | null;
@@ -70,24 +85,26 @@ export class SharedContext {
     return this.append(createMessage(this.nextSeq(), fromRole, toRole, kind, payload));
   }
 
-  renderTranscript(): string {
+  renderTranscript(role?: string): string {
     const taskLines: string[] = [];
     for (const event of this.events) {
+      if (role !== undefined && !messageVisibleToRole(event, role)) continue;
       if (event.from === "user" && event.kind === "message") {
-        taskLines.push(String(event.payload.text ?? ""));
+        taskLines.push(sanitizeOutput(String(event.payload.text ?? "")));
       }
     }
     const task = taskLines[0] ?? "";
     const lines = [TASK_START, task, TASK_END, "", "Context events:"];
     for (const event of this.events) {
-      const payload = JSON.stringify(event.payload);
+      if (role !== undefined && !messageVisibleToRole(event, role)) continue;
+      const payload = sanitizeOutput(JSON.stringify(event.payload));
       lines.push(`[${event.seq}] [${event.from} -> ${event.to}] ${event.kind}: ${payload}`);
     }
     return lines.join("\n");
   }
 
   renderForRole(role: string, systemPrompt: string): ChatMessage[] {
-    const transcript = this.renderTranscript();
+    const transcript = this.renderTranscript(role);
     return [
       { role: "system", content: systemPrompt },
       { role: "user", content: transcript },
@@ -97,7 +114,7 @@ export class SharedContext {
   renderForUser(): string {
     const lines = [this.renderTranscript(), "", "Exchange history:"];
     for (const event of this.events) {
-      lines.push(`  [${event.seq}] ${event.from} -> ${event.to}: ${JSON.stringify(event.payload)}`);
+      lines.push(`  [${event.seq}] ${event.from} -> ${event.to}: ${sanitizeOutput(JSON.stringify(event.payload))}`);
     }
     return lines.join("\n");
   }

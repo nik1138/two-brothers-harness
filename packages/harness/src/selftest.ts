@@ -109,11 +109,10 @@ export async function selftest(): Promise<number> {
       resultTools.messages.map((m) => m.kind),
       ["message", "delegation", "deliverable", "review", "decision"],
     );
-    const deliverablePayload = resultTools.messages[2].payload;
-    assert.ok(
-      (deliverablePayload.artifacts as string[]).some((a) => a.startsWith("tool: workspace_read_file")),
-    );
     const reviewPayload = resultTools.messages[3].payload;
+    assert.ok(
+      (reviewPayload.points as string[]).some((p) => p.startsWith("junior-tool: workspace_read_file")),
+    );
     assert.ok(
       (reviewPayload.points as string[]).some((p) => p.startsWith("verify: workspace_read_file")),
     );

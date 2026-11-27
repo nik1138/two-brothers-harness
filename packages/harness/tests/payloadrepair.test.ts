@@ -352,7 +352,12 @@ test("a prose deliverable after a tool loop repairs once and keeps the tool evid
   assert.equal(deliverable.payload.result, "Done: read the file.");
   const artifacts = deliverable.payload.artifacts as string[];
   assert.ok(artifacts.includes("out.txt"));
-  assert.ok(artifacts.some((line) => line.startsWith("tool: workspace_read_file")));
+  const review = result.messages.find((message) => message.kind === "review")!;
+  assert.ok(
+    (review.payload.points as string[]).some((line) =>
+      line.startsWith("junior-tool: workspace_read_file"),
+    ),
+  );
   assert.deepEqual(result.errors, []);
 });
 

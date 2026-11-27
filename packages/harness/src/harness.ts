@@ -247,7 +247,6 @@ import {
 } from "./runevents.ts";
 import {
   formatSpillRead,
-  isSpilledText,
   SPILL_READ_TOOL_DESCRIPTION,
   SPILL_READ_TOOL_NAME,
   SPILL_READ_TOOL_PARAMETERS,
@@ -1357,6 +1356,8 @@ interface CooperationState {
   errors: string[];
   verifyEvidence: string[];
   verifySummary: string;
+  /** Tool evidence recorded by the harness, never copied from model artifacts. */
+  juniorEvidence: string[];
   /** The `--compact` one-shot, consumed by the next maybeCompact. */
   compactNow: boolean;
   /** Per-provider-call prompt/tool-belt audit trail, in call order. */
@@ -2377,7 +2378,8 @@ export class TwoBrothersHarness {
         const skill = catalog.skills.find((candidate) => candidate.name === name);
         if (skill === undefined) continue;
         if (skill.scope !== "shared" && skill.scope !== role) continue;
-        this.append(state, "user", role, "message", {
+        // Shared bodies target the user context; scoped bodies target only the acting role.
+        this.append(state, "user", skill.scope === "shared" ? "user" : role, "message", {
           text: renderSkillLoaded(skill.name, skill.body),
         });
         state.injectedSkills.add(skill.name);
@@ -2467,7 +2469,7 @@ export class TwoBrothersHarness {
       // tokens are attributed to that role (kind `compaction`) even though it
       // has no prompt-audit row.
       const changed = await this.measureCall(state, role, "compaction", undefined, () =>
-        compactContext(state.ctx, this.providers[role], settings, this.options.signal),
+        compactContext(state.ctx, this.providers[role], settings, this.options.signal, role),
       );
       if (changed) {
         const summary = state.ctx.events.find(isCompactionSummary);
@@ -3882,7 +3884,7 @@ export class TwoBrothersHarness {
    * full and replaced by a bounded preview + marker. Storage failure is
    * fail-soft: the existing clipping marker is used instead, and one warning
    * is recorded for `result.warnings`. `spill_read` output is never re-spilled
-   * (it is already bounded), and an existing marker is not double-wrapped.
+   * (it is already bounded); model-controlled marker text never bypasses bounds.
    */
   private async spillToolResult(
     state: CooperationState,
@@ -3893,7 +3895,7 @@ export class TwoBrothersHarness {
     const store = this.spillStore;
     const settings = this.options.spill;
     if (store === null || settings === undefined) return result;
-    if (toolName === SPILL_READ_TOOL_NAME || isSpilledText(result)) return result;
+    if (toolName === SPILL_READ_TOOL_NAME) return result;
     if (result.length <= spillInlineBudget(settings)) return result;
     try {
       const preview = await spillPreview(
@@ -4401,6 +4403,7 @@ export class TwoBrothersHarness {
     const kind = state.mode === "work" ? "deliverable" : "proposal";
     let payload: Record<string, unknown>;
     if (kind === "deliverable") {
+      state.juniorEvidence = [];
       const tools = this.toolSet(state);
       if (tools.length > 0 && this.providers.junior.chatWithTools) {
         payload = await this.juniorWithTools(state, tools);
@@ -4424,7 +4427,7 @@ export class TwoBrothersHarness {
       const messages = withReplyFormat(
         [
           { role: "system", content: this.systemPrompt("junior", tools, "deliverable") },
-          { role: "user", content: state.ctx.renderTranscript() },
+          { role: "user", content: state.ctx.renderTranscript("junior") },
         ],
         "deliverable",
       );
@@ -4456,14 +4459,9 @@ export class TwoBrothersHarness {
       build,
     );
     const payload = sanitizePayload("deliverable", reply.payload, reply.text, taskOf(state.ctx));
-    if (evidence.length > 0) {
-      // clipped tool outcomes ride inside the deliverable so the senior
-      // reviews actual evidence, not just the junior's claim
-      payload.artifacts = [
-        ...(asList(payload.artifacts)),
-        ...evidence.slice(0, MAX_EVIDENCE_ENTRIES).map((line) => `tool: ${line}`),
-      ];
-    }
+    // Keep authenticated dispatch evidence outside the model-authored payload.
+    // Otherwise a junior can forge a `tool:` artifact without making the call.
+    state.juniorEvidence = evidence.slice(0, MAX_EVIDENCE_ENTRIES);
     return payload;
   }
 
@@ -4484,7 +4482,7 @@ export class TwoBrothersHarness {
     const tools = this.verificationToolSet(state);
     const build = (): ChatMessage[] => [
       { role: "system", content: this.systemPrompt("senior", tools) },
-      { role: "user", content: state.ctx.renderTranscript() + VERIFY_INSTRUCTION },
+      { role: "user", content: state.ctx.renderTranscript("senior") + VERIFY_INSTRUCTION },
     ];
     const { evidence, text } = await this.toolLoop(
       state,
@@ -4509,16 +4507,22 @@ export class TwoBrothersHarness {
     // always describes THIS review's reply (never an earlier node's).
     this.lastReplyDegraded = false;
     const evidence = state.verifyEvidence;
+    const juniorEvidence = state.juniorEvidence;
     const summary = state.verifySummary;
     let payload: Record<string, unknown>;
     // Consult-mode review grounds itself with the senior's read-only belt;
-    // work mode keeps its post-deliverable verify-evidence path unchanged.
+    // work mode can review harness-recorded junior and senior tool evidence.
     let consultedEvidence: string[] = [];
-    if (evidence.length > 0) {
-      // the senior reviews with its own verification results in view; the
-      // block augments only this request, not the shared transcript
-      const block = ["", "Senior verification evidence (own workspace checks):"];
-      block.push(...evidence.slice(0, MAX_EVIDENCE_ENTRIES).map((line) => `- ${line}`));
+    if (evidence.length > 0 || juniorEvidence.length > 0) {
+      const block: string[] = [""];
+      if (juniorEvidence.length > 0) {
+        block.push("Junior tool evidence (recorded by the harness, not model artifacts):");
+        block.push(...juniorEvidence.slice(0, MAX_EVIDENCE_ENTRIES).map((line) => `- ${line}`));
+      }
+      if (evidence.length > 0) {
+        block.push("Senior verification evidence (own workspace checks):");
+        block.push(...evidence.slice(0, MAX_EVIDENCE_ENTRIES).map((line) => `- ${line}`));
+      }
       if (summary) block.push(`Summary: ${summary}`);
       const build = (): ChatMessage[] => {
         const messages = state.ctx.renderForRole("senior", this.systemPrompt("senior", [], "review"));
@@ -4538,17 +4542,20 @@ export class TwoBrothersHarness {
     } else {
       payload = await this.ask(state, "senior", "review");
     }
-    const toolEvidence = evidence.length > 0 ? evidence : consultedEvidence;
-    if (toolEvidence.length > 0) {
-      // clipped tool lines ground the verdict in actual results
-      payload.points = [
-        ...(asList(payload.points)),
-        ...toolEvidence.slice(0, MAX_EVIDENCE_ENTRIES).map((line) => `verify: ${line}`),
-      ];
+    const reviewEvidence = [
+      ...juniorEvidence.slice(0, MAX_EVIDENCE_ENTRIES).map((line) => `junior-tool: ${line}`),
+      ...(evidence.length > 0 ? evidence : consultedEvidence)
+        .slice(0, MAX_EVIDENCE_ENTRIES)
+        .map((line) => `verify: ${line}`),
+    ];
+    if (reviewEvidence.length > 0) {
+      payload.points = [...asList(payload.points), ...reviewEvidence];
       const grounding =
         evidence.length > 0
           ? "Review grounded in senior verification of the workspace."
-          : "Review grounded in the senior's own workspace checks.";
+          : juniorEvidence.length > 0
+            ? "Review grounded in harness-recorded junior tool evidence."
+            : "Review grounded in the senior's own workspace checks.";
       payload.notes = `${String(payload.notes ?? "")} ${grounding}`.trim();
     }
     const verdict = String(payload.verdict ?? "accept");
@@ -4569,6 +4576,7 @@ export class TwoBrothersHarness {
     state.lastVerdict = verdict;
     state.verifyEvidence = [];
     state.verifySummary = "";
+    state.juniorEvidence = [];
     return this.routeReview(state);
   }
 
@@ -4687,6 +4695,7 @@ export class TwoBrothersHarness {
       errors: [],
       verifyEvidence: [],
       verifySummary: "",
+      juniorEvidence: [],
       compactNow: this.options.compaction?.force === true,
       promptAudits: [],
       usageByRole: { senior: emptyUsage(), junior: emptyUsage() },

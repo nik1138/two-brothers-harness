@@ -138,7 +138,7 @@ test("a <skill> request delivers the body as one <skill-loaded> envelope", async
   const blocks = delivered(result.messages);
   assert.equal(blocks.length, 1, "exactly one delivery for one request");
   assert.equal(blocks[0].from, "user", "harness-injected context rides from \"user\"");
-  assert.equal(blocks[0].to, "senior");
+  assert.equal(blocks[0].to, "user", "shared skill bodies target the shared user context");
   assert.equal(blocks[0].kind, "message");
   assert.deepEqual(Object.keys(blocks[0].payload), ["text"]);
   const text = String(blocks[0].payload.text);
@@ -216,6 +216,41 @@ test("a senior-only skill is not delivered to the junior", async () => {
   assert.ok(!userOf(juniorCalls[0]).includes("<skill-loaded"));
 });
 
+test("a senior-only skill loaded by Senior stays out of the Junior prompt", async () => {
+  const body = "SENIOR PRIVATE CHECKLIST";
+  const senior = new ScriptedProvider({
+    consult: [replyWithSkill("consult", '<skill name="checklist">')],
+  });
+  const junior = new ScriptedProvider();
+  const harness = harnessWith(
+    senior,
+    catalog(skill("checklist", "senior", body)),
+    { junior },
+  );
+  const result = await harness.run("build a catalog");
+  assert.equal(delivered(result.messages).length, 1);
+  assert.equal(delivered(result.messages)[0].to, "senior");
+  assert.equal(userOf(junior.callsOf("proposal")[0]!).includes(body), false);
+  assert.equal(userOf(senior.callsOf("review")[0]!).includes(body), true);
+});
+
+test("a junior-only skill loaded by Junior stays out of the Senior prompt", async () => {
+  const body = "JUNIOR PRIVATE RUNBOOK";
+  const senior = new ScriptedProvider();
+  const junior = new ScriptedProvider({
+    proposal: [replyWithSkill("proposal", '<skill name="runbook">')],
+  });
+  const harness = harnessWith(
+    senior,
+    catalog(skill("runbook", "junior", body)),
+    { junior },
+  );
+  const result = await harness.run("build a catalog");
+  assert.equal(delivered(result.messages).length, 1);
+  assert.equal(delivered(result.messages)[0].to, "junior");
+  assert.equal(userOf(senior.callsOf("review")[0]!).includes(body), false);
+});
+
 test("a shared skill is visible to the junior and delivered to the junior", async () => {
   const junior = new ScriptedProvider({
     proposal: [replyWithSkill("proposal", '<skill name="alpha">')],
@@ -230,7 +265,7 @@ test("a shared skill is visible to the junior and delivered to the junior", asyn
 
   const blocks = delivered(result.messages);
   assert.equal(blocks.length, 1);
-  assert.equal(blocks[0].to, "junior");
+  assert.equal(blocks[0].to, "user");
 });
 
 test("without options.skills a marker in the reply injects nothing", async () => {

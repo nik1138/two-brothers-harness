@@ -626,12 +626,12 @@ test("legacy /api/run inherits the linked workspace for tools and file mentions"
       String((detail.body.events[0] as Record<string, any>)?.payload?.text),
       /^<file path="notes.txt">\nhello from the linked workspace\n<\/file>$/,
     );
-    const deliverable = events.find((event) => event.kind === "deliverable");
-    assert.ok(deliverable, JSON.stringify(events.map((event) => event.kind)));
-    const artifacts = deliverable.payload.artifacts as string[];
+    const review = events.find((event) => event.kind === "review");
+    assert.ok(review, JSON.stringify(events.map((event) => event.kind)));
+    const points = review.payload.points as string[];
     assert.ok(
-      artifacts.some((line) => line.startsWith("tool: workspace_list_dir")),
-      JSON.stringify(artifacts),
+      points.some((line) => line.startsWith("junior-tool: workspace_list_dir")),
+      JSON.stringify(points),
     );
   } finally {
     await srv.close();

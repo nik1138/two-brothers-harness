@@ -21,7 +21,7 @@ const ESCAPE_SEQUENCE =
   /\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\x1b[\x20-\x2f]*[\x30-\x7e]/g;
 
 /** Control characters that break display and transcripts; tabs/newlines stay. */
-const CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\ufff9-\ufffb]/g;
+const CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f\u0085\u2028\u2029\ufff9-\ufffb]/g;
 
 /**
  * Remove ANSI escape sequences and control characters from text that came

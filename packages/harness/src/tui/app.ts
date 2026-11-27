@@ -4282,7 +4282,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     render();
     void (async () => {
       try {
-        const changed = await compactContext(context, provider, settings);
+        const changed = await compactContext(context, provider, settings, undefined, "senior");
         measureContext();
         if (changed) {
           // Show the fresh summary as a neutral SUMMARY marker (the same block
