@@ -7,8 +7,12 @@
  * a clear error until they are configured (flags/env), so no endpoint is
  * ever contacted by surprise. `mock` runs need nothing.
  */
+import type { RunBudget } from "./budget.ts";
 import type { CompactionSettings } from "./compaction.ts";
-import type { PersistedCompactionSettings } from "./settings_store.ts";
+import type {
+  PersistedCompactionSettings,
+  PersistedRunBudgetSettings,
+} from "./settings_store.ts";
 import {
   ANTHROPIC_MIN_THINKING_BUDGET,
   DEFAULT_PROVIDER_KIND,
@@ -31,6 +35,12 @@ export interface CompactionExplicitFields {
   keepRecentChars: boolean;
   thresholdTokens: boolean;
   contextWindow: boolean;
+}
+
+/** Which whole-run allowance fields an explicit flag/env source set. */
+export interface RunBudgetExplicitFields {
+  maxTokens: boolean;
+  maxCostNanoUsd: boolean;
 }
 
 export interface Config {
@@ -132,6 +142,21 @@ export interface Config {
    */
   maxTokens?: number;
   /**
+   * Whole-run family-aware token allowance shared by senior and junior. This is
+   * distinct from the per-call output cap above. `undefined` = unset; zero is an
+   * active zero allowance. The core also requires positive role output caps so
+   * every pre-dispatch reservation has a finite maximum completion size.
+   */
+  budgetMaxTokens?: number;
+  /**
+   * Whole-run estimated spend allowance shared by both roles, in nano-USD.
+   * `undefined` = unset; zero is active. Cost budgets fail closed when either
+   * role's model has no known price (custom prices are programmatic-only).
+   */
+  budgetMaxCostNanoUsd?: number;
+  /** Provenance for the two whole-run limits (including an explicit zero). */
+  budgetExplicit?: RunBudgetExplicitFields;
+  /**
    * Per-role output caps (env `TWO_BROTHERS_SENIOR_MAX_TOKENS` /
    * `TWO_BROTHERS_JUNIOR_MAX_TOKENS`). 0 = unset: the role uses
    * `maxTokens`. Applied by the CLI's provider construction; the shared
@@ -189,6 +214,8 @@ export const DEFAULTS: Omit<Config, "seniorSystem" | "juniorSystem"> = {
   compactThresholdTokens: 0,
   contextWindow: 0,
   maxTokens: undefined,
+  budgetMaxTokens: undefined,
+  budgetMaxCostNanoUsd: undefined,
   seniorMaxTokens: 0,
   juniorMaxTokens: 0,
   thinkingBudget: 0,
@@ -234,6 +261,8 @@ const ENV_KEYS: Record<string, string> = {
   compactThresholdTokens: "TWO_BROTHERS_COMPACT_THRESHOLD_TOKENS",
   contextWindow: "TWO_BROTHERS_CONTEXT_WINDOW",
   maxTokens: "TWO_BROTHERS_MAX_TOKENS",
+  budgetMaxTokens: "TWO_BROTHERS_BUDGET_MAX_TOKENS",
+  budgetMaxCostNanoUsd: "TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD",
   seniorMaxTokens: "TWO_BROTHERS_SENIOR_MAX_TOKENS",
   juniorMaxTokens: "TWO_BROTHERS_JUNIOR_MAX_TOKENS",
   thinkingBudget: "TWO_BROTHERS_THINKING_BUDGET",
@@ -268,6 +297,13 @@ const COMPACTION_EXPLICIT_FIELDS: Record<string, keyof CompactionExplicitFields>
   contextWindow: "contextWindow",
 };
 
+const RUN_BUDGET_EXPLICIT_FIELDS: Record<string, keyof RunBudgetExplicitFields> = {
+  budgetMaxTokens: "maxTokens",
+  budgetMaxCostNanoUsd: "maxCostNanoUsd",
+};
+
+const RUN_BUDGET_CONFIG_FIELDS = new Set(Object.keys(RUN_BUDGET_EXPLICIT_FIELDS));
+
 function coerce(field: string, value: unknown): unknown {
   if ((BOOL_FIELDS as readonly string[]).includes(field)) {
     if (typeof value === "boolean") return value;
@@ -276,12 +312,10 @@ function coerce(field: string, value: unknown): unknown {
       String(value).trim().toLowerCase() === "yes" ||
       String(value).trim().toLowerCase() === "on";
   }
-  // `--timeout` and `--retries` feed the provider retry loop (its backoff
-  // schedule is an array of `retries` delays), so they parse strictly: a
-  // silently truncated "2.5" or "12abc" must not become a config the
-  // operator never wrote — the central check in `resolveConfig` rejects what
-  // this yields. Every other int field keeps the tolerant parseInt.
-  if (field === "timeout" || field === "retries") {
+  // Retry/timeout and whole-run allowances parse strictly: a silently truncated
+  // "2.5" or "12abc" must never become a different safety limit. Every other int
+  // field keeps the historical tolerant parseInt.
+  if (field === "timeout" || field === "retries" || RUN_BUDGET_CONFIG_FIELDS.has(field)) {
     const text = String(value).trim();
     if (text === "") return Number.NaN;
     const parsed = Number(text);
@@ -442,6 +476,156 @@ export function thinkingBudgetForRole(
     : undefined;
 }
 
+/** Where one effective whole-run allowance came from. */
+export type RunBudgetFieldSource = "request" | "options" | "config" | "persisted" | "absent";
+
+/** One allowance as reported by `GET/PUT /api/settings`. */
+export interface RunBudgetFieldView {
+  persisted: number | null;
+  effective: number | null;
+  source: RunBudgetFieldSource;
+}
+
+export interface RunBudgetSettingsView {
+  max_tokens: RunBudgetFieldView;
+  max_cost_nano_usd: RunBudgetFieldView;
+  /** A serve flag/env or embedding option pins at least one field. */
+  pinned: boolean;
+}
+
+function checkedBudgetValue(value: number | undefined, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`invalid ${label}: ${configErrorValue(value)} (use a non-negative safe integer)`);
+  }
+  return value;
+}
+
+/** The explicit CLI/env allowance carried by a resolved config. */
+export function runBudgetFromConfig(cfg: Config): RunBudget | undefined {
+  const maxTokens = checkedBudgetValue(cfg.budgetMaxTokens, "whole-run token budget");
+  const maxCostNanoUsd = checkedBudgetValue(
+    cfg.budgetMaxCostNanoUsd,
+    "whole-run nano-USD cost budget",
+  );
+  if (maxTokens === undefined && maxCostNanoUsd === undefined) return undefined;
+  return {
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxCostNanoUsd !== undefined ? { maxCostNanoUsd } : {}),
+  };
+}
+
+/** Convert the key-free persisted snake_case section to the programmatic shape. */
+export function runBudgetFromPersisted(
+  persisted: PersistedRunBudgetSettings | undefined,
+): RunBudget | undefined {
+  const maxTokens = checkedBudgetValue(persisted?.max_tokens, "persisted whole-run token budget");
+  const maxCostNanoUsd = checkedBudgetValue(
+    persisted?.max_cost_nano_usd,
+    "persisted whole-run nano-USD cost budget",
+  );
+  if (maxTokens === undefined && maxCostNanoUsd === undefined) return undefined;
+  return {
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(maxCostNanoUsd !== undefined ? { maxCostNanoUsd } : {}),
+  };
+}
+
+interface MergedRunBudget {
+  budget: RunBudget | undefined;
+  sources: Record<keyof Pick<RunBudget, "maxTokens" | "maxCostNanoUsd">, RunBudgetFieldSource>;
+}
+
+/**
+ * Per-field serve/TUI merge: per-request > embedding options > explicit CLI/env
+ * > freshly persisted settings > absent. Undefined never shadows a lower layer;
+ * zero does, because it is a real allowance. HTTP and persisted settings never
+ * carry custom prices; an embedding option may supply them programmatically,
+ * and they ride along when at least one numeric allowance is active.
+ */
+function mergeRunBudget(
+  cfg: Config,
+  persisted: PersistedRunBudgetSettings | undefined,
+  explicit?: RunBudget,
+  request?: RunBudget,
+): MergedRunBudget {
+  const fromConfig = runBudgetFromConfig(cfg);
+  const saved = runBudgetFromPersisted(persisted);
+  const pick = (
+    key: "maxTokens" | "maxCostNanoUsd",
+  ): { value: number | undefined; source: RunBudgetFieldSource } => {
+    if (request?.[key] !== undefined) {
+      return {
+        value: checkedBudgetValue(request[key], `request whole-run ${key}`),
+        source: "request",
+      };
+    }
+    if (explicit?.[key] !== undefined) {
+      return {
+        value: checkedBudgetValue(explicit[key], `whole-run ${key}`),
+        source: "options",
+      };
+    }
+    const configValue = fromConfig?.[key];
+    if (configValue !== undefined && cfg.budgetExplicit?.[key] !== false) {
+      return { value: configValue, source: "config" };
+    }
+    if (saved?.[key] !== undefined) return { value: saved[key], source: "persisted" };
+    return { value: undefined, source: "absent" };
+  };
+  const maxTokens = pick("maxTokens");
+  const maxCostNanoUsd = pick("maxCostNanoUsd");
+  const budget =
+    maxTokens.value === undefined && maxCostNanoUsd.value === undefined
+      ? undefined
+      : {
+          ...(maxTokens.value !== undefined ? { maxTokens: maxTokens.value } : {}),
+          ...(maxCostNanoUsd.value !== undefined
+            ? { maxCostNanoUsd: maxCostNanoUsd.value }
+            : {}),
+          ...(explicit?.prices !== undefined ? { prices: explicit.prices } : {}),
+        };
+  return {
+    budget,
+    sources: {
+      maxTokens: maxTokens.source,
+      maxCostNanoUsd: maxCostNanoUsd.source,
+    },
+  };
+}
+
+/** Effective serve/TUI allowance, or undefined when no layer configured one. */
+export function runBudgetForServe(
+  cfg: Config,
+  persisted: PersistedRunBudgetSettings | undefined,
+  explicit?: RunBudget,
+  request?: RunBudget,
+): RunBudget | undefined {
+  return mergeRunBudget(cfg, persisted, explicit, request).budget;
+}
+
+/** Key-free stored/effective/source view for the settings API and config CLI. */
+export function runBudgetSettingsView(
+  cfg: Config,
+  persisted: PersistedRunBudgetSettings | undefined,
+  explicit?: RunBudget,
+): RunBudgetSettingsView {
+  const { budget, sources } = mergeRunBudget(cfg, persisted, explicit);
+  const field = (
+    key: "maxTokens" | "maxCostNanoUsd",
+    storedKey: "max_tokens" | "max_cost_nano_usd",
+  ): RunBudgetFieldView => ({
+    persisted: persisted?.[storedKey] ?? null,
+    effective: budget?.[key] ?? null,
+    source: sources[key],
+  });
+  return {
+    max_tokens: field("maxTokens", "max_tokens"),
+    max_cost_nano_usd: field("maxCostNanoUsd", "max_cost_nano_usd"),
+    pinned: Object.values(sources).some((source) => source === "config" || source === "options"),
+  };
+}
+
 /**
  * Fail fast before a run: raise `RunConfigError` listing every gap, so a
  * missing base_url/model surfaces within seconds instead of reaching the
@@ -480,6 +664,10 @@ export function resolveConfig(args: Args = {}): Config {
     thresholdTokens: false,
     contextWindow: false,
   };
+  const budgetExplicit: RunBudgetExplicitFields = {
+    maxTokens: false,
+    maxCostNanoUsd: false,
+  };
 
   for (const [field, envName] of Object.entries(ENV_KEYS)) {
     const raw = process.env[envName];
@@ -487,6 +675,8 @@ export function resolveConfig(args: Args = {}): Config {
     values[field] = coerce(field, raw);
     const compactKey = COMPACTION_EXPLICIT_FIELDS[field];
     if (compactKey !== undefined) compactionExplicit[compactKey] = true;
+    const budgetKey = RUN_BUDGET_EXPLICIT_FIELDS[field];
+    if (budgetKey !== undefined) budgetExplicit[budgetKey] = true;
   }
 
   for (const field of Object.keys(DEFAULTS)) {
@@ -494,6 +684,8 @@ export function resolveConfig(args: Args = {}): Config {
       values[field] = coerce(field, args[field]);
       const compactKey = COMPACTION_EXPLICIT_FIELDS[field];
       if (compactKey !== undefined) compactionExplicit[compactKey] = true;
+      const budgetKey = RUN_BUDGET_EXPLICIT_FIELDS[field];
+      if (budgetKey !== undefined) budgetExplicit[budgetKey] = true;
     }
   }
   if ("seniorSystem" in args && args.seniorSystem) values.seniorSystem = args.seniorSystem;
@@ -502,6 +694,7 @@ export function resolveConfig(args: Args = {}): Config {
   const cfg = values as unknown as Config;
   cfg.providerExplicit = providerExplicit;
   cfg.compactionExplicit = compactionExplicit;
+  cfg.budgetExplicit = budgetExplicit;
   if (!["consult", "work", "auto"].includes(cfg.mode)) {
     throw new Error(`invalid mode: ${cfg.mode} (use consult|work|auto)`);
   }
@@ -533,6 +726,20 @@ export function resolveConfig(args: Args = {}): Config {
     throw new Error(
       `invalid max tokens: ${String(cfg.maxTokens)} (use a positive integer; --max-tokens <n>)`,
     );
+  }
+  for (const [field, value] of [
+    ["whole-run token budget", cfg.budgetMaxTokens],
+    ["whole-run nano-USD cost budget", cfg.budgetMaxCostNanoUsd],
+  ] as const) {
+    if (
+      value !== undefined &&
+      (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    ) {
+      throw new Error(
+        `invalid ${field}: ${configErrorValue(value)} ` +
+          "(use a non-negative safe integer; 0 is an active zero allowance)",
+      );
+    }
   }
   for (const [field, value] of [
     ["senior max tokens", cfg.seniorMaxTokens],

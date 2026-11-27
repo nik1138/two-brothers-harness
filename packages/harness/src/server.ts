@@ -275,6 +275,9 @@ import { fileURLToPath } from "node:url";
 import {
   compactionFieldsForServe,
   compactionSettingsView,
+  runBudgetForServe,
+  runBudgetFromPersisted,
+  runBudgetSettingsView,
   resolveConfig,
   RunConfigError,
   serveCompactionSettings,
@@ -289,6 +292,7 @@ import {
   type BaseCommand,
 } from "./basecommands.ts";
 import { compactContext, type CompactionSettings } from "./compaction.ts";
+import { RunBudgetExceededError, type RunBudget } from "./budget.ts";
 import { discoverCommands, expandCommand, matchCommand, type CommandCatalog } from "./commands.ts";
 import { mergeBundleCommands, mergeBundleSkills } from "./pluginbundle.ts";
 import { SharedContext } from "./context.ts";
@@ -395,7 +399,9 @@ import {
   addPluginSelectionNames,
   envPluginSelectionNames,
   strictCompactionSettings,
+  strictRunBudgetSettings,
   type PersistedCompactionSettings,
+  type PersistedRunBudgetSettings,
   type PluginSelection,
   type ProviderPreset,
 } from "./settings_store.ts";
@@ -604,6 +610,8 @@ interface RunRequestData {
   session?: string;
   provider?: string;
   workspace_id?: string;
+  /** Strict per-run whole-run allowance; omitted fields inherit lower layers. */
+  budget?: RunBudget;
   /**
    * Additive `POST /api/runs` option: stream provider thinking/text deltas as
    * ephemeral namespaced SSE frames (`event: token`). Strictly boolean when
@@ -623,6 +631,18 @@ function optionalString(body: Record<string, unknown>, key: string): string | un
   return value;
 }
 
+/** Strict nested request budget; never coerce a malformed safety limit. */
+function requestRunBudget(body: Record<string, unknown>): RunBudget | undefined {
+  if (body.budget === undefined) return undefined;
+  let persisted: PersistedRunBudgetSettings;
+  try {
+    persisted = strictRunBudgetSettings(body.budget);
+  } catch (exc) {
+    throw new HttpError(400, errorDetail(exc));
+  }
+  return runBudgetFromPersisted(persisted);
+}
+
 function parseRunRequest(body: unknown): RunRequestData {
   if (!isRecord(body) || typeof body.task !== "string") throw invalidBody();
   const req: RunRequestData = { task: body.task };
@@ -630,6 +650,7 @@ function parseRunRequest(body: unknown): RunRequestData {
   req.session = optionalString(body, "session");
   req.provider = optionalString(body, "provider");
   req.workspace_id = optionalString(body, "workspace_id");
+  req.budget = requestRunBudget(body);
   return req;
 }
 
@@ -991,6 +1012,12 @@ export interface ServerOptions {
    * CLI default).
    */
   compaction?: CompactionSettings;
+  /**
+   * Embedding-level whole-run cross-role allowance. Per field it wins over
+   * CLI/env config and persisted `run_budget`, but a request's nested `budget`
+   * wins over it. Never persisted; each run gets a fresh ledger.
+   */
+  budget?: RunBudget;
   /** Worker-pool size (default: `TWO_BROTHERS_WORKERS` or 2). */
   workers?: number;
   /**
@@ -1432,6 +1459,28 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       return compactionSettingsView({} as Config, persisted, undefined, presetWindow);
     }
     return compactionSettingsView(cfg, persisted, undefined, presetWindow);
+  }
+
+  /** Stored whole-run allowance, re-read whenever a run/settings view starts. */
+  function persistedRunBudget(): PersistedRunBudgetSettings {
+    return state.settingsStore.readRunBudget();
+  }
+
+  /** Per-request > embedding options > explicit CLI/env > persisted > absent. */
+  function effectiveRunBudget(cfg: Config, request?: RunBudget): RunBudget | undefined {
+    return runBudgetForServe(cfg, persistedRunBudget(), options.budget, request);
+  }
+
+  /** Key-free stored/effective/source view for GET/PUT /api/settings. */
+  function runBudgetView() {
+    const persisted = persistedRunBudget();
+    let cfg: Config;
+    try {
+      cfg = state.configFactory();
+    } catch {
+      cfg = {} as Config;
+    }
+    return runBudgetSettingsView(cfg, persisted, options.budget);
   }
 
   function materializeStore(name: string, projectPath?: string | null): SessionStore {
@@ -1971,6 +2020,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     projectPath?: string | null,
     subagentEndpoint?: RoleEndpoint | null,
     approvals?: ApprovalBroker,
+    budget?: RunBudget,
   ): Promise<HarnessResult> {
     const store = materializeStore(name, projectPath ?? workspace?.root ?? null);
     // OpenCode routes each conversation by this stable id (x-opencode-session);
@@ -2123,6 +2173,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     // Root-level workspace instructions are on by default for a bound workspace;
     // `TWO_BROTHERS_PROJECT_INSTRUCTIONS=off` disables them for this process.
     const projectInstructions = projectInstructionsFromEnv();
+    const runBudget = effectiveRunBudget(cfg, budget);
     const harness = new TwoBrothersHarness(cfg, {
       workspace,
       signal,
@@ -2133,6 +2184,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       endpoints,
       skills: skillCatalog(),
       ...(compaction ? { compaction } : {}),
+      ...(runBudget ? { budget: runBudget } : {}),
       ...(repeatToolGuard !== undefined ? { repeatToolGuard } : {}),
       ...(projectInstructions !== undefined ? { projectInstructions } : {}),
       spill: { root: spillRoot },
@@ -2257,6 +2309,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         undefined,
         subagentEndpoint,
         broker,
+        req.budget,
       );
       // Workspace-instruction skips (oversize/binary/unreadable) are fail-soft
       // but must not be silent on the serve path; the TUI already prints them.
@@ -2846,6 +2899,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
               ? (state.workspaces.get(runReq.workspace_id)?.path ?? null)
               : null,
             cfg.subagentEndpoint,
+            undefined,
+            runReq.budget,
           );
         } catch (exc) {
           if (exc instanceof RunConfigError) throw new HttpError(400, exc.message);
@@ -3405,6 +3460,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         plugins: [...state.pluginSelection],
         approval_policy: approvalPolicyView(),
         compaction: compactionView(),
+        run_budget: runBudgetView(),
         // Additive schema state: a legacy file reports version null, a current
         // one 1, and a future-version or existing-but-unreadable document keeps
         // reads working while writable is false (writes then answer 409; the
@@ -3474,6 +3530,16 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           throw new HttpError(400, errorDetail(exc));
         }
       }
+      // Whole-run allowance: strict nested object, validated before any role,
+      // plugin or provider mutation. Absent leaves it untouched; {} clears it.
+      let runBudgetPatch: PersistedRunBudgetSettings | null = null;
+      if (body.run_budget !== undefined) {
+        try {
+          runBudgetPatch = strictRunBudgetSettings(body.run_budget);
+        } catch (exc) {
+          throw new HttpError(400, errorDetail(exc));
+        }
+      }
       let updated: PublicRuntimeSettings;
       try {
         if (body.subagent !== undefined) {
@@ -3535,12 +3601,21 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           throw new HttpError(500, `could not persist the compaction settings: ${errorDetail(exc)}`);
         }
       }
+      if (runBudgetPatch !== null) {
+        try {
+          state.settingsStore.writeRunBudget(runBudgetPatch);
+        } catch (exc) {
+          if (exc instanceof SettingsWriteRefusedError) throw exc;
+          throw new HttpError(500, `could not persist the run budget: ${errorDetail(exc)}`);
+        }
+      }
       return {
         ...updated,
         subagent: state.settings.publicSubagent(),
         plugins: [...state.pluginSelection],
         approval_policy: approvalPolicyView(),
         compaction: compactionView(),
+        run_budget: runBudgetView(),
       };
     }),
   );
@@ -4763,6 +4838,13 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     }
     if (exc instanceof WorkspaceError) {
       writeJson(res, 400, { detail: exc.message });
+      return;
+    }
+    // A synchronous run can be refused before dispatch or exceed its allowance
+    // on settlement. That is a valid request against an exhausted budget, not a
+    // server failure; background runs carry the same error in their run record.
+    if (exc instanceof RunBudgetExceededError) {
+      writeJson(res, 422, { detail: exc.message });
       return;
     }
     // A settings document written by a newer release (or one that exists but

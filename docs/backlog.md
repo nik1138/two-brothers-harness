@@ -2090,3 +2090,24 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   earlier mask-level click design. Re-check after the next naive-ui release
   (> 2.45.3); optionally file an upstream repro (stacked `n-modal`s: a click
   inside the second fires the first's `on-mask-click`).
+- **Whole-run cross-role budget (shipped, this lane)** — one ledger per run
+  (`src/budget.ts`) covers both roles, the compaction summarizer and every
+  helper subagent: each provider call and each HTTP attempt inside it reserves
+  worst-case tokens/nano-USD before dispatch and settles from the reported
+  counters (prompt tokens priced at the worst of the input / cached-input /
+  cache-write rates; helper usage charged once with its own per-call
+  overrides). Under an active budget usage is validated strictly, so a missing
+  or malformed usage block fails closed; exhaustion raises
+  `RunBudgetExceededError`, the run fails with its measured usage attached and
+  `serve` answers `422`. Fields: `max_tokens` / `max_cost_nano_usd` — env
+  `TWO_BROTHERS_BUDGET_MAX_TOKENS` / `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD`,
+  persisted `run_budget` settings section, per-request `budget`, precedence
+  request > `ServerOptions.budget` > CLI/env > persisted; `two-brothers
+  config` reports the effective/stored/source triple. Documented in
+  `docs/cli-reference.md` ("Whole-run budget (TS package)"). Tests:
+  `tests/runbudget.test.ts`, `tests/budgetsurfaces.test.ts`,
+  `tests/adapters.test.ts` (per-attempt settlement), `tests/streamingtokens.test.ts`.
+  **Follow-up owed:** no `--budget-*` CLI flags yet (env-only), so the help
+  catalogue's env table lists both variables with no corresponding flag; a
+  flagged surface would need `cli.ts` parsing, `clihelp.ts` `FLAGS` +
+  `ENVIRONMENT` entries and the mirrored docs rows together.

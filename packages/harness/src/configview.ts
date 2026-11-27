@@ -21,7 +21,12 @@
 import * as path from "node:path";
 
 import type { Config } from "./config.ts";
-import { DEFAULTS, maxTokensForRole } from "./config.ts";
+import {
+  DEFAULTS,
+  maxTokensForRole,
+  runBudgetSettingsView,
+  type RunBudgetSettingsView,
+} from "./config.ts";
 import {
   DEFAULT_KEEP_RECENT_CHARS,
   DEFAULT_KEEP_RECENT_TOKENS,
@@ -32,7 +37,11 @@ import { DEFAULT_PROVIDER_KIND } from "./provider.ts";
 import type { Preset } from "./presets.ts";
 import { presetApiKey } from "./presets.ts";
 import { envPinnedPairs } from "./settings_store.ts";
-import type { RoleSettings, SettingsSnapshot } from "./settings_store.ts";
+import type {
+  PersistedRunBudgetSettings,
+  RoleSettings,
+  SettingsSnapshot,
+} from "./settings_store.ts";
 
 export type RoleName = "senior" | "junior";
 
@@ -152,6 +161,8 @@ export interface ConfigView {
     commands: RootsView;
   };
   compaction: CompactionView;
+  /** Whole-run cross-role allowance: stored, effective and source per field. */
+  runBudget: RunBudgetSettingsView;
   limits: LimitsView;
   roles: { senior: RoleConfigView; junior: RoleConfigView };
   pinning: ConfigPinningView;
@@ -168,6 +179,8 @@ export interface ConfigViewInput {
   env?: NodeJS.ProcessEnv;
   /** Persisted per-role settings (`SettingsStore.read()`); keys are masked. */
   settings?: SettingsSnapshot;
+  /** Persisted whole-run allowance (`SettingsStore.readRunBudget()`). */
+  runBudget?: PersistedRunBudgetSettings;
   /** The parsed CLI values, keyed by flag name (`senior-model`, ...). */
   flags?: Record<string, unknown>;
   /** Preset table used to resolve a settings `provider_ref`. */
@@ -685,6 +698,7 @@ export function buildConfigView(input: ConfigViewInput): ConfigView {
   };
 
   const compaction = buildCompaction(config);
+  const runBudget = runBudgetSettingsView(config, input.runBudget);
   const limits = buildLimits(config);
   const pinning = buildPinning(env, settingsPresent);
 
@@ -744,6 +758,7 @@ export function buildConfigView(input: ConfigViewInput): ConfigView {
       ),
     },
     compaction,
+    runBudget,
     limits,
     roles,
     pinning,
@@ -825,6 +840,14 @@ export function renderConfigView(view: ConfigView): string[] {
     `  keep-recent: ${view.compaction.keepRecentChars} chars / ` +
       `${view.compaction.keepRecentTokens} tokens`,
     `  summarizer role: ${view.compaction.summarizerRole}`,
+    "",
+    "whole-run budget:",
+    `  max-tokens: ${view.runBudget.max_tokens.effective ?? "(unset)"} ` +
+      `(stored ${view.runBudget.max_tokens.persisted ?? "(unset)"}; ` +
+      `source ${view.runBudget.max_tokens.source})`,
+    `  max-cost-nano-usd: ${view.runBudget.max_cost_nano_usd.effective ?? "(unset)"} ` +
+      `(stored ${view.runBudget.max_cost_nano_usd.persisted ?? "(unset)"}; ` +
+      `source ${view.runBudget.max_cost_nano_usd.source})`,
     "",
     "limits:",
     `  max-tokens: ${view.limits.maxTokens === null ? "(unset)" : String(view.limits.maxTokens)} ` +

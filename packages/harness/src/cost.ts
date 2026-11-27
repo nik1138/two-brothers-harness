@@ -195,7 +195,11 @@ function tokens(value: number | null | undefined): number {
  */
 export function estimateCost(model: string, usage: CostUsage): CostEstimate | null {
   const price = priceForModel(model);
-  if (price === undefined) return null;
+  return price === undefined ? null : estimateCostWithPrice(price, usage);
+}
+
+/** Estimate cost with an explicit price row (for caller-supplied budgets). */
+export function estimateCostWithPrice(price: ModelPrice, usage: CostUsage): CostEstimate {
   const promptTokens = tokens(usage.promptTokens);
   const completionTokens = tokens(usage.completionTokens);
   const cachedTokens = Math.min(tokens(usage.cachedTokens), promptTokens);

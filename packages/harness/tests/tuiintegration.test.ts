@@ -146,6 +146,18 @@ after(() => {
   }
 });
 
+/** Deterministic provider whose actual usage crosses a shared allowance. */
+class HighUsageMock extends MockProvider {
+  override usageSnapshot() {
+    const snapshot = super.usageSnapshot();
+    return {
+      ...snapshot,
+      input_tokens: snapshot.model_calls * 9_500,
+      output_tokens: snapshot.model_calls * 5,
+    };
+  }
+}
+
 /** A MockProvider that records the exact belt each tool-loop call offered. */
 class RecordingMock extends MockProvider {
   seenToolNames: string[][] = [];
@@ -243,6 +255,56 @@ test("a typed task runs a mock turn: decision, usage and honest cost unknown", a
   assert.match(text, /cost unknown/);
   const code = await quit(input, app);
   assert.equal(code, 0);
+});
+
+test("TUI reads run_budget fresh per turn and shares it across both roles", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-budget-"));
+  const sessionsDir = path.join(root, "sessions");
+  const store = new SettingsStore(path.join(sessionsDir, "settings.json"));
+  const senior = new HighUsageMock();
+  const junior = new MockProvider();
+  const cfg = {
+    ...resolveConfig({ provider: "mock", maxTokens: 5 }),
+    budgetMaxTokens: undefined,
+    budgetMaxCostNanoUsd: undefined,
+    budgetExplicit: { maxTokens: false, maxCostNanoUsd: false },
+  };
+  const { app, input, output } = startApp({
+    cfg,
+    sessionsDir,
+    providerOverrides: { senior, junior },
+  });
+  let exited = false;
+  try {
+    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+    // Written after startup: the next turn must read it without a restart.
+    store.writeRunBudget({ max_tokens: 10_000 });
+    input.type("first budgeted turn");
+    input.enter();
+    assert.ok(
+      await waitFor(() => textOf(output).includes("whole-run token budget exceeded"), 30_000),
+      "the persisted budget refuses the junior proposal",
+    );
+    assert.equal(senior.usageSnapshot().model_calls, 1);
+    assert.equal(junior.usageSnapshot().model_calls, 0);
+
+    // Close the failure dialog, raise the persisted allowance, and submit a new
+    // turn in the same process. The new harness gets a fresh whole-run ledger.
+    input.key("escape");
+    await waitFor(() => !textOf(output).slice(-2_000).includes("Turn failed"));
+    store.writeRunBudget({ max_tokens: 40_000 });
+    input.type("second budgeted turn");
+    input.enter();
+    assert.ok(await waitFor(() => textOf(output).includes("decision:"), 30_000));
+    assert.equal(senior.usageSnapshot().model_calls, 4);
+    assert.equal(junior.usageSnapshot().model_calls, 1);
+    const code = await quit(input, app);
+    exited = true;
+    assert.equal(code, 0);
+  } finally {
+    if (!exited) await quit(input, app);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("/exit quits cleanly with code 0 (TuiExit is control flow, not an error)", async () => {

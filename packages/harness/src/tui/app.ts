@@ -40,7 +40,14 @@ import {
   DEFAULT_KEEP_RECENT_TOKENS,
   estimateTokens,
 } from "../compaction.ts";
-import { compactionSettingsFromConfig, maxTokensForRole, validateRunConfig, type Config } from "../config.ts";
+import {
+  compactionSettingsFromConfig,
+  maxTokensForRole,
+  runBudgetForServe,
+  validateRunConfig,
+  type Config,
+} from "../config.ts";
+import type { RunBudget } from "../budget.ts";
 import { estimateRoleCostsFromSplit, estimateRunCostFromUsage } from "../cost.ts";
 import { SharedContext } from "../context.ts";
 import { resolveCredentialPair } from "../credential_origin.ts";
@@ -499,6 +506,11 @@ export interface TuiAppOptions {
   mcpConfig?: string;
   /** `--stream-tokens`: append provider text deltas in place while a turn runs. */
   streamTokens?: boolean;
+  /**
+   * Embedding-level whole-run allowance, per field above CLI/env and persisted
+   * `run_budget`. Never written to settings; each turn gets a fresh ledger.
+   */
+  budget?: RunBudget;
   /**
    * The effective TUI command table (default {@link TUI_COMMANDS}): the
    * file-configured key overrides resolved at startup. Matching, the
@@ -1305,6 +1317,8 @@ interface TurnSetup {
    */
   spillRoot?: string;
   streamTokens?: boolean;
+  /** Effective whole-run cross-role allowance for this turn. */
+  budget?: RunBudget;
   /**
    * The attachment pre-append path (`executeTurn` appends the task envelope
    * itself so `[[TASK]]` ordering stays first): the harness must not append it
@@ -1435,6 +1449,7 @@ async function buildTurnHarness(setup: TurnSetup): Promise<TurnHarness> {
     ...(hasScopes ? { toolScopes } : {}),
     endpoints,
     ...(compaction ? { compaction } : {}),
+    ...(setup.budget ? { budget: setup.budget } : {}),
     ...(repeatToolGuard !== undefined ? { repeatToolGuard } : {}),
     ...(projectInstructions !== undefined ? { projectInstructions } : {}),
     ...(setup.spillRoot !== undefined ? { spill: { root: setup.spillRoot } } : {}),
@@ -1867,6 +1882,21 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     } catch {
       return DEFAULT_APPROVAL_MODE;
     }
+  };
+
+  /**
+   * Whole-run allowance read fresh for every turn, so a settings save in the
+   * web workspace applies without a TUI restart. A store read failure keeps the
+   * explicit config/embedding layers usable and never silently widens a pin.
+   */
+  const currentRunBudget = (): RunBudget | undefined => {
+    let persisted;
+    try {
+      persisted = providerStore.readRunBudget();
+    } catch {
+      persisted = undefined;
+    }
+    return runBudgetForServe(sessionCfg, persisted, options.budget);
   };
 
   /** Process-pinned mode (flag/env); absent means the saved setting applies. */
@@ -3441,6 +3471,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         // without a restart, and the harness gets the same per-role endpoints
         // `serve` would build (stored keys included, never flags on the wire).
         const turnProviders = refreshProviderState();
+        const turnBudget = currentRunBudget();
         showProviderWarnings();
         const { harness, mcp } = await buildTurnHarness({
           cfg: sessionCfg,
@@ -3461,6 +3492,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
           ...(options.mcpConfig !== undefined ? { mcpConfig: options.mcpConfig } : {}),
           spillRoot: path.join(sessionsDir, "spill"),
           ...(options.streamTokens === true ? { streamTokens: true } : {}),
+          ...(turnBudget !== undefined ? { budget: turnBudget } : {}),
           ...(preAppendedTask ? { dedupeInitialTask: true } : {}),
           ...(turnWorkspace !== undefined ? { workspace: turnWorkspace } : {}),
           ...(options.providerOverrides !== undefined

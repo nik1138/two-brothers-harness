@@ -1158,6 +1158,202 @@ test("buildProvider rejects an unknown kind with a clear error", () => {
   );
 });
 
+test("adapter strict usage rejects malformed wire counters without changing tolerant telemetry", async () => {
+  type StrictUsageProvider = OpenAICompatibleProvider | AnthropicProvider | GoogleProvider;
+  const families = [
+    {
+      name: "openai-compatible",
+      usageKey: "usage",
+      required: ["prompt_tokens", "completion_tokens"],
+      optional: ["prompt_cache_hit_tokens"],
+      body: {
+        choices: [{ message: { content: "ok" } }],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      },
+      create: (fetchImpl: FetchLike) => new OpenAICompatibleProvider({ ...BASE, fetchImpl }),
+    },
+    {
+      name: "anthropic",
+      usageKey: "usage",
+      required: ["input_tokens", "output_tokens"],
+      optional: ["cache_read_input_tokens", "cache_creation_input_tokens"],
+      body: {
+        content: [{ type: "text", text: "ok" }],
+        usage: { input_tokens: 10, output_tokens: 2 },
+      },
+      create: anthropicProvider,
+    },
+    {
+      name: "google",
+      usageKey: "usageMetadata",
+      required: ["promptTokenCount", "candidatesTokenCount"],
+      optional: ["cachedContentTokenCount", "thoughtsTokenCount"],
+      body: {
+        candidates: [{ content: { parts: [{ text: "ok" }] } }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      },
+      create: googleProvider,
+    },
+  ] as const;
+  const invalidValues = [null, "1", -1, 1.5, Number.MAX_SAFE_INTEGER + 1];
+
+  for (const family of families) {
+    const baseBody: Record<string, unknown> = family.body;
+    const baseUsage = baseBody[family.usageKey] as Record<string, unknown>;
+    const invalidBodies: Array<{ name: string; body: unknown }> = [
+      {
+        name: "missing usage object",
+        body: Object.fromEntries(
+          Object.entries(family.body).filter(([key]) => key !== family.usageKey),
+        ),
+      },
+    ];
+    for (const key of [...family.required, ...family.optional]) {
+      for (const value of invalidValues) {
+        invalidBodies.push({
+          name: `${key}=${String(value)}`,
+          body: {
+            ...family.body,
+            [family.usageKey]: { ...baseUsage, [key]: value },
+          },
+        });
+      }
+    }
+    if (family.name === "openai-compatible") {
+      invalidBodies.push({
+        name: "non-object cache details",
+        body: { ...family.body, usage: { ...family.body.usage, prompt_tokens_details: null } },
+      });
+      invalidBodies.push({
+        name: "malformed nested cache counter",
+        body: {
+          ...family.body,
+          usage: { ...family.body.usage, prompt_tokens_details: { cached_tokens: -1 } },
+        },
+      });
+    }
+    for (const invalid of invalidBodies) {
+      const stub = stubFetch(() => jsonResponse(invalid.body));
+      const provider: StrictUsageProvider = family.create(stub.fetchImpl);
+      assert.equal(await provider.chat([{ role: "user", content: "hello" }]), "ok");
+      assert.equal(
+        provider.usageSnapshot().model_calls,
+        1,
+        `${family.name}: tolerant snapshot survives`,
+      );
+      assert.throws(
+        () => provider.usageSnapshotStrict(),
+        /invalid provider usage/,
+        `${family.name}: ${invalid.name}`,
+      );
+    }
+  }
+});
+
+test("adapter strict usage rejects malformed streamed usage after a valid frame", async () => {
+  const cases = [
+    {
+      name: "openai-compatible",
+      frames: [
+        sseFrame("x", {
+          choices: [{ delta: { content: "ok" } }],
+          usage: { prompt_tokens: 10, completion_tokens: 2 },
+        }),
+        sseFrame("x", { choices: [], usage: null }),
+        "data: [DONE]\n\n",
+      ],
+      create: (fetchImpl: FetchLike) => new OpenAICompatibleProvider({ ...BASE, fetchImpl }),
+    },
+    {
+      name: "anthropic",
+      frames: [
+        sseFrame("message_start", {
+          type: "message_start",
+          message: { usage: { input_tokens: 10, output_tokens: 0 } },
+        }),
+        sseFrame("content_block_start", {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        sseFrame("content_block_delta", {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "ok" },
+        }),
+        sseFrame("message_delta", { type: "message_delta", usage: null }),
+        sseFrame("message_stop", { type: "message_stop" }),
+      ],
+      create: anthropicProvider,
+    },
+    {
+      name: "google",
+      frames: [
+        sseFrame("x", {
+          candidates: [{ content: { parts: [{ text: "ok" }] } }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+        }),
+        sseFrame("x", { usageMetadata: null }),
+      ],
+      create: googleProvider,
+    },
+  ];
+  for (const item of cases) {
+    const stub = stubFetch(() => sseResponse(item.frames));
+    const provider = item.create(stub.fetchImpl);
+    assert.equal(
+      await provider.chat([{ role: "user", content: "hello" }], "message", undefined, {
+        onDelta: () => {},
+      }),
+      "ok",
+    );
+    assert.equal(provider.usageSnapshot().model_calls, 1, `${item.name}: tolerant usage survives`);
+    assert.throws(
+      () => provider.usageSnapshotStrict(),
+      /invalid provider usage/,
+      `${item.name}: malformed final usage must fail closed`,
+    );
+  }
+});
+
+test("anthropic: the budget-visible output cap includes thinking headroom", () => {
+  const fetchImpl = stubFetch(() => jsonResponse({ content: [] })).fetchImpl;
+  const tight = anthropicProvider(fetchImpl, { maxTokens: 1024, thinkingBudgetTokens: 1024 });
+  assert.equal(tight.maxTokens, 1024);
+  assert.equal(tight.maxOutputTokens, 2048);
+  const roomy = anthropicProvider(fetchImpl, { maxTokens: 5000, thinkingBudgetTokens: 2048 });
+  assert.equal(roomy.maxOutputTokens, 5000);
+});
+
+test("adapter strict usage catches JSON numbers that overflow to Infinity", async () => {
+  const cases = [
+    {
+      name: "openai-compatible",
+      body: '{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1e400,"completion_tokens":2}}',
+      create: (fetchImpl: FetchLike) => new OpenAICompatibleProvider({ ...BASE, fetchImpl }),
+    },
+    {
+      name: "anthropic",
+      body: '{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1e400,"output_tokens":2}}',
+      create: anthropicProvider,
+    },
+    {
+      name: "google",
+      body: '{"candidates":[{"content":{"parts":[{"text":"ok"}]}}],"usageMetadata":{"promptTokenCount":1e400,"candidatesTokenCount":2}}',
+      create: googleProvider,
+    },
+  ];
+  for (const item of cases) {
+    const stub = stubFetch(
+      () => new Response(item.body, { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    const provider = item.create(stub.fetchImpl);
+    assert.equal(await provider.chat([{ role: "user", content: "hello" }]), "ok");
+    assert.equal(provider.usageSnapshot().input_tokens, 0);
+    assert.throws(() => provider.usageSnapshotStrict(), /invalid provider usage/, item.name);
+  }
+});
+
 test("resolveProviderKind precedence and defaults", () => {
   assert.equal(resolveProviderKind({}, "senior"), DEFAULT_PROVIDER_KIND);
   assert.equal(resolveProviderKind({ kind: "google" }, "senior"), "google");
@@ -1284,6 +1480,86 @@ test("openai-compatible: plain chat tolerates spec-valid content:null like chatW
     "normal answer",
   );
   assert.equal(await provider.chat([{ role: "user", content: "u" }]), "normal answer");
+});
+
+test("openai-compatible: attempt accounting settles every HTTP retry before the next", async () => {
+  const stub = stubFetch((_request, index) =>
+    index === 0
+      ? jsonResponse({ error: { message: "temporary upstream failure" } }, 500)
+      : jsonResponse({
+          choices: [{ message: { content: "ok" } }],
+          usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+        }),
+  );
+  const provider = new OpenAICompatibleProvider({
+    ...BASE,
+    fetchImpl: stub.fetchImpl,
+    retries: 1,
+    backoffBase: 0,
+    sleeper: async () => {},
+  });
+  const events: string[] = [];
+  const settlements: Array<{ reservation: unknown; usage: unknown; error: unknown }> = [];
+  let reservations = 0;
+  const text = await provider.chat([{ role: "user", content: "hello" }], "message", undefined, {
+    attemptAccounting: {
+      reserve: () => {
+        reservations += 1;
+        events.push("reserve");
+        return { attempt: reservations };
+      },
+      settle: (reservation, usage, error) => {
+        events.push("settle");
+        settlements.push({ reservation, usage, error });
+      },
+    },
+  });
+  assert.equal(text, "ok");
+  assert.deepEqual(events, ["reserve", "settle", "reserve", "settle"]);
+  assert.equal(settlements[0]!.usage, undefined);
+  assert.ok(settlements[0]!.error instanceof ProviderHttpError);
+  assert.deepEqual(settlements[1]!.usage, {
+    model_calls: 1,
+    input_tokens: 3,
+    output_tokens: 2,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+  });
+  assert.equal(settlements[1]!.error, undefined);
+});
+
+test("openai-compatible: a settlement exception escapes without retrying", async () => {
+  const stub = stubFetch(() =>
+    jsonResponse({ error: { message: "temporary upstream failure" } }, 500),
+  );
+  const provider = new OpenAICompatibleProvider({
+    ...BASE,
+    fetchImpl: stub.fetchImpl,
+    retries: 1,
+    backoffBase: 0,
+    sleeper: async () => {},
+  });
+  let reserves = 0;
+  let settles = 0;
+  await assert.rejects(
+    () =>
+      provider.chat([{ role: "user", content: "hello" }], "message", undefined, {
+        attemptAccounting: {
+          reserve: () => {
+            reserves += 1;
+            return { attempt: reserves };
+          },
+          settle: () => {
+            settles += 1;
+            throw new Error("budget stop");
+          },
+        },
+      }),
+    /budget stop/,
+  );
+  assert.equal(stub.requests.length, 1);
+  assert.equal(reserves, 1);
+  assert.equal(settles, 1);
 });
 
 test("openai-compatible: a malformed chat body is still a shape error, without the whole body", async () => {

@@ -28,8 +28,17 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { RunBudgetExceededError, RunBudgetUsageError } from "./budget.ts";
 import type { ChatMessage } from "./context.ts";
-import type { Provider, ProviderKind, Tool, ToolChatResponse, UsageTotals } from "./provider.ts";
+import type {
+  ChatOptions,
+  Provider,
+  ProviderKind,
+  Tool,
+  ToolChatOptions,
+  ToolChatResponse,
+  UsageTotals,
+} from "./provider.ts";
 import {
   emptyUsage,
   isProviderKind,
@@ -962,6 +971,11 @@ export function subagentFollowUpMessage(
   return `Follow-up from ${who}:\n${followup.text}`;
 }
 
+export interface SubagentProviderCallOptions {
+  chat: ChatOptions;
+  toolChat: ToolChatOptions;
+}
+
 export interface SubagentRunOptions {
   id: string;
   task: string;
@@ -993,6 +1007,15 @@ export interface SubagentRunOptions {
    * authoritative after the drain.
    */
   onContextChars?: (chars: number) => void;
+  /**
+   * Parent-owned accounting wrapper for each logical provider call. The harness
+   * uses it to charge custom providers once and HTTP providers per attempt.
+   */
+  measureCall?: <T>(
+    messages: ChatMessage[],
+    tools: Tool[],
+    call: (options: SubagentProviderCallOptions) => Promise<T>,
+  ) => Promise<T>;
 }
 
 export interface SubagentRunResult {
@@ -1245,7 +1268,12 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
     if (chatWithTools === undefined) {
       // Recheck at the dispatch seam after every callback/telemetry operation.
       checkContext("initial", messages);
-      const raw = await options.provider.chat(messages, "subagent", options.signal);
+      throwIfAborted(options.signal);
+      const raw = await (options.measureCall === undefined
+        ? options.provider.chat(messages, "subagent", options.signal)
+        : options.measureCall(messages, [], (callOptions) =>
+            options.provider.chat(messages, "subagent", options.signal, callOptions.chat),
+          ));
       throwIfAborted(options.signal);
       const checked = preflightSubagentResponse(raw, {
         task: options.task,
@@ -1284,10 +1312,19 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
         // user turn never becomes a second consecutive user turn.
         if (step >= 1) drainFollowUps();
         checkContext(step === 0 ? "initial" : "dispatch", messages);
-        const raw = await chatWithTools(messages, options.tools, {
-          signal: options.signal,
-          responseKind: "subagent",
-        });
+        throwIfAborted(options.signal);
+        const raw = await (options.measureCall === undefined
+          ? chatWithTools(messages, options.tools, {
+              signal: options.signal,
+              responseKind: "subagent",
+            })
+          : options.measureCall(messages, options.tools, (callOptions) =>
+              chatWithTools(messages, options.tools, {
+                ...callOptions.toolChat,
+                signal: options.signal,
+                responseKind: "subagent",
+              }),
+            ));
         throwIfAborted(options.signal);
         const checked = preflightSubagentResponse(raw, {
           task: options.task,
@@ -1403,6 +1440,7 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
       }
     }
   } catch (exc) {
+    if (exc instanceof RunBudgetExceededError || exc instanceof RunBudgetUsageError) throw exc;
     if (exc instanceof ProviderAbortError) {
       status = "cancelled";
       error = "stopped by operator";

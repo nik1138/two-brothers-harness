@@ -159,4 +159,6 @@ import "./usagebyrolesurfaces.test.ts";
 import "./rolecostidentity.test.ts";
 import "./tuisidepanelusage.test.ts";
 import "./reviewdegraded.test.ts";
+import "./runbudget.test.ts";
+import "./budgetsurfaces.test.ts";
 import "./sessionworkspacepatch.test.ts";

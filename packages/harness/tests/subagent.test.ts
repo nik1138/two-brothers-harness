@@ -1083,6 +1083,7 @@ test("the subagent tool validates the task and enforces the per-run budget", asy
       errors: [],
       verifyEvidence: [],
       verifySummary: "",
+      budget: null,
       compactNow: false,
       promptAudits: [],
       approvalDenials: new Map(),
