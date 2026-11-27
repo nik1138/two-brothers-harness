@@ -812,13 +812,16 @@ export function approvalMatchTarget(request: ApprovalRequest): string {
 }
 
 /**
- * The broker cap's pairing key: `action\0normalized-target`, case-folded on
- * Windows (the same convention as the harness' built-in approval pairs).
+ * The broker cap's pairing key includes the authorization boundary so an
+ * external tool allow can never auto-allow a workspace path with the same name
+ * (or vice versa). Legacy unscoped keys are deliberately not migrated: their
+ * boundary is ambiguous, so re-prompting is the safe upgrade path.
  */
 export function approvalPairKey(request: ApprovalRequest): string {
   const target = approvalMatchTarget(request);
   const normalized = process.platform === "win32" ? target.toLowerCase() : target;
-  return `${String(request.action ?? "")}\u0000${normalized}`;
+  const boundary = request.boundary === "external" ? "external" : "workspace";
+  return `${boundary}\u0000${String(request.action ?? "")}\u0000${normalized}`;
 }
 
 /**
@@ -1033,15 +1036,15 @@ export class RunApprovalBroker implements ApprovalBroker {
   /**
    * Park until the operator answers, the run stops (deny), or denyAll().
    *
-   * Operator-denial cap: when this exact `(action, target)` pair has already
-   * been denied by the operator `denyLimit` times, resolve DENY immediately
+   * Operator-denial cap: when this exact `(boundary, action, target)` tuple has
+   * already been denied by the operator `denyLimit` times, resolve DENY immediately
    * (no pending entry, no `approval_requested`) and emit one
    * `approval_auto_denied` event. A cancelled run keeps the cancellation path
    * below — cancellation is not an operator denial and must never trip the
    * cap.
    *
-   * Session allow: when the pair was allowed for this session
-   * (`allowForSession()`/`seedSessionAllows()`), resolve ALLOW immediately with
+   * Session allow: when the boundary/action/target tuple was allowed for this
+   * session (`allowForSession()`/`seedSessionAllows()`), resolve ALLOW immediately with
    * exactly one additive `approval_auto_allowed` event — checked before the
    * denial cap. An aborted run skips the shortcut and takes the cancellation
    * path, so a stop can never be turned into a mutation.

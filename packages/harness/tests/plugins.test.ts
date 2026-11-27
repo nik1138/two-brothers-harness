@@ -827,6 +827,7 @@ async function runNoteHarness(
     const workspace = new Workspace(tmp.root, new PermissionManager(null, broker));
     const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }), {
       workspace,
+      approvals: broker,
       senior: new MockProvider(),
       junior: new MockProvider([
         { tool: "write_note", args: { text: "hello from plugin\n", filename: "note.txt" } },
@@ -884,10 +885,13 @@ test("junior run writes a note through the plugin; the write is approval-brokere
   try {
     assert.ok(Object.keys(run.result.decision).length > 0);
     assert.equal(fs.readFileSync(run.notePath, "utf-8"), "hello from plugin\n");
-    // the write went through the central PermissionManager broker
+    // The model-facing plugin call needs external approval; after it is
+    // allowed, its own Workspace helper still owns the confined file write.
     const writes = run.requests.filter((req) => req.action === Action.WRITE);
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].target, "note.txt");
+    assert.deepEqual(
+      writes.map((req) => req.target),
+      ["write_note", "note.txt"],
+    );
     // runtime events show the plugin tool call like any built-in
     assert.equal(toolStarted(run.events, "write_note").length, 1);
     const completed = toolCompleted(run.events, "write_note");
@@ -898,7 +902,7 @@ test("junior run writes a note through the plugin; the write is approval-brokere
   }
 });
 
-test("both brothers receive plugin tools from the shared scope", async () => {
+test("shared plugin mutators reach the junior but not senior verification", async () => {
   const run = await runNoteHarness(Decision.ALLOW);
   try {
     const juniorDeliverable = run.result.promptAudits.find(
@@ -914,8 +918,8 @@ test("both brothers receive plugin tools from the shared scope", async () => {
       `junior belt: ${juniorDeliverable.tools.join(", ")}`,
     );
     assert.ok(
-      seniorVerify.tools.includes("write_note"),
-      `senior verify slice: ${seniorVerify.tools.join(", ")}`,
+      !seniorVerify.tools.includes("write_note"),
+      `external mutator absent from senior verify slice: ${seniorVerify.tools.join(", ")}`,
     );
   } finally {
     run.cleanup();

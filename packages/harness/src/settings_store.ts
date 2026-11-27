@@ -54,9 +54,9 @@
  * The `approvals` section (top level) is the persisted "always allow for this
  * session" approval scope:
  * `{"<session file>": ["<pair key>", ...]}`. A pair key is
- * `action\0normalized-target` (`runevents.ts::approvalPairKey`) — the action
- * and its comparison target only, never prompts, keys or other request
- * payloads. The server appends one when the operator answers a session-scope
+ * `boundary\0action\0normalized-target` (`runevents.ts::approvalPairKey`) —
+ * the trust boundary, action and its comparison target only, never prompts,
+ * keys or other request payloads. The server appends one when the operator answers a session-scope
  * approval (persisting *before* resolving it) and reads it when a run for that
  * session starts; `clearSessionApprovals()` runs on session delete. A
  * missing/corrupt section reads as empty (fail closed: a damaged file never

@@ -483,6 +483,7 @@ test("non-streaming response: thinking blocks with signatures are captured too",
 const READ_TOOL: Tool = {
   name: "read_note",
   description: "Read a note.",
+  mutability: "none",
   parameters: { type: "object", properties: { path: { type: "string" } } },
   execute: () => JSON.stringify({ tool: "read_note", status: "ok", path: "a.txt", content: "hi" }),
 };

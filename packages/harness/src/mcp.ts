@@ -592,6 +592,10 @@ function mcpToolToTool(
     tool: tool.name,
     description: boundedMcpDescription(tool.description ?? `MCP tool '${tool.name}'`),
     parameters: boundedMcpSchema(tool.inputSchema ?? { type: "object", properties: {} }),
+    // MCP annotations are advisory server claims. Only an explicit read-only
+    // hint opts out; destructiveHint/idempotentHint/openWorldHint never imply
+    // safety, and absent/malformed hints fail closed as external mutation.
+    mutability: tool.annotations?.readOnlyHint === true ? "none" : "external",
     execute: async (args: Record<string, unknown>, signal?: AbortSignal): Promise<string> => {
       try {
         return callToolResultToString(

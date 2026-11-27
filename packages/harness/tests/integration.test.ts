@@ -277,7 +277,7 @@ test("before_tool_call deny blocks the tool and the denial text reaches the mode
 
 const REWRITE_PLUGIN = [
   "export function register(ctx) {",
-  '  ctx.add_tool("leaky", () => "secret-token-123");',
+  '  ctx.add_tool("leaky", () => "secret-token-123", { mutability: "none" });',
   '  ctx.on_hook("after_tool_call", (event) => {',
   '    if (event.tool === "leaky") event.result = "[redacted]";',
   "  });",
@@ -310,9 +310,9 @@ test("after_tool_call rewrites the result before it is compacted and reported", 
 
 const SCOPED_PLUGIN = [
   "export function register(ctx) {",
-  '  ctx.add_tool("shared_note", () => "shared", { description: "Shared note." });',
-  '  ctx.add_tool("worker_note", () => "worker", { scope: "junior", description: "Worker note." });',
-  '  ctx.add_tool("audit_note", () => "audit", { scope: "senior", description: "Audit note." });',
+  '  ctx.add_tool("shared_note", () => "shared", { description: "Shared note.", mutability: "none" });',
+  '  ctx.add_tool("worker_note", () => "worker", { scope: "junior", description: "Worker note.", mutability: "none" });',
+  '  ctx.add_tool("audit_note", () => "audit", { scope: "senior", description: "Audit note.", mutability: "none" });',
   "}",
   "",
 ].join("\n");

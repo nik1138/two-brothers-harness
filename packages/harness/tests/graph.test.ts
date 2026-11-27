@@ -43,9 +43,14 @@ import { stripAnsi } from "../src/tui/screen.ts";
 const cfg = (extra: Record<string, unknown> = {}) =>
   resolveConfig({ provider: "mock", ...extra });
 
-function fakeTool(name: string, execute?: (args: Record<string, unknown>) => string): Tool {
+function fakeTool(
+  name: string,
+  execute?: (args: Record<string, unknown>) => string,
+  mutability: Tool["mutability"] = "none",
+): Tool {
   return {
     name,
+    mutability,
     description: `fake ${name}`,
     parameters: { type: "object", properties: {} },
     execute: execute ?? (() => "ok"),
@@ -142,10 +147,10 @@ function workspaceLikeTools(exec: (name: string, args: Record<string, unknown>) 
     fakeTool("workspace_read_file", (args) => exec("workspace_read_file", args)),
     fakeTool("workspace_list_dir", (args) => exec("workspace_list_dir", args)),
     fakeTool("workspace_search_text", (args) => exec("workspace_search_text", args)),
-    fakeTool("workspace_run_shell", (args) => exec("workspace_run_shell", args)),
-    fakeTool("workspace_write_file", (args) => exec("workspace_write_file", args)),
-    fakeTool("workspace_edit_file", (args) => exec("workspace_edit_file", args)),
-    fakeTool("workspace_delete_file", (args) => exec("workspace_delete_file", args)),
+    fakeTool("workspace_run_shell", (args) => exec("workspace_run_shell", args), "workspace"),
+    fakeTool("workspace_write_file", (args) => exec("workspace_write_file", args), "workspace"),
+    fakeTool("workspace_edit_file", (args) => exec("workspace_edit_file", args), "workspace"),
+    fakeTool("workspace_delete_file", (args) => exec("workspace_delete_file", args), "workspace"),
   ];
 }
 
@@ -544,8 +549,10 @@ test("tool_started args are clipped and tool results compacted", async () => {
   const events: Array<Record<string, any>> = [];
   const longArg = "y".repeat(500);
   const longOut = "z".repeat(1000);
-  const tool = fakeTool("workspace_run_shell", () =>
-    JSON.stringify({ tool: "workspace_run_shell", status: "ok", stdout: longOut, exit_code: 0 }),
+  const tool = fakeTool(
+    "workspace_run_shell",
+    () => JSON.stringify({ tool: "workspace_run_shell", status: "ok", stdout: longOut, exit_code: 0 }),
+    "workspace",
   );
   const harness = new TwoBrothersHarness(cfg({ mode: "work" }), {
     junior: new MockProvider([{ tool: "workspace_run_shell", args: { command: longArg } }]),
@@ -660,7 +667,7 @@ test("no verify-slice tools skips verification (work mode, mutating belt only)",
   const harness = new TwoBrothersHarness(cfg({ mode: "work" }), {
     senior,
     junior: new MockProvider(),
-    tools: [fakeTool("workspace_write_file")],
+    tools: [fakeTool("workspace_write_file", undefined, "workspace")],
     onEvent: (e) => events.push(e as Record<string, any>),
   });
   const result = await harness.run("no read-only tools here");
@@ -671,7 +678,7 @@ test("no verify-slice tools skips verification (work mode, mutating belt only)",
   assert.ok(!(review.points as string[]).some((p) => p.startsWith("verify:")));
 });
 
-test("senior plugin-style extra tools join the verify slice unfiltered", async () => {
+test("explicitly non-mutating plugin-style extra tools join the verify slice", async () => {
   const senior = new ToolRecordingMock();
   const harness = new TwoBrothersHarness(cfg({ mode: "work" }), {
     senior,

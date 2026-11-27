@@ -241,6 +241,7 @@ function fakeReadTool(execute: () => string): Tool {
   return {
     name: "workspace_read_file",
     description: "Read one workspace file.",
+    mutability: "none",
     parameters: { type: "object", properties: { path: { type: "string" } } },
     execute: () => execute(),
   };

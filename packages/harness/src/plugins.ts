@@ -4,10 +4,11 @@
  * history — see docs/plugins.md).
  *
  * A plugin is a single trusted-by-operator ES module dropped into `plugins/`
- * (repo root by default) exposing `register(ctx)`. A tool is a
- * typed function invoked through the same bounded path as the built-in coding
- * tools — workspace confinement, the central PermissionManager approval
- * broker, and the runtime-event history.
+ * (repo root by default) exposing `register(ctx)`. Plugin tools run through the
+ * bounded harness path and runtime-event history, but their in-process code is
+ * not workspace-confined. Model-facing mutation therefore defaults to external
+ * and requires the harness operator broker; a plugin must explicitly declare a
+ * read/display-only handler as non-mutating.
  *
  * **Tool scope is shared by default** (owner decision 2026-11-03:
  * adding a plugin makes it work for both agents). `add_tool` can opt a tool
@@ -113,7 +114,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { isValidMcpServerName, mcpServerSpecIssue } from "./mcp.ts";
 import { discoverPluginBundles, type LoadedPluginBundle } from "./pluginbundle.ts";
-import type { Tool } from "./provider.ts";
+import type { Tool, ToolMutability } from "./provider.ts";
 import { validateArgs, type JsonSchemaSubset } from "./toolschema.ts";
 import type { Workspace, WorkspaceResult } from "./workspace.ts";
 
@@ -131,7 +132,11 @@ interface NormalizedAddTool {
   parameters?: JsonSchemaSubset;
   scope?: ToolScope;
   timeoutMs?: number;
+  mutability?: PluginToolMutability;
 }
+
+/** Plugins cannot claim the Workspace-owned confinement/approval boundary. */
+export type PluginToolMutability = Exclude<ToolMutability, "workspace">;
 
 /**
  * Tell `add_tool`'s two call shapes apart and validate the options form.
@@ -167,12 +172,19 @@ function normalizeAddToolOptions(
   ) {
     throw new PluginError("add_tool options.timeoutMs must be a positive number of milliseconds");
   }
+  const mutability = value.mutability;
+  if (mutability !== undefined && mutability !== "none" && mutability !== "external") {
+    throw new PluginError(
+      `add_tool options.mutability must be none|external (got ${JSON.stringify(mutability)})`,
+    );
+  }
   return {
     optionsForm: true,
     description: typeof value.description === "string" ? value.description : "",
     parameters: parameters as JsonSchemaSubset | undefined,
     scope,
     timeoutMs,
+    mutability,
   };
 }
 
@@ -277,6 +289,13 @@ export interface AddToolOptions {
    */
   scope?: ToolScope;
   /**
+   * Mutation classification for the model-facing authorization boundary.
+   * Omitted (including every legacy positional registration) = `external`,
+   * requiring operator approval. Only an explicitly read/display-only handler
+   * may declare `none`; plugin code is never Workspace-confined by registration.
+   */
+  mutability?: PluginToolMutability;
+  /**
    * Cooperative deadline enforced around the handler, in milliseconds;
    * omitted = the 60 s default (`DEFAULT_PLUGIN_TOOL_TIMEOUT_MS`). The
    * handler's `AbortSignal` aborts when the deadline expires; a handler that
@@ -302,6 +321,8 @@ export interface RegisteredTool {
    * `{ scope }` opt-in and keeps legacy-role/default tools shared.
    */
   scope?: ToolScope;
+  /** Omitted on legacy/manual records; the adapter fails closed to external. */
+  mutability?: PluginToolMutability;
   /**
    * Provenance of `scope`:
    * - `"explicit"` — the plugin passed `{ scope }`: an opt-in, honoured.
@@ -645,6 +666,7 @@ export class PluginContext {
         scopeSource: opts.scope === undefined ? "default" : "explicit",
         role: opts.scope === "senior" ? "senior" : "junior",
         timeoutMs: opts.timeoutMs,
+        mutability: opts.mutability ?? "external",
       });
       return;
     }
@@ -670,6 +692,7 @@ export class PluginContext {
       scope,
       scopeSource: role === undefined ? "default" : "legacy-role",
       role: scope === "senior" ? "senior" : "junior",
+      mutability: "external",
     });
   }
 
@@ -992,6 +1015,9 @@ export function asHarnessTool(tool: RegisteredTool): Tool {
     name: tool.name,
     description: tool.description || `Plugin tool ${tool.name}.`,
     parameters: toolParameters(tool.paramsSchema),
+    // Legacy/manual records and invalid runtime values fail closed. A plugin
+    // cannot claim Workspace confinement merely by registering through ctx.
+    mutability: tool.mutability === "none" ? "none" : "external",
     execute: async (args, signal) => {
       const check = validateToolArgs(tool, args);
       if (!check.ok) return `plugin tool error: ${check.error}`;

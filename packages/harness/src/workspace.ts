@@ -1949,6 +1949,7 @@ export class Workspace {
     return [
       {
         name: "workspace_read_file",
+        mutability: "none",
         description:
           "Read a UTF-8 text file inside the workspace. Omit offset/limit for the whole file (bounded head+tail); pass either to page through a large file by lines. A page that clips a line returns next_offset and, while that line's tail is undelivered, next_char_offset; continue at next_offset with char_offset=next_char_offset (next_char_offset is relative to next_offset). Every page advances at least one whole code point.",
         parameters: {
@@ -2001,6 +2002,7 @@ export class Workspace {
       },
       {
         name: "workspace_list_dir",
+        mutability: "none",
         description: "List one directory level inside the workspace.",
         parameters: {
           type: "object",
@@ -2010,6 +2012,7 @@ export class Workspace {
       },
       {
         name: "workspace_search_text",
+        mutability: "none",
         description: "Regex search over workspace text files.",
         parameters: {
           type: "object",
@@ -2031,6 +2034,7 @@ export class Workspace {
       },
       {
         name: "workspace_write_file",
+        mutability: "workspace",
         description: "Create or overwrite a workspace file (requires approval).",
         parameters: {
           type: "object",
@@ -2045,6 +2049,7 @@ export class Workspace {
       },
       {
         name: "workspace_edit_file",
+        mutability: "workspace",
         description:
           "Edit a workspace file by text match (requires approval). Whitespace, line-ending, and indentation drift are tolerated; an ambiguous match is refused unless replace_all is set.",
         parameters: {
@@ -2069,6 +2074,7 @@ export class Workspace {
       },
       {
         name: "workspace_delete_file",
+        mutability: "workspace",
         description: "Delete a workspace file (requires approval).",
         parameters: {
           type: "object",
@@ -2079,6 +2085,7 @@ export class Workspace {
       },
       {
         name: "workspace_run_shell",
+        mutability: "workspace",
         description: "Run a bounded shell command in the workspace (requires approval).",
         parameters: {
           type: "object",

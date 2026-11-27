@@ -421,7 +421,7 @@ test("the Senior's subagent tool runs one isolated child and reports it", async 
       { tool: "workspace_read_file", args: { path: "notes.txt" } },
       { text: "The notes file says hello." },
     ]);
-    const readTool = fakeTool("workspace_read_file", () => "hello");
+    const readTool = { ...fakeTool("workspace_read_file", () => "hello"), mutability: "none" as const };
     const writeTool = fakeTool("workspace_write_file", () => "should not be offered");
     const shellTool = fakeTool("workspace_run_shell", () => "should not be offered");
     const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock" }), {
