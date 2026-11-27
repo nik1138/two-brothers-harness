@@ -270,6 +270,8 @@ import {
 import {
   deriveSubagentLabel,
   newSubagentId,
+  normalizeSubagentPreflight,
+  resolveSubagentContextWindow,
   runSubagent,
   INTERRUPT_AGENT_TOOL_DESCRIPTION,
   INTERRUPT_AGENT_TOOL_NAME,
@@ -315,6 +317,7 @@ import {
   type SubagentFollowUp,
   type SubagentFollowUpFrom,
   type SubagentFollowUpSendResult,
+  type SubagentPreflightMetadata,
   type SubagentRole,
   type SubagentSettings,
   type SubagentStatus,
@@ -1752,6 +1755,7 @@ interface SubagentOutcome {
   durationMs: number;
   toolCalls: number;
   followups?: { delivered: number; dropped: number };
+  preflight?: SubagentPreflightMetadata;
 }
 
 export class TwoBrothersHarness {
@@ -3307,6 +3311,7 @@ export class TwoBrothersHarness {
           ...(outcome.followups !== undefined && outcome.followups.dropped > 0
             ? { followups_dropped: outcome.followups.dropped }
             : {}),
+          ...(outcome.preflight !== undefined ? { preflight: outcome.preflight } : {}),
           ...(control.background ? { background: true } : {}),
         });
       },
@@ -3640,6 +3645,11 @@ export class TwoBrothersHarness {
         : undefined;
     };
 
+    const contextWindow = resolveSubagentContextWindow(
+      settings.endpoint?.contextWindow,
+      this.options.endpoints?.[role]?.contextWindow,
+      this.cfg.contextWindow,
+    );
     try {
       const result = await runSubagent({
         id,
@@ -3649,6 +3659,9 @@ export class TwoBrothersHarness {
         tools: childTools,
         systemPrompt,
         signal: childSignal,
+        contextWindow,
+        maxTokens: maxTokensForRole(this.cfg, role),
+        thinkingBudgetTokens: thinkingBudgetForRole(this.cfg, role),
         takeFollowUps,
         onContextChars: (chars) => {
           control.contextChars = chars;
@@ -3695,6 +3708,7 @@ export class TwoBrothersHarness {
         },
       });
       const endedAt = Date.now();
+      const preflight = normalizeSubagentPreflight(result.preflight);
       control.delivered += result.followups?.delivered ?? 0;
       control.dropped += result.followups?.dropped ?? 0;
       const followups = settleFollowUps();
@@ -3731,6 +3745,7 @@ export class TwoBrothersHarness {
         durationMs: result.durationMs,
         toolCalls: result.toolCalls,
         ...(followups !== undefined ? { followups } : {}),
+        ...(preflight !== null ? { preflight } : {}),
       };
       control.outcome = outcome;
       if (!storeFailed) {
@@ -3742,6 +3757,7 @@ export class TwoBrothersHarness {
             ...(outcomeError !== undefined ? { error: sanitizeOutput(outcomeError) } : {}),
             ...(cancelledBy !== undefined ? { cancelled_by: cancelledBy } : {}),
             ...(followups !== undefined ? { followups } : {}),
+            ...(preflight !== null ? { preflight } : {}),
             usage: result.usage,
           });
         } catch (exc) {
@@ -3761,6 +3777,7 @@ export class TwoBrothersHarness {
         usage: { ...result.usage },
         duration_ms: result.durationMs,
         ended_at: endedAt,
+        ...(preflight !== null ? { preflight } : {}),
       });
       const payload = {
         tool: SUBAGENT_TOOL_NAME,
@@ -3777,6 +3794,7 @@ export class TwoBrothersHarness {
         duration_ms: result.durationMs,
         tool_calls: result.toolCalls,
         ...(followups !== undefined ? { followups } : {}),
+        ...(preflight !== null ? { preflight } : {}),
       };
       // Only the PARENT signal unwinds the parent run; a child interrupt must
       // leave the parent's next step running (R1).

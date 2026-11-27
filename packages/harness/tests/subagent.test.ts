@@ -24,15 +24,21 @@ import {
   deriveSubagentLabel,
   isSubagentId,
   newSubagentId,
+  preflightSubagentContext,
+  preflightSubagentResponse,
   runSubagent,
+  SUBAGENT_CONTEXT_MAX_CHARS,
   SUBAGENT_MAX_TASK_CHARS,
   SUBAGENT_SYSTEM_PROMPT,
   SUBAGENT_TOOL_DESCRIPTION,
   SUBAGENT_TOOL_NAME,
   SUBAGENT_TOOL_PARAMETERS,
   SUBAGENT_TOOL_RESULT_MAX_CHARS,
+  subagentPreflightError,
   subagentUsageRollup,
   SubagentStore,
+  type SubagentPreflightMetadata,
+  type SubagentRunOptions,
   type SubagentTranscriptEntry,
 } from "../src/subagent.ts";
 import { clipBlock } from "../src/runevents.ts";
@@ -72,6 +78,66 @@ class RecordingMock extends MockProvider {
     this.transcripts.push(JSON.stringify(messages));
     return super.chatWithTools(messages, tools, options);
   }
+}
+
+/** A provider that counts dispatches and returns one deliberately shaped reply. */
+class CountingProvider implements Provider {
+  private readonly usage = new UsageTracker();
+  private readonly reply: unknown;
+  calls = 0;
+
+  constructor(reply: unknown) {
+    this.reply = reply;
+  }
+
+  usageSnapshot() {
+    return this.usage.snapshot();
+  }
+
+  async chat(): Promise<string> {
+    this.calls += 1;
+    return this.reply as string;
+  }
+
+  async chatWithTools(): Promise<ToolChatResponse> {
+    this.calls += 1;
+    return this.reply as ToolChatResponse;
+  }
+}
+
+async function runPreflightChild(
+  provider: Provider,
+  overrides: Partial<SubagentRunOptions> = {},
+) {
+  return runSubagent({
+    id: newSubagentId(),
+    task: "Inspect the child context.",
+    role: "junior",
+    provider,
+    tools: [],
+    systemPrompt: SUBAGENT_SYSTEM_PROMPT,
+    ...overrides,
+  });
+}
+
+function assertBoundedPreflight(
+  value: SubagentPreflightMetadata | undefined,
+  code: string,
+  stage: "initial" | "response",
+): SubagentPreflightMetadata {
+  assert.ok(value);
+  assert.equal(value.code, code);
+  assert.equal(value.stage, stage);
+  assert.deepEqual(Object.keys(value).sort(), [
+    "code",
+    "limit",
+    "measured",
+    "source",
+    "stage",
+    "unit",
+  ]);
+  assert.ok(JSON.stringify(value).length < 300);
+  return value;
 }
 
 /** First call asks for a read; second call reports. */
@@ -408,6 +474,254 @@ test("the runner reports a cancelled parent signal and a provider failure honest
   assert.match(failed.error ?? "", /upstream exploded/);
 });
 
+test("an oversized child system prompt is refused before any provider or tool call", async () => {
+  const provider = new CountingProvider("must not dispatch");
+  let toolCalls = 0;
+  const secret = "SYSTEM-BODY-MUST-NOT-LEAK";
+  const result = await runPreflightChild(provider, {
+    systemPrompt: `${secret}${"s".repeat(SUBAGENT_CONTEXT_MAX_CHARS)}`,
+    tools: [
+      fakeTool("workspace_read_file", () => {
+        toolCalls += 1;
+        return "must not execute";
+      }),
+    ],
+  });
+
+  assert.equal(result.status, "failed");
+  assert.equal(provider.calls, 0);
+  assert.equal(toolCalls, 0);
+  const preflight = assertBoundedPreflight(result.preflight, "context_too_large", "initial");
+  assert.equal(preflight.source, "system");
+  assert.equal(preflight.limit, SUBAGENT_CONTEXT_MAX_CHARS);
+  assert.ok(preflight.measured > SUBAGENT_CONTEXT_MAX_CHARS);
+  assert.equal(result.error, subagentPreflightError(preflight));
+  assert.ok((result.error?.length ?? 0) < 200);
+  assert.equal(result.error?.includes(secret), false);
+  assert.equal(result.text, "");
+});
+
+test("an oversized child task is refused with a bounded diagnostic and no dispatch", async () => {
+  const provider = new CountingProvider("must not dispatch");
+  const secret = "TASK-BODY-MUST-NOT-LEAK";
+  const task = `${secret}${"t".repeat(SUBAGENT_MAX_TASK_CHARS)}`;
+  const result = await runPreflightChild(provider, { task });
+
+  assert.equal(result.status, "failed");
+  assert.equal(provider.calls, 0);
+  const preflight = assertBoundedPreflight(result.preflight, "task_too_large", "initial");
+  assert.equal(preflight.source, "task");
+  assert.equal(preflight.measured, task.length);
+  assert.equal(preflight.limit, SUBAGENT_MAX_TASK_CHARS);
+  assert.equal(preflight.unit, "utf16_chars");
+  assert.equal(result.error, subagentPreflightError(preflight));
+  assert.equal(result.error?.includes(secret), false);
+});
+
+test("malformed or unsupported child content is refused before dispatch", async () => {
+  let toolCalls = 0;
+  const cyclic: Record<string, unknown> = { type: "object" };
+  cyclic.self = cyclic;
+  const malformedTool = fakeTool("workspace_read_file", () => {
+    toolCalls += 1;
+    return "must not execute";
+  });
+  malformedTool.parameters = cyclic;
+
+  const cases: Array<{
+    overrides: Partial<SubagentRunOptions>;
+    code: string;
+    source: string;
+  }> = [
+    { overrides: { task: "   " }, code: "invalid_task", source: "task" },
+    {
+      overrides: { systemPrompt: {} as unknown as string },
+      code: "invalid_system_prompt",
+      source: "system",
+    },
+    { overrides: { tools: [malformedTool] }, code: "invalid_tools", source: "tools" },
+  ];
+  for (const entry of cases) {
+    const provider = new CountingProvider("must not dispatch");
+    const result = await runPreflightChild(provider, entry.overrides);
+    assert.equal(result.status, "failed");
+    assert.equal(provider.calls, 0);
+    assert.equal(toolCalls, 0);
+    const preflight = assertBoundedPreflight(result.preflight, entry.code, "initial");
+    assert.equal(preflight.source, entry.source);
+    assert.equal(result.error, subagentPreflightError(preflight));
+  }
+});
+
+test("task and canonical child-context limits are inclusive at the exact boundary", async () => {
+  const task = "t".repeat(SUBAGENT_MAX_TASK_CHARS);
+  const seedPrompt = "s";
+  const seedMessages = [
+    { role: "system", content: seedPrompt },
+    { role: "user", content: `Task from the Senior:\n${task}` },
+  ];
+  const seedInitial = preflightSubagentContext({
+    task,
+    systemPrompt: seedPrompt,
+    tools: [],
+  });
+  assert.ok(seedInitial.ok);
+  const exactInitialPrompt = "s".repeat(SUBAGENT_CONTEXT_MAX_CHARS - seedInitial.chars + 1);
+  const exactInitial = preflightSubagentContext({
+    task,
+    systemPrompt: exactInitialPrompt,
+    tools: [],
+  });
+  assert.ok(exactInitial.ok);
+  assert.equal(exactInitial.chars, SUBAGENT_CONTEXT_MAX_CHARS);
+
+  const seedResponse = preflightSubagentResponse("ok", {
+    task,
+    systemPrompt: seedPrompt,
+    tools: [],
+    messages: seedMessages,
+    expectedResponse: "text",
+  });
+  assert.ok(seedResponse.ok);
+  const systemPrompt = "s".repeat(SUBAGENT_CONTEXT_MAX_CHARS - seedResponse.chars + 1);
+  const exactResponse = preflightSubagentResponse("ok", {
+    task,
+    systemPrompt,
+    tools: [],
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: `Task from the Senior:\n${task}` },
+    ],
+    expectedResponse: "text",
+  });
+  assert.ok(exactResponse.ok);
+  assert.equal(exactResponse.chars, SUBAGENT_CONTEXT_MAX_CHARS);
+
+  const provider = new CountingProvider("ok");
+  const result = await runPreflightChild(provider, { task, systemPrompt });
+  assert.equal(result.status, "completed");
+  assert.equal(result.text, "ok");
+  assert.equal(result.preflight, undefined);
+  assert.equal(provider.calls, 1);
+});
+
+test("multiple follow-ups are charged once against the canonical child budget", async () => {
+  const task = "Inspect the child context.";
+  const firstText = "a".repeat(500);
+  const secondText = "b".repeat(500);
+  const firstBlock = `Follow-up from the operator:\n${firstText}`;
+  const secondBlock = `Follow-up from the Senior:\n${secondText}`;
+  const combined = `${firstBlock}\n\n${secondBlock}`;
+  let toolCalls = 0;
+  const tool = fakeTool("workspace_read_file", () => {
+    toolCalls += 1;
+    return "ok";
+  });
+  const seedMessages = [
+    { role: "system", content: "s" },
+    { role: "user", content: `Task from the Senior:\n${task}` },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "call-1", name: "workspace_read_file", args: { path: "notes.txt" } }],
+    },
+    { role: "tool", content: "ok", toolCallId: "call-1" },
+    { role: "user", content: combined },
+  ];
+  const seed = preflightSubagentContext({
+    task,
+    systemPrompt: "s",
+    tools: [tool],
+    messages: seedMessages,
+    stage: "dispatch",
+  });
+  assert.ok(seed.ok);
+  // Leave 100 canonical chars for the final assistant response. Counting the
+  // first follow-up twice would exceed the cap and drop the second one.
+  const systemPrompt = "s".repeat(SUBAGENT_CONTEXT_MAX_CHARS - 100 - seed.chars + 1);
+  const exact = preflightSubagentContext({
+    task,
+    systemPrompt,
+    tools: [tool],
+    messages: seedMessages.map((message) =>
+      message.role === "system" ? { ...message, content: systemPrompt } : message,
+    ),
+    stage: "dispatch",
+  });
+  assert.ok(exact.ok);
+  assert.equal(exact.chars, SUBAGENT_CONTEXT_MAX_CHARS - 100);
+
+  const entries: SubagentTranscriptEntry[] = [];
+  const provider = new ToolThenTextProvider();
+  const result = await runPreflightChild(provider, {
+    task,
+    systemPrompt,
+    tools: [tool],
+    takeFollowUps: () => [
+      { text: firstText, from: "operator", at: 1 },
+      { text: secondText, from: "senior", at: 2 },
+    ],
+    onTranscript: (event) => entries.push(event),
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(result.text, "The file says hello.");
+  assert.equal(provider.calls, 2);
+  assert.equal(toolCalls, 1);
+  assert.deepEqual(result.followups, { delivered: 2, dropped: 0 });
+  assert.deepEqual(
+    entries
+      .filter((event) => event.type === "message" && event.origin !== undefined)
+      .map((event) => (event.type === "message" ? event.text : "")),
+    [firstText, secondText],
+  );
+});
+
+test("oversized or malformed child responses are rejected before persistence or tools", async () => {
+  const cyclicArgs: Record<string, unknown> = {};
+  cyclicArgs.self = cyclicArgs;
+  const cases = [
+    {
+      code: "context_too_large",
+      reply: {
+        content: "r".repeat(SUBAGENT_CONTEXT_MAX_CHARS),
+        toolCalls: [{ id: "call-1", name: "workspace_read_file", args: { path: "big.txt" } }],
+      },
+    },
+    {
+      code: "invalid_tool_call",
+      reply: {
+        content: "",
+        toolCalls: [{ id: "call-1", name: "workspace_read_file", args: cyclicArgs }],
+      },
+    },
+  ];
+  for (const entry of cases) {
+    let toolCalls = 0;
+    const entries: SubagentTranscriptEntry[] = [];
+    const provider = new CountingProvider(entry.reply);
+    const result = await runPreflightChild(provider, {
+      tools: [
+        fakeTool("workspace_read_file", () => {
+          toolCalls += 1;
+          return "must not execute";
+        }),
+      ],
+      onTranscript: (event) => entries.push(event),
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(provider.calls, 1);
+    assert.equal(toolCalls, 0);
+    const preflight = assertBoundedPreflight(result.preflight, entry.code, "response");
+    assert.equal(result.error, subagentPreflightError(preflight));
+    assert.equal(
+      entries.some(
+        (event) => event.type === "tool" || (event.type === "message" && event.role === "assistant"),
+      ),
+      false,
+    );
+  }
+});
+
 test("the Senior's subagent tool runs one isolated child and reports it", async () => {
   const { root, cleanup } = tmpdir();
   try {
@@ -472,6 +786,10 @@ test("the Senior's subagent tool runs one isolated child and reports it", async 
     assert.equal(childBelt.includes("workspace_run_shell"), false);
     assert.equal(childBelt.includes(SUBAGENT_TOOL_NAME), false);
     assert.equal(childBelt.includes("todo_write"), false);
+    for (const request of child.transcripts) {
+      assert.equal(request.includes("Plan a migration"), false);
+      assert.equal(request.includes("[[TASK]]"), false);
+    }
     // The parent total stays the brothers' total; the child provider is fresh.
     assert.ok(result.usage.model_calls > rows[0]!.usage!.model_calls);
   } finally {
@@ -818,6 +1136,82 @@ test("a failing child provider becomes a failed tool result, not a parent crash"
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.status, "failed");
     assert.match(rows[0]?.error ?? "", /child endpoint unavailable/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a child preflight refusal stays a failed tool result and the parent run still decides", async () => {
+  const { root, cleanup } = tmpdir();
+  try {
+    const store = new SubagentStore(path.join(root, "subagents"));
+    const events: RuntimeEvent[] = [];
+    const child = new CountingProvider("must not dispatch");
+    let toolCalls = 0;
+    const senior = new RecordingMock([
+      { tool: SUBAGENT_TOOL_NAME, args: { task: "Check the child context." } },
+    ]);
+    const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock" }), {
+      senior,
+      junior: new MockProvider(),
+      toolScopes: {
+        junior: [
+          fakeTool("workspace_read_file", () => {
+            toolCalls += 1;
+            return "must not execute";
+          }),
+        ],
+      },
+      subagents: {
+        store,
+        parentSession: "parent.jsonl",
+        endpoint: {
+          provider: "mock",
+          baseUrl: "http://127.0.0.1:9/v1",
+          apiKey: "",
+          model: "helper-model",
+          kind: "openai-compatible",
+          contextWindow: 2_000,
+        },
+        providerFactory: () => child,
+      },
+      onEvent: (event) => events.push(event),
+    });
+
+    const result = await harness.run("Plan a migration", new SharedContext());
+    assert.equal(result.cancelled, false);
+    assert.ok(result.decision.decision);
+    assert.equal(child.calls, 0);
+    assert.equal(toolCalls, 0);
+    assert.ok(senior.transcripts.length >= 2);
+
+    const rows = store.list("parent.jsonl");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.status, "failed");
+    const preflight = assertBoundedPreflight(rows[0]?.preflight, "context_window_exceeded", "initial");
+    assert.equal(preflight.source, "context");
+    assert.equal(preflight.unit, "tokens");
+    assert.equal(rows[0]?.error, subagentPreflightError(preflight));
+
+    const completed = events.find((event) => event.type === "subagent_completed");
+    assert.ok(completed?.type === "subagent_completed");
+    assert.deepEqual(completed.preflight, preflight);
+
+    const parentTurn = JSON.parse(senior.transcripts[1] ?? "[]") as Array<{
+      toolCallId?: string;
+      content?: string;
+    }>;
+    const payload = JSON.parse(
+      parentTurn.find((message) => message.toolCallId === "call-1")?.content ?? "{}",
+    ) as {
+      status?: string;
+      error?: string;
+      preflight?: SubagentPreflightMetadata;
+    };
+    assert.equal(payload.status, "failed");
+    assert.equal(payload.error, subagentPreflightError(preflight));
+    assert.deepEqual(payload.preflight, preflight);
+    assert.ok(JSON.stringify(payload.preflight).length < 300);
   } finally {
     cleanup();
   }
