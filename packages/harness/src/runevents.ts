@@ -25,6 +25,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import type { SessionLayout } from "./sessionlayout.ts";
+import type { SubagentPreflightMetadata } from "./subagentpreflight.ts";
 import { randomUUID } from "node:crypto";
 
 import { sanitizeOutput } from "./output.ts";
@@ -152,6 +153,8 @@ export interface SubagentCompletedEvent extends RuntimeEventMeta {
    * no such key, so its event bytes are unchanged.
    */
   cancelled_by?: "operator" | "senior" | "parent_run" | "restart";
+  /** Body-free deterministic preflight diagnostic; absent on other outcomes. */
+  preflight?: SubagentPreflightMetadata;
 }
 
 /** An approval wait was parked; the operator must answer (or the run stops). */

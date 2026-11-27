@@ -29,7 +29,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import type { ChatMessage } from "./context.ts";
-import type { Provider, ProviderKind, Tool, UsageTotals } from "./provider.ts";
+import type { Provider, ProviderKind, Tool, ToolChatResponse, UsageTotals } from "./provider.ts";
 import {
   emptyUsage,
   isProviderKind,
@@ -37,13 +37,42 @@ import {
   USAGE_KEYS,
 } from "./provider.ts";
 import { boundOutput, sanitizeOutput } from "./output.ts";
+import {
+  normalizeSubagentPreflight,
+  preflightSubagentContext,
+  preflightSubagentResponse,
+  SUBAGENT_CONTEXT_MAX_CHARS,
+  SUBAGENT_MAX_TASK_CHARS,
+  SUBAGENT_MAX_TOOL_CALLS_PER_RESPONSE,
+  SUBAGENT_TOOL_RESULT_MAX_CHARS,
+  subagentPreflightError,
+  type SubagentPreflightMetadata,
+} from "./subagentpreflight.ts";
 import { clipArgs, clipBlock, clipText } from "./runevents.ts";
+
+export {
+  normalizeSubagentPreflight,
+  preflightSubagentContext,
+  preflightSubagentResponse,
+  resolveSubagentContextWindow,
+  SUBAGENT_CONTEXT_MAX_CHARS,
+  SUBAGENT_MAX_TASK_CHARS,
+  SUBAGENT_MAX_TOOL_CALLS_PER_RESPONSE,
+  SUBAGENT_MIN_RESERVE_TOKENS,
+  SUBAGENT_THINKING_RESERVE_TOKENS,
+  SUBAGENT_TOOL_RESULT_MAX_CHARS,
+  subagentPreflightError,
+  type SubagentPreflightContext,
+  type SubagentPreflightMetadata,
+  type SubagentPreflightResult,
+  type SubagentPreflightStage,
+  type SubagentPreflightUnit,
+  type SubagentResponsePreflightContext,
+  type SubagentResponsePreflightResult,
+} from "./subagentpreflight.ts";
 
 /** Model-facing tool name on the Senior's read-only consult/verify belt. */
 export const SUBAGENT_TOOL_NAME = "subagent";
-
-/** One delegated task is bounded; the model gets a clear error over the cap. */
-export const SUBAGENT_MAX_TASK_CHARS = 4_000;
 
 /** Per-call model id override bound: length and a model-id-safe grammar. */
 export const SUBAGENT_MODEL_MAX_CHARS = 200;
@@ -67,8 +96,6 @@ export const SUBAGENT_DEFAULT_MAX_ACTIVE = 4;
 export const SUBAGENT_MAX_ITERATIONS = 6;
 /** The report the parent model receives is bounded (the child log keeps more). */
 export const SUBAGENT_RESULT_MAX_CHARS = 12_000;
-/** Per-line bound for stored tool results and activity events. */
-export const SUBAGENT_TOOL_RESULT_MAX_CHARS = 4_000;
 /** One queued follow-up is bounded (the steering vocabulary). */
 export const SUBAGENT_FOLLOWUP_TEXT_MAX_CHARS = 4_000;
 /** Pending follow-ups per child (the steering queue bound). */
@@ -78,14 +105,6 @@ export const SUBAGENT_FOLLOWUP_QUEUE_MAX = 8;
  * the rest into counted drops: the queue never grows the child unboundedly.
  */
 export const SUBAGENT_MAX_FOLLOWUPS_PER_CHILD = 8;
-/**
- * Char heuristic for a child's isolated conversation (sum of message contents).
- * A child has no compaction (no summarizer role, shared context or session
- * store), so a follow-up that would push past this budget is refused/counted
- * instead of delivered. 80 000 fits a normal child (task + bounded tool results
- * + one answer) plus eight 4 000-char follow-ups.
- */
-export const SUBAGENT_CONTEXT_MAX_CHARS = 80_000;
 
 /**
  * Model-facing helper-control budget, shared by `list_agents`, `send_message`,
@@ -275,6 +294,8 @@ export interface SubagentInfo {
    * its family. Absent for every pre-slice-C log and every role-kind helper.
    */
   provider_kind?: ProviderKind;
+  /** Body-free diagnostic present only when deterministic preflight failed. */
+  preflight?: SubagentPreflightMetadata;
 }
 
 /** One child with its full bounded transcript (`GET /api/subagents/{id}`). */
@@ -447,6 +468,48 @@ function activityOf(entry: SubagentTranscriptEntry): SubagentActivity {
   return { kind: "message", text: clipText(entry.text ?? "", 120), at: entry.at };
 }
 
+/** Defense in depth before any display row reaches the append-only log. */
+function boundedTranscriptEntry(entry: SubagentTranscriptEntry): SubagentTranscriptEntry {
+  if (entry.type === "approval") {
+    return {
+      ...entry,
+      action: textOf(entry.action, SUBAGENT_APPROVAL_ACTION_MAX_CHARS),
+      ...(entry.target !== undefined
+        ? { target: textOf(entry.target, SUBAGENT_APPROVAL_TARGET_MAX_CHARS) }
+        : {}),
+      ...(entry.command !== undefined
+        ? { command: textOf(entry.command, SUBAGENT_APPROVAL_COMMAND_MAX_CHARS) }
+        : {}),
+      ...(entry.reason !== undefined
+        ? { reason: textOf(entry.reason, SUBAGENT_APPROVAL_REASON_MAX_CHARS) }
+        : {}),
+    };
+  }
+  if (entry.type === "tool") {
+    return {
+      ...entry,
+      tool: textOf(entry.tool, 200),
+      ...(isRecord(entry.args) ? { args: clipArgs(entry.args) } : {}),
+      ...(entry.result !== undefined
+        ? { result: textOf(entry.result, SUBAGENT_TOOL_RESULT_MAX_CHARS) }
+        : {}),
+    };
+  }
+  return {
+    ...entry,
+    ...(entry.text !== undefined
+      ? {
+          text: textOf(
+            entry.text,
+            entry.role === "assistant"
+              ? SUBAGENT_RESULT_MAX_CHARS
+              : SUBAGENT_FOLLOWUP_TEXT_MAX_CHARS,
+          ),
+        }
+      : {}),
+  };
+}
+
 /**
  * Append-only child-transcript store. Reads are tolerant: a torn final line
  * (crash mid-write) is skipped, interior malformed lines are ignored, and an
@@ -502,9 +565,9 @@ export class SubagentStore {
     });
   }
 
-  /** Append one message/tool transcript row. */
+  /** Append one bounded message/tool transcript row. */
   append(id: string, entry: SubagentTranscriptEntry): void {
-    this.appendLine(id, { ...entry });
+    this.appendLine(id, { ...boundedTranscriptEntry(entry) });
   }
 
   /** Write the terminal row. Missing/never-called means the child is running. */
@@ -523,8 +586,11 @@ export class SubagentStore {
        * child. A follow-up-free child's `end` row keeps its exact old shape.
        */
       followups?: { delivered: number; dropped: number };
+      /** Additive: only deterministic preflight failures carry this diagnostic. */
+      preflight?: SubagentPreflightMetadata;
     },
   ): void {
+    const preflight = normalizeSubagentPreflight(result.preflight);
     const followups =
       result.followups !== undefined
         ? {
@@ -545,6 +611,7 @@ export class SubagentStore {
       followups.delivered + followups.dropped > 0
         ? { followups }
         : {}),
+      ...(preflight !== null ? { preflight } : {}),
       ...(result.usage !== undefined ? { usage: result.usage } : {}),
     });
   }
@@ -660,6 +727,7 @@ export class SubagentStore {
     const endedAt = end === null ? undefined : intOf(end.ended_at);
     const status = end === null ? "running" : statusOf(end.status);
     const providerKind = providerKindOf(meta.provider_kind);
+    const preflight = end === null ? null : normalizeSubagentPreflight(end.preflight);
     const last =
       end !== null
         ? { kind: "status" as const, status, at: endedAt ?? startedAt }
@@ -689,6 +757,7 @@ export class SubagentStore {
       // Additive and tolerant (slice C): absent on every pre-slice-C log and
       // dropped when unknown/over-long, so old rows read exactly as before.
       ...(providerKind !== null ? { provider_kind: providerKind } : {}),
+      ...(preflight !== null ? { preflight } : {}),
       transcript,
     };
   }
@@ -902,6 +971,12 @@ export interface SubagentRunOptions {
   systemPrompt: string;
   signal?: AbortSignal;
   maxIterations?: number;
+  /** Positive token window, resolved helper endpoint -> role endpoint -> config. */
+  contextWindow?: number;
+  /** Configured output cap included in the token-window reserve. */
+  maxTokens?: number;
+  /** Known extended-thinking cap included in the token-window reserve. */
+  thinkingBudgetTokens?: number;
   onEvent?: (event: SubagentRunnerEvent) => void;
   onTranscript?: (entry: SubagentTranscriptEntry) => void;
   /**
@@ -912,9 +987,10 @@ export interface SubagentRunOptions {
    */
   takeFollowUps?: () => SubagentFollowUp[];
   /**
-   * Live estimate of the child conversation size in chars (the sum of message
-   * contents). The harness keeps it on the child control so a send can be
-   * refused honestly while the runner owns the conversation.
+   * Live size of the canonical provider-neutral child payload in UTF-16 chars,
+   * including schemas, replay metadata and thinking. The harness keeps it on
+   * the child control for an early send-time refusal; the runner's preflight is
+   * authoritative after the drain.
    */
   onContextChars?: (chars: number) => void;
 }
@@ -932,13 +1008,20 @@ export interface SubagentRunResult {
    * child, so a follow-up-free child keeps the exact pre-A2 result shape.
    */
   followups?: { delivered: number; dropped: number };
+  /** Present only on a deterministic preflight rejection; never contains bodies. */
+  preflight?: SubagentPreflightMetadata;
 }
 
 function providerUsage(provider: Provider): UsageTotals {
-  const tracked = provider as Provider & { usageSnapshot?: () => UsageTotals };
-  return typeof tracked.usageSnapshot === "function"
-    ? tracked.usageSnapshot()
-    : emptyUsage();
+  try {
+    const tracked = provider as Provider & { usageSnapshot?: () => UsageTotals };
+    return typeof tracked.usageSnapshot === "function"
+      ? (usageOf(tracked.usageSnapshot()) ?? emptyUsage())
+      : emptyUsage();
+  } catch {
+    // Telemetry is observational: a broken snapshot cannot fail the child.
+    return emptyUsage();
+  }
 }
 
 /** Child-only usage when a caller supplies a shared provider (tests/integrations). */
@@ -956,12 +1039,43 @@ function usageDelta(after: UsageTotals, before: UsageTotals): UsageTotals {
   return out;
 }
 
+class SubagentPreflightFailure extends Error {
+  readonly preflight: SubagentPreflightMetadata;
+
+  constructor(preflight: SubagentPreflightMetadata) {
+    super(subagentPreflightError(preflight));
+    this.preflight = preflight;
+  }
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ProviderAbortError();
+}
+
+function boundedRunnerEvent(event: SubagentRunnerEvent): SubagentRunnerEvent {
+  if (event.kind === "message") {
+    return { ...event, text: textOf(event.text, SUBAGENT_RESULT_MAX_CHARS) };
+  }
+  if (event.kind === "tool") {
+    return {
+      ...event,
+      tool: textOf(event.tool, 200),
+      ...(isRecord(event.args) ? { args: clipArgs(event.args) } : {}),
+      ...(event.result !== undefined
+        ? { result: textOf(event.result, SUBAGENT_TOOL_RESULT_MAX_CHARS) }
+        : {}),
+    };
+  }
+  return event;
+}
+
 function emit(options: SubagentRunOptions, event: SubagentRunnerEvent): void {
   try {
-    options.onEvent?.(event);
+    options.onEvent?.(boundedRunnerEvent(event));
   } catch {
     // a broken live consumer never changes the child's outcome
   }
+  throwIfAborted(options.signal);
 }
 
 function transcript(
@@ -969,10 +1083,20 @@ function transcript(
   entry: SubagentTranscriptEntry,
 ): void {
   try {
-    options.onTranscript?.(entry);
+    options.onTranscript?.(boundedTranscriptEntry(entry));
   } catch {
     // persistence is fail-soft: the child still reports to the parent
   }
+  throwIfAborted(options.signal);
+}
+
+function reportContextChars(options: SubagentRunOptions, chars: number): void {
+  try {
+    options.onContextChars?.(chars);
+  } catch {
+    // Live telemetry is observational, but an abort requested by it still wins.
+  }
+  throwIfAborted(options.signal);
 }
 
 function toolResultText(value: unknown): string {
@@ -980,44 +1104,58 @@ function toolResultText(value: unknown): string {
 }
 
 /**
- * Run one isolated child. Every expected failure becomes a
- * `failed`/`cancelled` result; only an aborted parent signal is re-thrown so
- * the parent cooperates with the shared cancellation path.
+ * Run one isolated child. Every expected failure becomes a normal
+ * `failed`/`cancelled` result so the parent can persist terminal evidence and
+ * release the child control exactly once.
  */
 export async function runSubagent(options: SubagentRunOptions): Promise<SubagentRunResult> {
   const startedAt = Date.now();
-  const before = providerUsage(options.provider);
-  const maxIterations = Math.max(1, options.maxIterations ?? SUBAGENT_MAX_ITERATIONS);
-  const messages: ChatMessage[] = [
-    { role: "system", content: options.systemPrompt },
-    { role: "user", content: `Task from the Senior:\n${options.task}` },
-  ];
-  transcript(options, {
-    type: "message",
-    role: "user",
-    text: options.task,
-    at: startedAt,
-  });
-
-  // The child conversation's own char estimate (the budget heuristic). It
-  // includes the system prompt; the harness mirrors it onto the control so a
-  // queued send can be refused before it would ever overflow the child.
-  const contextChars = (): number =>
-    messages.reduce((total, message) => total + message.content.length, 0);
-  options.onContextChars?.(contextChars());
+  const maxIterations = Number.isFinite(options.maxIterations)
+    ? Math.max(1, Math.trunc(options.maxIterations!))
+    : SUBAGENT_MAX_ITERATIONS;
+  const messages: ChatMessage[] = [];
+  let before = emptyUsage();
+  let text = "";
+  let status: Exclude<SubagentStatus, "running"> = "completed";
+  let error: string | undefined;
+  let preflight: SubagentPreflightMetadata | undefined;
+  let toolCalls = 0;
   let followUpsDelivered = 0;
   let followUpsDropped = 0;
   /** One broken drain callback disables further drains (fail-soft, like steering). */
   let followUpsFailed = false;
 
+  const contextInput = (
+    stage: "initial" | "dispatch",
+    suppliedMessages?: ChatMessage[],
+  ) => ({
+    task: options.task,
+    systemPrompt: options.systemPrompt,
+    tools: options.tools,
+    ...(suppliedMessages !== undefined ? { messages: suppliedMessages } : {}),
+    contextWindow: options.contextWindow,
+    maxTokens: options.maxTokens,
+    thinkingBudgetTokens: options.thinkingBudgetTokens,
+    stage,
+  });
+
+  const checkContext = (
+    stage: "initial" | "dispatch",
+    suppliedMessages?: ChatMessage[],
+  ) => {
+    throwIfAborted(options.signal);
+    const result = preflightSubagentContext(contextInput(stage, suppliedMessages));
+    throwIfAborted(options.signal);
+    if (!result.ok) throw new SubagentPreflightFailure(result.preflight);
+    reportContextChars(options, result.chars);
+    return result;
+  };
+
   /**
-   * Deliver the queued follow-ups for this step. One drain per step,
-   * return-and-clear; never called for step 0 (the previous message would be
-   * the task, making two consecutive user turns — malformed for Anthropic and
-   * Google). Multiple texts join one user turn for the same reason, while each
-   * keeps its own durable child-log row. A text that would push the conversation
-   * past {@link SUBAGENT_CONTEXT_MAX_CHARS} is counted as dropped; since the
-   * context only grows, the rest of that drain is dropped with it.
+   * Deliver queued follow-ups at the between-step boundary. Each cumulative
+   * candidate is checked with the same canonical preflight as a provider
+   * dispatch. A rejected candidate and the rest of that drain are counted as
+   * dropped; the following dispatch check remains authoritative.
    */
   const drainFollowUps = (): void => {
     const take = options.takeFollowUps;
@@ -1029,35 +1167,49 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
       followUpsFailed = true;
       return;
     }
+    throwIfAborted(options.signal);
     if (!Array.isArray(drained) || drained.length === 0) return;
-    // Defensive: only a valid queued entry is deliverable. Anything else was
-    // drained, so it is counted as dropped rather than silently lost.
-    const entries = drained.filter(
+    const entries = Array.from(drained).filter(
       (entry): entry is SubagentFollowUp =>
         entry !== null &&
         typeof entry === "object" &&
         typeof (entry as SubagentFollowUp).text === "string" &&
+        (entry as SubagentFollowUp).text.trim() !== "" &&
+        (entry as SubagentFollowUp).text.length <= SUBAGENT_FOLLOWUP_TEXT_MAX_CHARS &&
         ((entry as SubagentFollowUp).from === "operator" ||
           (entry as SubagentFollowUp).from === "senior"),
     );
     followUpsDropped += drained.length - entries.length;
     const blocks: string[] = [];
-    let estimate = contextChars();
+    const accepted: SubagentFollowUp[] = [];
+    let candidateChars = 0;
     for (let index = 0; index < entries.length; index += 1) {
       if (followUpsDelivered >= SUBAGENT_MAX_FOLLOWUPS_PER_CHILD) {
         followUpsDropped += entries.length - index;
         break;
       }
       const followup = entries[index]!;
-      const text = subagentFollowUpMessage(followup);
-      const cost = text.length + (blocks.length > 0 ? 2 : 0);
-      if (estimate + cost > SUBAGENT_CONTEXT_MAX_CHARS) {
+      const block = subagentFollowUpMessage(followup);
+      const content = blocks.length > 0 ? `${blocks.join("\n\n")}\n\n${block}` : block;
+      const candidate = preflightSubagentContext(
+        contextInput("dispatch", [
+          ...messages,
+          { role: "user", content },
+        ]),
+      );
+      throwIfAborted(options.signal);
+      if (!candidate.ok) {
         followUpsDropped += entries.length - index;
         break;
       }
-      blocks.push(text);
-      estimate += cost;
+      blocks.push(block);
+      accepted.push(followup);
+      candidateChars = candidate.chars;
       followUpsDelivered += 1;
+    }
+    if (accepted.length === 0) return;
+    messages.push({ role: "user", content: blocks.join("\n\n") });
+    for (const followup of accepted) {
       transcript(options, {
         type: "message",
         role: "user",
@@ -1066,26 +1218,51 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
         at: followup.at,
       });
     }
-    if (blocks.length === 0) return;
-    messages.push({ role: "user", content: blocks.join("\n\n") });
-    options.onContextChars?.(contextChars());
+    reportContextChars(options, candidateChars);
   };
 
-  let text = "";
-  let status: Exclude<SubagentStatus, "running"> = "completed";
-  let error: string | undefined;
-  let toolCalls = 0;
   try {
-    if (options.signal?.aborted) throw new ProviderAbortError();
+    throwIfAborted(options.signal);
+    const initial = checkContext("initial");
+    messages.push(
+      { role: "system", content: options.systemPrompt },
+      { role: "user", content: `Task from the Senior:\n${options.task}` },
+    );
+    transcript(options, {
+      type: "message",
+      role: "user",
+      text: options.task,
+      at: startedAt,
+    });
+    before = providerUsage(options.provider);
+    throwIfAborted(options.signal);
+    reportContextChars(options, initial.chars);
+
     const chatWithTools =
       options.tools.length > 0
         ? options.provider.chatWithTools?.bind(options.provider)
         : undefined;
     if (chatWithTools === undefined) {
-      if (options.signal?.aborted) throw new ProviderAbortError();
-      text = sanitizeOutput(
-        await options.provider.chat(messages, "subagent", options.signal),
-      );
+      // Recheck at the dispatch seam after every callback/telemetry operation.
+      checkContext("initial", messages);
+      const raw = await options.provider.chat(messages, "subagent", options.signal);
+      throwIfAborted(options.signal);
+      const checked = preflightSubagentResponse(raw, {
+        task: options.task,
+        systemPrompt: options.systemPrompt,
+        tools: options.tools,
+        messages,
+        contextWindow: options.contextWindow,
+        maxTokens: options.maxTokens,
+        thinkingBudgetTokens: options.thinkingBudgetTokens,
+        expectedResponse: "text",
+      });
+      throwIfAborted(options.signal);
+      if (!checked.ok) throw new SubagentPreflightFailure(checked.preflight);
+      const response = checked.response as string;
+      messages.push({ role: "assistant", content: response });
+      reportContextChars(options, checked.chars);
+      text = sanitizeOutput(response);
       if (text.trim() !== "") {
         transcript(options, {
           type: "message",
@@ -1102,25 +1279,38 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
       const toolMap = new Map(options.tools.map((tool) => [tool.name, tool]));
       let finished = false;
       for (let step = 0; step < maxIterations && !finished; step += 1) {
-        if (options.signal?.aborted) throw new ProviderAbortError();
-        // Keep the send-time estimate honest: the previous step's tool results
-        // are already in the conversation at this point.
-        options.onContextChars?.(contextChars());
-        // Between-step delivery point (R5): step >= 1 means the previous
-        // message is a tool result, never the task.
+        throwIfAborted(options.signal);
+        // Step >=1 means the previous message is a tool result, so the queued
+        // user turn never becomes a second consecutive user turn.
         if (step >= 1) drainFollowUps();
-        const response = await chatWithTools(messages, options.tools, {
+        checkContext(step === 0 ? "initial" : "dispatch", messages);
+        const raw = await chatWithTools(messages, options.tools, {
           signal: options.signal,
           responseKind: "subagent",
         });
+        throwIfAborted(options.signal);
+        const checked = preflightSubagentResponse(raw, {
+          task: options.task,
+          systemPrompt: options.systemPrompt,
+          tools: options.tools,
+          messages,
+          contextWindow: options.contextWindow,
+          maxTokens: options.maxTokens,
+          thinkingBudgetTokens: options.thinkingBudgetTokens,
+          expectedResponse: "tools",
+        });
+        throwIfAborted(options.signal);
+        if (!checked.ok) throw new SubagentPreflightFailure(checked.preflight);
+        const response = checked.response as ToolChatResponse;
         messages.push({
           role: "assistant",
           content: response.content,
           toolCalls: response.toolCalls,
-          ...(response.thinkingBlocks !== undefined && response.thinkingBlocks.length > 0
+          ...(response.thinkingBlocks !== undefined
             ? { thinkingBlocks: response.thinkingBlocks }
             : {}),
         });
+        reportContextChars(options, checked.chars);
         if (response.content.trim() !== "") {
           const visible = sanitizeOutput(response.content);
           transcript(options, {
@@ -1137,6 +1327,7 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
           break;
         }
         for (const call of response.toolCalls) {
+          throwIfAborted(options.signal);
           toolCalls += 1;
           const tool = toolMap.get(call.name);
           emit(options, {
@@ -1159,16 +1350,34 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
             result = `unknown tool: ${call.name}`;
             resultStatus = "error";
           } else {
+            throwIfAborted(options.signal);
             try {
               result = toolResultText(await tool.execute(call.args, options.signal));
             } catch (exc) {
-              if (exc instanceof ProviderAbortError) throw exc;
+              if (exc instanceof ProviderAbortError || options.signal?.aborted) {
+                throw new ProviderAbortError();
+              }
               result = `tool error: ${exc instanceof Error ? exc.message : String(exc)}`;
               resultStatus = "error";
             }
           }
+          throwIfAborted(options.signal);
           const bounded = clipBlock(result, SUBAGENT_TOOL_RESULT_MAX_CHARS);
-          messages.push({ role: "tool", content: bounded, toolCallId: call.id });
+          const toolMessage: ChatMessage = {
+            role: "tool",
+            content: bounded,
+            toolCallId: call.id,
+          };
+          // A bounded result can still overflow the cumulative canonical
+          // payload. Reject before append, before the remaining tools run,
+          // and before any subsequent provider dispatch.
+          const candidate = preflightSubagentContext(
+            contextInput("dispatch", [...messages, toolMessage]),
+          );
+          throwIfAborted(options.signal);
+          if (!candidate.ok) throw new SubagentPreflightFailure(candidate.preflight);
+          messages.push(toolMessage);
+          reportContextChars(options, candidate.chars);
           emit(options, {
             kind: "tool",
             tool: call.name,
@@ -1197,17 +1406,46 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
     if (exc instanceof ProviderAbortError) {
       status = "cancelled";
       error = "stopped by operator";
+    } else if (exc instanceof SubagentPreflightFailure) {
+      status = "failed";
+      preflight = normalizeSubagentPreflight(exc.preflight) ?? undefined;
+      error = subagentPreflightError(exc.preflight);
     } else {
       status = "failed";
-      error = exc instanceof Error ? exc.message : String(exc);
+      error = textOf(exc instanceof Error ? exc.message : String(exc), 2_000) ||
+        "subagent failed";
     }
   }
 
   if (text.length > SUBAGENT_RESULT_MAX_CHARS) {
-    text = boundOutput(text, SUBAGENT_RESULT_MAX_CHARS).text;
+    // boundOutput preserves a useful head/tail marker; clipBlock then enforces
+    // the exact public cap because the marker itself also consumes characters.
+    text = clipBlock(boundOutput(text, SUBAGENT_RESULT_MAX_CHARS).text, SUBAGENT_RESULT_MAX_CHARS);
   }
   const usage = usageDelta(providerUsage(options.provider), before);
-  emit(options, { kind: "status", status, at: Date.now() });
+  if (options.signal?.aborted) {
+    status = "cancelled";
+    error = "stopped by operator";
+    text = "";
+  }
+  try {
+    emit(options, { kind: "status", status, at: Date.now() });
+  } catch (exc) {
+    if (!(exc instanceof ProviderAbortError)) throw exc;
+  }
+  // A telemetry consumer may request cancellation in the final status callback.
+  // Cancellation wins in the returned/terminal state; the harness still sees a
+  // single terminal result and releases its control once.
+  if (options.signal?.aborted && status !== "cancelled") {
+    status = "cancelled";
+    error = "stopped by operator";
+    text = "";
+    try {
+      emit(options, { kind: "status", status, at: Date.now() });
+    } catch (exc) {
+      if (!(exc instanceof ProviderAbortError)) throw exc;
+    }
+  }
   return {
     status,
     text: status === "completed" ? text : "",
@@ -1218,6 +1456,7 @@ export async function runSubagent(options: SubagentRunOptions): Promise<Subagent
     ...(followUpsDelivered + followUpsDropped > 0
       ? { followups: { delivered: followUpsDelivered, dropped: followUpsDropped } }
       : {}),
+    ...(preflight !== undefined ? { preflight } : {}),
   };
 }
 

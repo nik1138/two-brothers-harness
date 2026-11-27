@@ -45,6 +45,7 @@ import {
   SUBAGENT_FOLLOWUP_QUEUE_MAX,
   SUBAGENT_FOLLOWUP_TEXT_MAX_CHARS,
   SUBAGENT_TOOL_NAME,
+  SUBAGENT_TOOL_RESULT_MAX_CHARS,
   SubagentStore,
   isSubagentId,
   type SubagentControlHandle,
@@ -574,17 +575,21 @@ test("a follow-up that would overflow the child context is dropped and counted; 
     const sink = testSink((handle) => {
       live = handle;
     });
-    // The child's own reply overfills its context (tool results are clipped to
-    // SUBAGENT_TOOL_RESULT_MAX_CHARS, so they can no longer blow the budget).
-    // The mirrored send-time estimate predates that reply, so the first send
-    // is accepted and then dropped at the delivery point; the second send is
-    // refused at once with the honest estimated size.
-    const huge = "y".repeat(SUBAGENT_CONTEXT_MAX_CHARS + 10_000);
+    // The first assistant reply is large but valid. Its first tool result is
+    // clipped to SUBAGENT_TOOL_RESULT_MAX_CHARS and takes the child close to the
+    // cap; the second read stays small so the child can still finish. The
+    // mirrored send-time estimate predates the clipped result, so the first
+    // send is accepted and then dropped at delivery; the second is refused with
+    // the honest near-full estimate.
+    const huge = "y".repeat(SUBAGENT_CONTEXT_MAX_CHARS - 7_000);
+    const followUpText = `A follow-up that cannot fit. ${"f".repeat(1_500)}`;
     const sendResults: AnyRecord[] = [];
+    let reads = 0;
     const readTool = fakeReadTool(() => {
-      const sent = live!.send("A follow-up that cannot fit.", "operator");
+      const sent = live!.send(followUpText, "operator");
       sendResults.push(sent as unknown as AnyRecord);
-      return "ok";
+      reads += 1;
+      return reads === 1 ? "z".repeat(SUBAGENT_TOOL_RESULT_MAX_CHARS * 2) : "ok";
     });
     const child = new ScriptedChildProvider([
       { tool: "workspace_read_file", args: { path: "big.txt" }, content: huge },
@@ -611,7 +616,10 @@ test("a follow-up that would overflow the child context is dropped and counted; 
     assert.equal(sendResults[0]?.ok, true);
     assert.equal(sendResults[1]?.ok, false);
     assert.equal(sendResults[1]?.reason, "context_full");
-    assert.ok(Number(sendResults[1]?.chars) >= SUBAGENT_CONTEXT_MAX_CHARS);
+    assert.ok(
+      Number(sendResults[1]?.chars) >
+        SUBAGENT_CONTEXT_MAX_CHARS - SUBAGENT_TOOL_RESULT_MAX_CHARS,
+    );
 
     assert.equal(
       child.calls.some((messages) =>
