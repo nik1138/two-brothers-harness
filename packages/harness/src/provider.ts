@@ -81,6 +81,7 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { assertRequestOrigin, normalizeEndpointBaseUrl } from "./credential_origin.ts";
 import type { ChatMessage, ToolCall } from "./context.ts";
 import { extractTask } from "./context.ts";
 import { effortThinkingBudget, type EffortValue } from "./effort.ts";
@@ -1195,8 +1196,7 @@ export async function listModels(
   baseUrl: string,
   options: ListModelsOptions = {},
 ): Promise<RemoteModel[]> {
-  const base = baseUrl.trim().replace(/\/+$/, "");
-  if (!base) throw new Error("base url is required");
+  const base = normalizeEndpointBaseUrl(baseUrl, "base URL");
   const kind = (options.kind ?? "").trim() || DEFAULT_PROVIDER_KIND;
   if (!isProviderKind(kind)) {
     throw new Error(`unknown provider kind: ${kind} (use ${PROVIDER_KIND_HINT})`);
@@ -1222,14 +1222,21 @@ export async function listModels(
   const timer = setTimeout(() => controller.abort(), timeout * 1000);
   const fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
   try {
-    const probe = (url: string, headers: Record<string, string>) =>
-      fetchModelsPage(url, headers, controller, fetchImpl, timeout);
+    const probe = (
+      url: string,
+      headers: Record<string, string>,
+      authenticated: boolean,
+    ) => fetchModelsPage(url, headers, controller, fetchImpl, timeout, base, authenticated);
     if (kind === "google") {
       return await listGoogleModels(base, options, probe);
     }
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`;
-    const payload = await probe(`${base}/models`, headers);
+    const url = `${base}/models`;
+    if (options.apiKey) {
+      assertRequestOrigin(base, url, "model discovery");
+      headers.Authorization = `Bearer ${options.apiKey}`;
+    }
+    const payload = await probe(url, headers, Boolean(options.apiKey));
     const entries = modelEntries(payload);
     if (entries === null) {
       throw new Error(
@@ -1254,10 +1261,18 @@ async function fetchModelsPage(
   controller: AbortController,
   fetchImpl: FetchLike,
   timeoutSeconds: number,
+  baseUrl: string,
+  authenticated: boolean,
 ): Promise<unknown> {
+  assertRequestOrigin(baseUrl, url, "model discovery");
   let response: Response;
   try {
-    response = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
+    response = await fetchImpl(url, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+      ...(authenticated ? { redirect: "error" as const } : {}),
+    });
   } catch (exc) {
     if (controller.signal.aborted) {
       throw new Error(`request to ${url} timed out after ${timeoutSeconds}s`);
@@ -1287,18 +1302,21 @@ async function fetchModelsPage(
 async function listGoogleModels(
   base: string,
   options: ListModelsOptions,
-  probe: (url: string, headers: Record<string, string>) => Promise<unknown>,
+  probe: (url: string, headers: Record<string, string>, authenticated: boolean) => Promise<unknown>,
 ): Promise<RemoteModel[]> {
   const maxPages = Math.max(1, Math.trunc(options.maxPages ?? MODELS_MAX_PAGES));
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.apiKey) headers["x-goog-api-key"] = options.apiKey;
+  if (options.apiKey) {
+    assertRequestOrigin(base, versionedApiUrl(base, "v1beta", "/models"), "model discovery");
+    headers["x-goog-api-key"] = options.apiKey;
+  }
   const models: RemoteModel[] = [];
   let pageToken: string | undefined;
   for (let page = 0; page < maxPages; page++) {
     const query = new URLSearchParams({ pageSize: String(GOOGLE_MODELS_PAGE_SIZE) });
     if (pageToken) query.set("pageToken", pageToken);
     const listingUrl = `${versionedApiUrl(base, "v1beta", "/models")}?${query}`;
-    const payload = await probe(listingUrl, headers);
+    const payload = await probe(listingUrl, headers, Boolean(options.apiKey));
     const entries = modelEntries(payload);
     if (entries === null) {
       throw new Error(
@@ -1560,7 +1578,7 @@ export abstract class BaseHttpProvider implements Provider {
   private timeoutWarnings = 0;
 
   constructor(cfg: ModelProviderConfig) {
-    this.baseUrl = cfg.baseUrl.replace(/\/+$/, "");
+    this.baseUrl = normalizeEndpointBaseUrl(cfg.baseUrl, "provider base URL");
     this.apiKey = cfg.apiKey ?? "";
     this.model = cfg.model;
     this.effort = cfg.effort;
@@ -1914,24 +1932,30 @@ export abstract class BaseHttpProvider implements Provider {
   ): Promise<unknown> {
     const streaming = options?.onDelta !== undefined || options?.onThinkingDelta !== undefined;
     const url = streaming ? this.streamUrl() : this.requestUrl();
-    const controller = new AbortController();
-    const cancel = (): void => controller.abort();
-    if (signal?.aborted || this.runSignal?.aborted) cancel();
-    signal?.addEventListener("abort", cancel, { once: true });
-    this.runSignal?.addEventListener("abort", cancel, { once: true });
-    const timer = setTimeout(cancel, this.timeout * 1000);
+    // Defense in depth at the credential boundary: request construction must
+    // remain on the configured origin before any adapter attaches its key.
+    // Validate and build the request before allocating the timer/listeners so
+    // every later throw is covered by the attempt's finally block.
+    assertRequestOrigin(this.baseUrl, url, "provider request");
     const headers = this.requestHeaders();
     const body = this.requestBody(messages, tools);
     if (streaming) {
       headers.Accept = "text/event-stream";
       Object.assign(body, this.streamBodyExtras());
     }
+    const controller = new AbortController();
+    const cancel = (): void => controller.abort();
+    if (signal?.aborted || this.runSignal?.aborted) cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
+    this.runSignal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, this.timeout * 1000);
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
         signal: controller.signal,
+        ...(this.apiKey ? { redirect: "error" as const } : {}),
       });
       if (!response.ok) {
         const detail = await readBodyCapped(response, MAX_ERROR_BODY_BYTES);

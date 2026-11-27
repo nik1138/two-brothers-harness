@@ -96,7 +96,7 @@ test("legacy v0 reads exactly as before; the next write adds version 1", () => {
       junior: { model: "legacy-junior" },
     });
     assert.deepEqual(store.readPlugins(), legacy.plugins);
-    assert.deepEqual(store.readProviders(), [{ ...ACME }]);
+    assert.deepEqual(store.readProviders(), [{ ...ACME, credential_origin: "" }]);
     assert.deepEqual(store.readSessionApprovals("s1.jsonl"), [PAIR]);
     assert.equal(store.readApprovalPolicy(), "readonly");
     assert.deepEqual(store.readCompaction(), { threshold_chars: 12000, context_window: 8000 });

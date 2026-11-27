@@ -289,7 +289,7 @@ test("with no endpoint, an override synthesizes the connection from the run conf
 });
 
 test("an invalid provider kind fails the override path with the provider's error", () => {
-  const cfg = resolveConfig({ provider: "openai" });
+  const cfg = resolveConfig({ provider: "openai", baseUrl: "http://127.0.0.1:9/v1" });
   const harness = new TwoBrothersHarness(cfg, {});
   const bogus: SubagentEndpoint = {
     provider: "openai",

@@ -718,7 +718,7 @@ test("manager events flow to the sidecar via asPersist()", async () => {
 
 test("public() never contains the api key", () => {
   const settings = new RuntimeSettings();
-  settings.update({ senior: { api_key: "top-secret", model: "m1" } });
+  settings.update({ senior: { base_url: "http://runtime.test/v1", api_key: "top-secret", model: "m1" } });
   const publicView = settings.public();
   assert.equal(publicView.senior.api_key_set, true);
   assert.ok(!JSON.stringify(publicView).includes("top-secret"));
@@ -729,7 +729,7 @@ test("public() never contains the api key", () => {
 
 test("apply() overlays only set fields", () => {
   const settings = new RuntimeSettings();
-  settings.update({ senior: { model: "senior-model", api_key: "k" } });
+  settings.update({ senior: { model: "senior-model", base_url: "http://runtime.test/v1", api_key: "k" } });
   const cfg: Config = resolveConfig({ provider: "mock", seniorModel: "default-senior" });
   const originalJunior = cfg.juniorModel;
   settings.apply(cfg, true);
@@ -788,6 +788,7 @@ test("resolveSubagentEndpoint: absent, preset, manual and dangling routes", () =
       name: "acme",
       base_url: "https://acme.test/v1",
       api_key: "preset-key",
+      credential_origin: "https://acme.test",
       kind: "anthropic",
       context_window: 200_000,
     },
@@ -836,6 +837,7 @@ test("resolveSubagentEndpoint: empty model stays empty (the junior default is th
       name: "acme",
       base_url: "https://acme.test/v1",
       api_key: "preset-key",
+      credential_origin: "https://acme.test",
       kind: "anthropic",
     },
   ];
@@ -907,6 +909,7 @@ test("RuntimeSettings persists and masks the dedicated subagent route", () => {
     const settings = new RuntimeSettings(store);
     const view = settings.updateSubagent({
       provider_ref: "acme",
+      base_url: "https://acme.test/v1",
       model: "helper-model",
       effort: "HIGH",
       api_key: "sub-secret",
@@ -947,7 +950,10 @@ test("RuntimeSettings hydrates from and writes through a SettingsStore", () => {
     const box = new DefaultSecretBox({ dpapi: null }); // plain1: — no DPAPI spawn
     const store = new SettingsStore(file, box);
     const first = new RuntimeSettings(store);
-    first.update({ senior: { model: "m1", api_key: "secret-key" }, junior: { provider: "mock" } });
+    first.update({
+      senior: { model: "m1", base_url: "http://runtime.test/v1", api_key: "secret-key" },
+      junior: { provider: "mock" },
+    });
     // write-through: the key landed encrypted on disk
     const raw = fs.readFileSync(file, "utf-8");
     assert.ok(!raw.includes("secret-key"));

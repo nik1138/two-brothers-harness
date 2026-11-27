@@ -22,10 +22,13 @@
  *                created on first run") because doctor must not create it
  *   roles        per-role provider kind / base URL / model; `mock` needs no
  *                endpoint or models, so it passes
- *   endpoint     `GET {baseUrl}/models` with a timeout, `Authorization:
- *                Bearer ...` only when a key is set; both roles' models are
- *                matched case-insensitively. `mock` skips it; a missing base
- *                URL is a skip (the roles check already fails it).
+ *   endpoint     kind-aware model discovery with a timeout: OpenAI-compatible
+ *                `GET {baseUrl}/models` with Bearer auth, or Gemini's versioned
+ *                `GET {base}/v1beta/models` with `x-goog-api-key`. Anthropic has
+ *                no listing and is skipped honestly. Auth is attached only to
+ *                the atomically resolved pair and authenticated redirects are
+ *                refused. Both roles' models are matched case-insensitively.
+ *                `mock` skips it; a missing base URL is a skip.
  *   web-assets   caller-supplied roots (default: the packaged <package>/web
  *                copy, then the repo's web/dist — the same candidates the
  *                server serves) with an index.html
@@ -65,6 +68,11 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Config } from "./config.ts";
+import {
+  assertRequestOrigin,
+  type CredentialPair,
+  resolveCredentialPair,
+} from "./credential_origin.ts";
 import { plainCliStyle, type CliStyle } from "./clistyle.ts";
 import type { ThemeToken } from "./tui/theme.ts";
 import {
@@ -185,28 +193,26 @@ function shortError(exc: unknown): string {
   return String(exc);
 }
 
-function stripTrailingSlashes(url: string): string {
-  return url.trim().replace(/\/+$/, "");
-}
-
 function roleKind(config: Config, role: Role): string {
   const own = role === "senior" ? asText(config.seniorKind) : asText(config.juniorKind);
   return own || asText(config.kind) || DEFAULT_PROVIDER_KIND;
 }
 
-/** Effective base URL for a role: its own override, else the shared one. */
-function roleBaseUrl(config: Config, role: Role): string {
-  const own = role === "senior" ? asText(config.seniorBaseUrl) : asText(config.juniorBaseUrl);
-  return own || asText(config.baseUrl);
+/** Resolve one role's URL/key pair atomically against the shared Config. */
+function roleCredentialPair(config: Config, role: Role): CredentialPair {
+  const senior = role === "senior";
+  return resolveCredentialPair(
+    {
+      baseUrl: senior ? asText(config.seniorBaseUrl) : asText(config.juniorBaseUrl),
+      apiKey: senior ? asText(config.seniorApiKey) : asText(config.juniorApiKey),
+    },
+    { baseUrl: asText(config.baseUrl), apiKey: asText(config.apiKey) },
+    `${role} endpoint`,
+  );
 }
 
 function roleModel(config: Config, role: Role): string {
   return role === "senior" ? asText(config.seniorModel) : asText(config.juniorModel);
-}
-
-function roleApiKey(config: Config, role: Role): string {
-  const own = role === "senior" ? asText(config.seniorApiKey) : asText(config.juniorApiKey);
-  return own || asText(config.apiKey);
 }
 
 function providerName(config: Config): string {
@@ -348,20 +354,25 @@ function checkRoles(config: Config): DoctorCheck {
   const summaries: string[] = [];
   for (const role of ROLE_NAMES) {
     const kind = roleKind(config, role);
-    const baseUrl = roleBaseUrl(config, role);
     const model = roleModel(config, role);
-    const apiKey = roleApiKey(config, role);
     if (!isProviderKind(kind)) {
       problems.push(`unknown ${role} provider kind "${kind}" — use ${PROVIDER_KIND_HINT}`);
       continue;
     }
-    if (!baseUrl) {
+    let pair: CredentialPair;
+    try {
+      pair = roleCredentialPair(config, role);
+    } catch (exc) {
+      problems.push(shortError(exc));
+      continue;
+    }
+    if (!pair.baseUrl) {
       problems.push(`no ${role} base URL — set it in Settings or pass --base-url / --${role}-base-url`);
     }
     if (!model) {
       warnings.push(`no ${role} model — set it in Settings or pass --${role}-model`);
     }
-    summaries.push(`${role}: ${kind}${model ? ` "${model}"` : ""}, key ${apiKey ? "set" : "not set"}`);
+    summaries.push(`${role}: ${kind}${model ? ` "${model}"` : ""}, key ${pair.apiKey ? "set" : "not set"}`);
   }
   if (problems.length > 0) return makeCheck(id, label, "fail", problems.join("; "));
   if (warnings.length > 0) return makeCheck(id, label, "warn", warnings.join("; "));
@@ -372,29 +383,48 @@ function checkRoles(config: Config): DoctorCheck {
 // endpoint
 // ---------------------------------------------------------------------------
 
+interface DoctorTarget extends CredentialPair {
+  kind: string;
+}
+
+/** The listing URL for the selected wire family, on the configured origin. */
+function doctorModelsUrl(target: DoctorTarget): string {
+  if (target.kind === "google") {
+    const versioned = /\/v\d+(?:(?:alpha|beta)\d*)?$/i.test(target.baseUrl)
+      ? target.baseUrl
+      : `${target.baseUrl}/v1beta`;
+    return `${versioned}/models?pageSize=1000`;
+  }
+  return `${target.baseUrl}/models`;
+}
+
 /**
- * The endpoint the probe contacts and the key it presents: the shared
- * `baseUrl`/`apiKey` when configured, else the first configured per-role
- * endpoint with that role's key.
+ * The endpoint the probe contacts and its atomic credential pair: the shared
+ * pair when configured, else the first configured per-role pair. A shared key
+ * without a shared URL can never be attached to a role URL.
  */
-function endpointTarget(config: Config): { baseUrl: string; apiKey: string } {
-  const sharedBase = asText(config.baseUrl);
-  if (sharedBase) return { baseUrl: stripTrailingSlashes(sharedBase), apiKey: asText(config.apiKey) };
-  const seniorBase = asText(config.seniorBaseUrl);
-  if (seniorBase) {
+function endpointTarget(config: Config): DoctorTarget {
+  const shared: CredentialPair = {
+    baseUrl: asText(config.baseUrl),
+    apiKey: asText(config.apiKey),
+  };
+  if (shared.baseUrl || shared.apiKey) {
     return {
-      baseUrl: stripTrailingSlashes(seniorBase),
-      apiKey: asText(config.seniorApiKey) || asText(config.apiKey),
+      ...resolveCredentialPair(null, shared, "shared endpoint"),
+      kind: asText(config.kind) || DEFAULT_PROVIDER_KIND,
     };
   }
-  const juniorBase = asText(config.juniorBaseUrl);
-  if (juniorBase) {
-    return {
-      baseUrl: stripTrailingSlashes(juniorBase),
-      apiKey: asText(config.juniorApiKey) || asText(config.apiKey),
+  for (const role of ROLE_NAMES) {
+    const senior = role === "senior";
+    const endpoint = {
+      baseUrl: senior ? asText(config.seniorBaseUrl) : asText(config.juniorBaseUrl),
+      apiKey: senior ? asText(config.seniorApiKey) : asText(config.juniorApiKey),
     };
+    if (endpoint.baseUrl || endpoint.apiKey) {
+      return { ...roleCredentialPair(config, role), kind: roleKind(config, role) };
+    }
   }
-  return { baseUrl: "", apiKey: "" };
+  return { baseUrl: "", apiKey: "", kind: asText(config.kind) || DEFAULT_PROVIDER_KIND };
 }
 
 function normalizeTimeoutMs(value: unknown): number {
@@ -455,14 +485,24 @@ type EndpointProbe =
  * ignores the abort signal cannot hang the doctor. Never throws.
  */
 async function probeEndpoint(
-  target: { baseUrl: string; apiKey: string },
+  target: DoctorTarget,
   timeoutMs: number,
   fetchImpl: FetchLike,
   clock: () => number,
 ): Promise<EndpointProbe> {
-  const url = `${target.baseUrl}/models`;
+  const url = doctorModelsUrl(target);
+  try {
+    // Final guard before a credential header is attached. Authenticated probes
+    // refuse redirects rather than allowing fetch to replay the key elsewhere.
+    assertRequestOrigin(target.baseUrl, url, "doctor endpoint");
+  } catch (exc) {
+    return { kind: "fail", detail: shortError(exc) };
+  }
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (target.apiKey) headers.Authorization = `Bearer ${target.apiKey}`;
+  if (target.apiKey) {
+    if (target.kind === "google") headers["x-goog-api-key"] = target.apiKey;
+    else headers.Authorization = `Bearer ${target.apiKey}`;
+  }
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -482,7 +522,12 @@ async function probeEndpoint(
     let response: Response;
     try {
       response = await Promise.race([
-        fetchImpl(url, { method: "GET", headers, signal: controller.signal }),
+        fetchImpl(url, {
+          method: "GET",
+          headers,
+          signal: controller.signal,
+          ...(target.apiKey ? { redirect: "error" as const } : {}),
+        }),
         aborted,
       ]);
     } catch {
@@ -530,7 +575,12 @@ async function checkEndpoint(config: Config, options: DoctorOptions): Promise<Do
   if (provider !== "openai") {
     return makeCheck(id, label, "skip", `unknown provider "${provider}" — endpoint not checked`);
   }
-  const target = endpointTarget(config);
+  let target: DoctorTarget;
+  try {
+    target = endpointTarget(config);
+  } catch (exc) {
+    return makeCheck(id, label, "fail", shortError(exc));
+  }
   if (!target.baseUrl) {
     return makeCheck(
       id,
@@ -539,7 +589,18 @@ async function checkEndpoint(config: Config, options: DoctorOptions): Promise<Do
       "no base URL configured — see the Role configuration check",
     );
   }
-  const url = `${target.baseUrl}/models`;
+  if (target.kind === "anthropic") {
+    return makeCheck(
+      id,
+      label,
+      "skip",
+      "model discovery is not supported for the anthropic provider kind; no endpoint is contacted",
+    );
+  }
+  if (target.kind !== "openai-compatible" && target.kind !== "google") {
+    return makeCheck(id, label, "skip", `unknown provider kind "${target.kind}" — endpoint not checked`);
+  }
+  const url = doctorModelsUrl(target);
   const timeoutMs = normalizeTimeoutMs(options.timeoutMs);
   const fetchImpl: FetchLike = options.fetchImpl ?? ((input, init) => fetch(input, init));
   const clock = options.now ?? Date.now;

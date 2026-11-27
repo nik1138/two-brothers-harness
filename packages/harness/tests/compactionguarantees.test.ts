@@ -331,12 +331,14 @@ const BIG_PRESET: EndpointPreset = {
   name: "big",
   base_url: "http://big.example/v1",
   api_key: "big-key",
+  credential_origin: "http://big.example",
   context_window: 1_000_000,
 };
 const SMALL_PRESET: EndpointPreset = {
   name: "small",
   base_url: "http://small.example/v1",
   api_key: "small-key",
+  credential_origin: "http://small.example",
   context_window: 200_000,
 };
 

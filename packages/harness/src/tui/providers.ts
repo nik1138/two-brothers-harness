@@ -28,7 +28,7 @@
  *   3. Persisted role settings (manual fields, or a named `provider_ref` that
  *      resolves through the merged seed+stored preset table).
  *   4. Built-in seed presets (`presets.ts`) through the resolver's preset
- *      lookup, and finally the harness's per-field run-config fallback.
+ *      lookup, and finally the harness's atomic run-config pair fallback.
  *
  * Security: API keys are only carried in memory for provider construction and
  * storage writes. Everything this module exposes for display is a
@@ -39,6 +39,11 @@
 import * as path from "node:path";
 
 import { DEFAULTS, type Config } from "../config.ts";
+import {
+  assertCompleteCredentialPair,
+  normalizeEndpointBaseUrl,
+  resolveCredentialPair,
+} from "../credential_origin.ts";
 import { mergeSeedPresets, presetApiKey, presetById, type Preset } from "../presets.ts";
 import { DEFAULT_PROVIDER_KIND } from "../provider.ts";
 import {
@@ -168,6 +173,7 @@ function copySnapshot(snapshot: RuntimeSettingsSnapshot): RuntimeSettingsSnapsho
     base_url: value.base_url ?? "",
     api_key: value.api_key ?? "",
     provider_ref: value.provider_ref ?? "",
+    ...(value.api_key_cleared === true ? { api_key_cleared: true } : {}),
   });
   return { senior: role(snapshot.senior), junior: role(snapshot.junior) };
 }
@@ -190,17 +196,23 @@ function applyEnvOverlay(
   }
   const sharedBase = env.TWO_BROTHERS_BASE_URL ?? "";
   const sharedKey = env.TWO_BROTHERS_API_KEY ?? "";
+  if (sharedBase || sharedKey) {
+    assertCompleteCredentialPair(sharedBase, sharedKey, "shared environment");
+  }
   for (const role of ["senior", "junior"] as const) {
     const prefix = role === "senior" ? "TWO_BROTHERS_SENIOR" : "TWO_BROTHERS_JUNIOR";
     const roleBase = env[`${prefix}_BASE_URL`] ?? "";
     const roleKey = env[`${prefix}_API_KEY`] ?? "";
     if (roleBase || roleKey) {
-      out[role].base_url = roleBase;
+      assertCompleteCredentialPair(roleBase, roleKey, `${role} environment`);
+      out[role].base_url = normalizeEndpointBaseUrl(roleBase, `${role} environment base URL`);
       out[role].api_key = roleKey;
+      out[role].api_key_cleared = false;
       out[role].provider_ref = "";
     } else if (sharedBase || sharedKey) {
-      out[role].base_url = sharedBase;
+      out[role].base_url = normalizeEndpointBaseUrl(sharedBase, "shared environment base URL");
       out[role].api_key = sharedKey;
+      out[role].api_key_cleared = false;
       out[role].provider_ref = "";
     }
     const model = env[`${prefix}_MODEL`];
@@ -226,21 +238,32 @@ function applyExplicitConfigOverlay(
   const seniorSet = cfg.seniorBaseUrl !== "" || cfg.seniorApiKey !== "";
   const juniorSet = cfg.juniorBaseUrl !== "" || cfg.juniorApiKey !== "";
   if (sharedSet) {
+    const pair = resolveCredentialPair(
+      { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey },
+      null,
+      "shared config",
+    );
     for (const role of ["senior", "junior"] as const) {
-      out[role].base_url = cfg.baseUrl;
-      out[role].api_key = cfg.apiKey;
+      out[role].base_url = pair.baseUrl;
+      out[role].api_key = pair.apiKey;
+      out[role].api_key_cleared = false;
       out[role].provider_ref = "";
     }
   }
-  if (seniorSet) {
-    out.senior.base_url = cfg.seniorBaseUrl;
-    out.senior.api_key = cfg.seniorApiKey;
-    out.senior.provider_ref = "";
-  }
-  if (juniorSet) {
-    out.junior.base_url = cfg.juniorBaseUrl;
-    out.junior.api_key = cfg.juniorApiKey;
-    out.junior.provider_ref = "";
+  for (const [role, set, baseUrl, apiKey] of [
+    ["senior", seniorSet, cfg.seniorBaseUrl, cfg.seniorApiKey],
+    ["junior", juniorSet, cfg.juniorBaseUrl, cfg.juniorApiKey],
+  ] as const) {
+    if (!set) continue;
+    const pair = resolveCredentialPair(
+      { baseUrl, apiKey },
+      { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey },
+      `${role} config`,
+    );
+    out[role].base_url = pair.baseUrl;
+    out[role].api_key = pair.apiKey;
+    out[role].api_key_cleared = false;
+    out[role].provider_ref = "";
   }
   // An explicit run-level provider (`--provider`, even when it repeats the
   // default, or `TWO_BROTHERS_PROVIDER`) is a direct operator request and beats
@@ -266,28 +289,32 @@ function applyExplicitConfigOverlay(
   return out;
 }
 
-/**
- * Merge seed and stored presets like the server's `mergedPresets`: a stored
- * preset with no key of its own keeps the seed's `api_key_env` (so editing a
- * seed's models does not silently drop its env-backed key).
- */
+/** Merge seed and stored presets while keeping credentials bound to their origin. */
 export function mergeTuiPresets(stored: readonly ProviderPreset[]): Preset[] {
-  return mergeSeedPresets(stored).map((preset) => {
-    if (preset.api_key || preset.api_key_env) return preset;
-    const seed = presetById(preset.name);
-    return seed?.api_key_env ? { ...preset, api_key_env: seed.api_key_env } : preset;
-  });
+  return mergeSeedPresets(stored);
 }
 
 /** Presets with each key resolved for the resolver (never display these). */
 function resolvablePresets(
   presets: readonly Preset[],
   env: NodeJS.ProcessEnv,
-): Array<{ name: string; base_url: string; api_key: string; kind: string }> {
+  requiredNames: ReadonlySet<string>,
+): Array<{
+  name: string;
+  base_url: string;
+  api_key: string;
+  credential_origin?: string;
+  api_key_cleared?: boolean;
+  kind: string;
+}> {
   return presets.map((preset) => ({
     name: preset.name,
     base_url: preset.base_url,
-    api_key: presetApiKey(preset, env),
+    api_key: requiredNames.has(preset.name) ? presetApiKey(preset, env) : "",
+    ...(preset.credential_origin !== undefined
+      ? { credential_origin: preset.credential_origin }
+      : {}),
+    ...(preset.api_key_cleared === true ? { api_key_cleared: true } : {}),
     kind: preset.kind,
   }));
 }
@@ -304,9 +331,14 @@ export function resolveTuiProviderState(options: ResolveTuiProviderOptions): Tui
     options.cfg,
     options.modelOverrides,
   );
+  const requiredNames = new Set(
+    [snapshot.senior.provider_ref, snapshot.junior.provider_ref, options.subagentSnapshot?.provider_ref]
+      .filter((name): name is string => Boolean(name)),
+  );
+  const resolvedPresets = resolvablePresets(presets, env, requiredNames);
   const endpoints = resolveRoleEndpoints(
     snapshot,
-    resolvablePresets(presets, env),
+    resolvedPresets,
     // The env tier is already folded into the snapshot above (all-or-nothing
     // pairing included), so the resolver must not read the env a second time.
     {},
@@ -324,7 +356,7 @@ export function resolveTuiProviderState(options: ResolveTuiProviderOptions): Tui
   const subagentWarnings: string[] = [];
   const subagentEndpoint = resolveSubagentEndpoint(
     options.subagentSnapshot,
-    resolvablePresets(presets, env),
+    resolvedPresets,
     {
       provider: options.cfg.provider,
       seniorModel: options.cfg.seniorModel,
@@ -370,15 +402,33 @@ export function loadTuiProviderState(options: {
   } catch (exc) {
     loadError ??= `cannot read provider presets: ${messageOf(exc)}`;
   }
-  return resolveTuiProviderState({
-    snapshot,
-    storedPresets,
-    cfg: options.cfg,
-    subagentSnapshot,
-    ...(options.env !== undefined ? { env: options.env } : {}),
-    ...(options.modelOverrides !== undefined ? { modelOverrides: options.modelOverrides } : {}),
-    ...(loadError !== undefined ? { loadError } : {}),
-  });
+  try {
+    return resolveTuiProviderState({
+      snapshot,
+      storedPresets,
+      cfg: options.cfg,
+      subagentSnapshot,
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      ...(options.modelOverrides !== undefined ? { modelOverrides: options.modelOverrides } : {}),
+      ...(loadError !== undefined ? { loadError } : {}),
+    });
+  } catch (exc) {
+    const resolutionError = `cannot resolve provider settings: ${messageOf(exc)}`;
+    const empty = emptyRuntimeSnapshot();
+    const endpoints = resolveRoleEndpoints(empty, [], {}, {
+      provider: options.cfg.provider,
+      seniorModel: options.cfg.seniorModel,
+      juniorModel: options.cfg.juniorModel,
+    });
+    return {
+      snapshot: empty,
+      presets: mergeTuiPresets(storedPresets),
+      endpoints,
+      subagentEndpoint: null,
+      warnings: [resolutionError],
+      loadError: loadError ?? resolutionError,
+    };
+  }
 }
 
 function messageOf(exc: unknown): string {
@@ -410,17 +460,34 @@ export function pinnedFields(
   );
 }
 
-/** The shared per-field run-config fallbacks a role endpoint still inherits. */
+/** The atomically resolved run-config credential pair used for display fallback. */
 function configFallback(
   cfg: Config,
   role: "senior" | "junior",
 ): { provider: string; baseUrl: string; apiKey: string; model: string } {
-  return {
-    provider: cfg.provider,
-    baseUrl: role === "senior" ? cfg.seniorBaseUrl || cfg.baseUrl : cfg.juniorBaseUrl || cfg.baseUrl,
-    apiKey: role === "senior" ? cfg.seniorApiKey || cfg.apiKey : cfg.juniorApiKey || cfg.apiKey,
-    model: role === "senior" ? cfg.seniorModel : cfg.juniorModel,
-  };
+  const baseUrl = role === "senior" ? cfg.seniorBaseUrl : cfg.juniorBaseUrl;
+  const apiKey = role === "senior" ? cfg.seniorApiKey : cfg.juniorApiKey;
+  try {
+    const pair = resolveCredentialPair(
+      { baseUrl, apiKey },
+      { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey },
+      `${role} config`,
+    );
+    return {
+      provider: cfg.provider,
+      baseUrl: pair.baseUrl,
+      apiKey: pair.apiKey,
+      model: role === "senior" ? cfg.seniorModel : cfg.juniorModel,
+    };
+  } catch {
+    // Display the selected URL but never claim a refused credential is usable.
+    return {
+      provider: cfg.provider,
+      baseUrl: baseUrl || cfg.baseUrl,
+      apiKey: "",
+      model: role === "senior" ? cfg.seniorModel : cfg.juniorModel,
+    };
+  }
 }
 
 /**
@@ -436,14 +503,20 @@ export function providerRoleSummary(
 ): ProviderRoleSummary {
   const endpoint = state.endpoints[role];
   const fallback = configFallback(cfg, role);
+  let pair: { baseUrl: string; apiKey: string };
+  try {
+    pair = resolveCredentialPair(endpoint, fallback, `${role} endpoint`, endpoint.apiKeyCleared === true);
+  } catch {
+    pair = { baseUrl: endpoint.baseUrl || fallback.baseUrl, apiKey: "" };
+  }
   return {
     role,
     label: role === "senior" ? "Senior" : "Junior",
     provider: endpoint.provider || fallback.provider || DEFAULTS.provider,
     model: endpoint.model || fallback.model,
-    baseUrl: endpoint.baseUrl || fallback.baseUrl,
+    baseUrl: pair.baseUrl,
     kind: effectiveProviderKind(endpoint, cfg, role),
-    apiKeySet: Boolean(endpoint.apiKey || fallback.apiKey),
+    apiKeySet: Boolean(pair.apiKey),
     providerRef: state.snapshot[role].provider_ref ?? "",
     pinned: pinnedFields(role, env),
   };
@@ -471,14 +544,23 @@ export function providerPresetChoices(
   state: TuiProviderState,
   env: NodeJS.ProcessEnv = process.env,
 ): ProviderPresetChoice[] {
-  return state.presets.map((preset) => ({
-    name: preset.name,
-    kind: preset.kind || DEFAULT_PROVIDER_KIND,
-    baseUrl: preset.base_url,
-    apiKeySet: Boolean(presetApiKey(preset, env)),
-    models: [...preset.models],
-    seed: presetById(preset.name) !== undefined,
-  }));
+  return state.presets.map((preset) => {
+    let apiKeySet = false;
+    try {
+      apiKeySet = Boolean(presetApiKey(preset, env));
+    } catch {
+      // Legacy or mismatched provenance is not a usable credential. Keep the
+      // preset visible so an operator can correct it explicitly.
+    }
+    return {
+      name: preset.name,
+      kind: preset.kind || DEFAULT_PROVIDER_KIND,
+      baseUrl: preset.base_url,
+      apiKeySet,
+      models: [...preset.models],
+      seed: presetById(preset.name) !== undefined,
+    };
+  });
 }
 
 /** Unique model ids advertised by the merged presets, preset order preserved. */
@@ -556,6 +638,8 @@ export interface ConnectManual {
   model: string;
   /** Empty/absent keeps the currently stored key (never type-blanks a key). */
   apiKey?: string;
+  /** Explicitly remove the stored key; incompatible with a typed replacement. */
+  clearApiKey?: boolean;
 }
 
 /** One `/provider` save request. */
@@ -598,7 +682,7 @@ export function saveTuiProviderConnection(
   const env = options.env ?? process.env;
   const role = request.role === "junior" ? "junior" : "senior";
   // Validate everything BEFORE touching the store: one update == one write.
-  let patch: Record<string, string>;
+  let patch: Record<string, string | boolean>;
   if (request.preset !== undefined) {
     if (request.manual !== undefined) {
       return { ok: false, error: "choose either a preset or manual fields, not both" };
@@ -615,6 +699,12 @@ export function saveTuiProviderConnection(
     if (preset === undefined) return { ok: false, error: `unknown provider preset: ${name}` };
     const model = cleanText(request.preset.model);
     if (model === "") return { ok: false, error: "choose a model for the selected preset" };
+    try {
+      normalizeEndpointBaseUrl(preset.base_url, "preset base URL");
+      presetApiKey(preset, env);
+    } catch (exc) {
+      return { ok: false, error: `preset is not usable: ${messageOf(exc)}` };
+    }
     patch = { provider: "openai", provider_ref: preset.name, model };
     // The resolver reads the preset's base_url/key: do not copy them into the
     // role (an empty literal could shadow the preset and would persist a stale
@@ -624,14 +714,21 @@ export function saveTuiProviderConnection(
     if (!VALID_PROVIDERS.includes(provider)) {
       return { ok: false, error: `invalid provider: ${provider} (use openai|mock)` };
     }
-    const baseUrl = cleanText(request.manual.baseUrl);
-    if (baseUrl === "") return { ok: false, error: "Base URL must not be empty." };
-    if (!/^https?:\/\//i.test(baseUrl)) {
-      return { ok: false, error: "Base URL must start with http:// or https://." };
+    const rawBaseUrl = cleanText(request.manual.baseUrl);
+    if (rawBaseUrl === "") return { ok: false, error: "Base URL must not be empty." };
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeEndpointBaseUrl(rawBaseUrl, "Base URL");
+    } catch (exc) {
+      return { ok: false, error: messageOf(exc) };
     }
     const model = cleanText(request.manual.model);
     if (model === "") return { ok: false, error: "Model must not be empty." };
     const apiKey = cleanText(request.manual.apiKey);
+    const clearApiKey = request.manual.clearApiKey === true;
+    if (clearApiKey && apiKey !== "") {
+      return { ok: false, error: "API key and explicit key clearance cannot be used together" };
+    }
     if (apiKey !== "" && envPinnedPairs(env).has(`${role}:api_key`)) {
       // Honest: env wins and the store would strip the value anyway.
       return {
@@ -645,6 +742,7 @@ export function saveTuiProviderConnection(
       base_url: baseUrl,
       model,
       ...(apiKey !== "" ? { api_key: apiKey } : {}),
+      ...(clearApiKey ? { clear_api_key: true } : {}),
     };
   } else {
     return { ok: false, error: "choose a provider preset or enter manual connection fields" };

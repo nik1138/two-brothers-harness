@@ -319,6 +319,51 @@ test("onboard --non-interactive: writes role settings, masks the key", async () 
   });
 });
 
+test("onboard: normalizes a valid base URL and refuses malformed origins without writing", async () => {
+  await withTempDir(async (dir) => {
+    const valid = makeIO();
+    const code = await main(
+      [
+        "onboard",
+        "--sessions-dir",
+        dir,
+        "--base-url",
+        "HTTP://LOCALHOST:1234///",
+        "--senior-model",
+        "model-a",
+        "--junior-model",
+        "model-b",
+        "--non-interactive",
+      ],
+      valid,
+    );
+    assert.equal(code, 0, valid.err.join("\n"));
+    const file = path.join(dir, "settings.json");
+    assert.equal(new SettingsStore(file).read().senior?.base_url, "http://localhost:1234");
+    const before = fs.readFileSync(file, "utf-8");
+
+    const invalid = makeIO();
+    const rejected = await main(
+      [
+        "onboard",
+        "--sessions-dir",
+        dir,
+        "--base-url",
+        "http:///ambiguous/v1",
+        "--senior-model",
+        "model-a",
+        "--junior-model",
+        "model-b",
+        "--non-interactive",
+      ],
+      invalid,
+    );
+    assert.equal(rejected, 2);
+    assert.match(invalid.err.join("\n"), /unambiguous/);
+    assert.equal(fs.readFileSync(file, "utf-8"), before, "a refused URL leaves settings unchanged");
+  });
+});
+
 test("onboard: --preset supplies the base url and default models", async () => {
   await withTempDir(async (dir) => {
     const io = makeIO();

@@ -186,7 +186,11 @@ test("presetApiKey: env-var name wins, literal key falls back, value never store
   assert.equal(presetApiKey(seed, { OPENAI_API_KEY: "sk-from-env" }), "sk-from-env");
   assert.equal(presetApiKey(seed, { OPENAI_API_KEY: "" }), "");
   assert.equal(presetApiKey(seed, {}), "");
-  const literal: ProviderPreset = stored({ name: "stored", api_key: "sk-stored" });
+  const literal: ProviderPreset = stored({
+    name: "stored",
+    api_key: "sk-stored",
+    credential_origin: "https://example.test",
+  });
   assert.equal(presetApiKey(literal, {}), "sk-stored");
   // an env name on the preset still beats the literal key
   assert.equal(presetApiKey({ ...literal, api_key_env: "MY_KEY" }, { MY_KEY: "sk-env" }), "sk-env");

@@ -43,6 +43,7 @@ import {
 import { compactionSettingsFromConfig, maxTokensForRole, validateRunConfig, type Config } from "../config.ts";
 import { estimateRoleCostsFromSplit, estimateRunCostFromUsage } from "../cost.ts";
 import { SharedContext } from "../context.ts";
+import { resolveCredentialPair } from "../credential_origin.ts";
 import { TwoBrothersHarness, type ToolScopes } from "../harness.ts";
 import { deriveTitle, SessionMetadataStore } from "../metadata.ts";
 import { SessionLayout } from "../sessionlayout.ts";
@@ -1237,7 +1238,7 @@ function mergeScopes(scopes: ToolScopes, bindings: PluginBindings): ToolScopes {
  * Build one role's provider for a TUI-local action (the manual `/compact`
  * pass). Mirrors the harness's per-role endpoint construction so it talks to
  * the same endpoint a turn would: the resolved endpoint (`providers.ts`) wins,
- * with the run config as the per-field fallback; a preset kind is intrinsic to
+ * with the run config as an atomic credential-pair fallback; a preset kind is intrinsic to
  * its URL and wins, else the role/run-level kind chain applies. Throws on an
  * invalid provider configuration; callers report it honestly.
  */
@@ -1254,15 +1255,22 @@ function tuiRoleProvider(
   const kind = endpoint.kind
     ? resolveProviderKind({ kind: endpoint.kind, seniorKind: "", juniorKind: "" }, role)
     : resolveProviderKind(cfg, role);
-  const roleBaseUrl = role === "senior" ? cfg.seniorBaseUrl || cfg.baseUrl : cfg.juniorBaseUrl || cfg.baseUrl;
-  const roleApiKey = role === "senior" ? cfg.seniorApiKey || cfg.apiKey : cfg.juniorApiKey || cfg.apiKey;
+  const roleConfig = resolveCredentialPair(
+    {
+      baseUrl: role === "senior" ? cfg.seniorBaseUrl : cfg.juniorBaseUrl,
+      apiKey: role === "senior" ? cfg.seniorApiKey : cfg.juniorApiKey,
+    },
+    { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey },
+    `${role} config`,
+  );
+  const pair = resolveCredentialPair(endpoint, roleConfig, `${role} endpoint`, endpoint.apiKeyCleared === true);
   const config: ProviderConfig = {
     provider,
     kind,
     seniorKind: "",
     juniorKind: "",
-    baseUrl: endpoint.baseUrl || roleBaseUrl,
-    apiKey: endpoint.apiKey || roleApiKey,
+    baseUrl: pair.baseUrl,
+    apiKey: pair.apiKey,
     seniorModel: cfg.seniorModel,
     juniorModel: cfg.juniorModel,
     temperature: cfg.temperature,

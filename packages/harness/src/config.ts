@@ -304,9 +304,9 @@ export class RunConfigError extends Error {}
 
 /**
  * Structural endpoint view used by `openaiRoleProblem` — `RoleEndpoint`
- * (runtime.ts) is assignable. All fields optional: unset fields fall back
- * to the shared `Config` fields, mirroring Python's
- * `role_base_url or cfg.base_url`.
+ * (runtime.ts) is assignable. All fields optional: provider/base URL/model
+ * presence checks fall back to the shared `Config`; credential pairing is
+ * enforced separately by the runtime resolver and provider boundary.
  */
 export interface RoleEndpointView {
   provider?: string;

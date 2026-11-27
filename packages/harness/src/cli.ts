@@ -135,6 +135,7 @@ import {
   type Tool,
 } from "./provider.ts";
 import type { RoleEndpoint } from "./runtime.ts";
+import { normalizeEndpointBaseUrl, resolveCredentialPair } from "./credential_origin.ts";
 import { selftest } from "./selftest.ts";
 import { createServer } from "./server.ts";
 import {
@@ -669,10 +670,10 @@ function resolveOutputMode(values: Record<string, unknown>, jsonOut = false): Ou
  * Per-role endpoints from the four Stage 18 CLI flags (and their
  * `TWO_BROTHERS_SENIOR_*` / `TWO_BROTHERS_JUNIOR_*` env equivalents, picked
  * up by `resolveConfig`). Env/flags pin these — they are never persisted
- * (the CLI has no settings store). Empty fields fall back per role to the
- * shared config inside the harness/validation, so `--senior-base-url` alone
- * leaves the junior on `--base-url`. Returns undefined when no per-role
- * field is set (the shared-config path, unchanged behavior).
+ * (the CLI has no settings store). The harness resolves each endpoint against
+ * the shared credential pair atomically: a URL-only override may inherit a
+ * shared key only on the same origin, while a complete pair wins. Returns
+ * undefined when no per-role field is set (the shared-config path).
  */
 function cliEndpoints(cfg: Config): { senior: RoleEndpoint; junior: RoleEndpoint } | undefined {
   if (!cfg.seniorBaseUrl && !cfg.seniorApiKey && !cfg.juniorBaseUrl && !cfg.juniorApiKey) {
@@ -717,12 +718,13 @@ function nativeProviders(
     const maxTokens = maxTokensForRole(cfg, role);
     if (kind === DEFAULT_PROVIDER_KIND && maxTokens === undefined) continue;
     const endpoint = endpoints?.[role];
+    const pair = resolveCredentialPair(endpoint, cfg, `${role} endpoint`, endpoint?.apiKeyCleared === true);
     out[role] = buildProvider(
       {
         provider: cfg.provider,
         kind,
-        baseUrl: endpoint?.baseUrl || cfg.baseUrl,
-        apiKey: endpoint?.apiKey || cfg.apiKey,
+        baseUrl: pair.baseUrl,
+        apiKey: pair.apiKey,
         seniorModel: cfg.seniorModel,
         juniorModel: cfg.juniorModel,
         model: endpoint?.model || (role === "senior" ? cfg.seniorModel : cfg.juniorModel),
@@ -2212,12 +2214,13 @@ function replSummarizerProvider(
 ): Provider {
   const endpoints = cliEndpoints(cfg);
   const endpoint = endpoints?.[role];
+  const pair = resolveCredentialPair(endpoint, cfg, `${role} endpoint`, endpoint?.apiKeyCleared === true);
   return buildProvider(
     {
       provider: cfg.provider,
       kind: resolveProviderKind(cfg, role),
-      baseUrl: endpoint?.baseUrl || cfg.baseUrl,
-      apiKey: endpoint?.apiKey || cfg.apiKey,
+      baseUrl: pair.baseUrl,
+      apiKey: pair.apiKey,
       seniorModel: cfg.seniorModel,
       juniorModel: cfg.juniorModel,
       model: endpoint?.model || (role === "senior" ? cfg.seniorModel : cfg.juniorModel),
@@ -4949,6 +4952,12 @@ async function doOnboard(
   }
   if (!seniorModel || !juniorModel) {
     io.error("[error] no model ids: pass --senior-model <m> and --junior-model <m>");
+    return 2;
+  }
+  try {
+    baseUrl = normalizeEndpointBaseUrl(baseUrl, "base URL");
+  } catch (exc) {
+    io.error(`[error] ${exc instanceof Error ? exc.message : String(exc)}`);
     return 2;
   }
 

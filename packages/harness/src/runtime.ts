@@ -40,6 +40,13 @@
 import { randomUUID } from "node:crypto";
 
 import type { Config } from "./config.ts";
+import {
+  assertCompleteCredentialPair,
+  httpUrlOrigin,
+  normalizeEndpointBaseUrl,
+  resolveCredentialPair,
+  sameHttpOrigin,
+} from "./credential_origin.ts";
 import { normalizeEffortValue, type EffortValue } from "./effort.ts";
 import { runFailureUsage } from "./harness.ts";
 import { emptyUsage, ProviderAbortError, type UsageTotals } from "./provider.ts";
@@ -194,6 +201,8 @@ export interface RuntimeRoleSettings {
   base_url: string;
   api_key: string;
   provider_ref: string;
+  /** Explicit operator clearance; prevents seed/cross-role key reattachment. */
+  api_key_cleared?: boolean;
   /** `""` = provider default; otherwise a model-declared effort token. */
   effort?: string;
 }
@@ -336,15 +345,17 @@ export function usageByRoleFromEvents(
 
 /**
  * One role's effective connection settings: which provider implementation to
- * use and the endpoint/key/model it talks to. Empty fields mean "not set
- * here" — consumers fall back per field (the harness falls back to the
- * shared `Config` fields, mirroring Python's `role_base_url or cfg.base_url`).
+ * use and the endpoint/key/model it talks to. When consumed by the harness,
+ * an empty endpoint inherits the shared credential pair atomically; a URL-only
+ * override may inherit a shared key only on the same origin.
  */
 export interface RoleEndpoint {
   provider: string;
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** Explicit no-auth choice; prevents shared credentials from being reattached. */
+  apiKeyCleared?: boolean;
   /**
    * Wire flavor when the connection came from a named preset (the preset's
    * `kind`). Unset for env/manual-field sources — consumers fall back to the
@@ -368,6 +379,10 @@ export interface EndpointPreset {
   name: string;
   base_url: string;
   api_key: string;
+  /** Origin to which the preset's literal/environment credential is bound. */
+  credential_origin?: string;
+  /** Explicit operator clearance; blocks seed environment-key reattachment. */
+  api_key_cleared?: boolean;
   /** Preset wire flavor (anthropic/google/openai-compatible); additive. */
   kind?: string;
   /** Preset context window in tokens (positive; absent = unknown). Additive. */
@@ -399,14 +414,54 @@ function roleEnvPair(role: "senior" | "junior"): readonly [string, string] {
   return [`${prefix}_BASE_URL`, `${prefix}_API_KEY`];
 }
 
+interface ResolvedPair {
+  baseUrl: string;
+  apiKey: string;
+  kind?: string;
+  contextWindow?: number;
+  keyCleared: boolean;
+}
+
+/** Validate a persisted/manual pair without inventing missing provenance. */
+function validatedPair(
+  baseUrl: string,
+  apiKey: string,
+  label: string,
+  credentialOrigin?: string,
+  keyCleared = false,
+): Pick<ResolvedPair, "baseUrl" | "apiKey" | "keyCleared"> {
+  const base = baseUrl ? normalizeEndpointBaseUrl(baseUrl, `${label} base URL`) : "";
+  const keyed = apiKey.trim() !== "";
+  if (keyed && keyCleared) {
+    throw new Error(`${label} API key and explicit key clearance are mutually exclusive`);
+  }
+  if (keyed && !base) {
+    throw new Error(`${label} API key has no base URL; set the base URL or explicitly clear the API key`);
+  }
+  if (
+    keyed &&
+    credentialOrigin !== undefined &&
+    credentialOrigin !== "" &&
+    httpUrlOrigin(credentialOrigin, `${label} credential origin`) !==
+      httpUrlOrigin(base, `${label} base URL`)
+  ) {
+    throw new Error(
+      `${label} API key is bound to a different endpoint origin; set a replacement API key or explicitly clear it`,
+    );
+  }
+  if (keyed && (credentialOrigin === undefined || credentialOrigin === "")) {
+    throw new Error(
+      `${label} API key has no verified endpoint origin; set a replacement API key or explicitly clear it`,
+    );
+  }
+  return { baseUrl: base, apiKey: keyed ? apiKey : "", keyCleared: keyCleared && !keyed };
+}
+
 /**
- * Resolve one role's effective `(baseUrl, apiKey)` pair; ports python
- * `server._resolve_role_endpoint` with the Stage 18 per-role env flags added
- * on top. Precedence per role: role env pair (all-or-nothing) > shared env
- * pair (all-or-nothing) > named preset (provider_ref) > role manual fields.
- * The env pairs are deliberately all-or-nothing: a preset's key must never be
- * sent to a base_url that came from a different source. A dangling
- * `provider_ref` warns and falls back to the role manual fields.
+ * Resolve one role's effective `(baseUrl, apiKey)` pair. Precedence per role:
+ * role env pair (all-or-nothing) > shared env pair (all-or-nothing) > named
+ * preset (provider_ref) > role manual fields. A dangling `provider_ref` warns
+ * and falls back to the role manual fields.
  */
 function resolvePresetPair(
   data: Partial<RuntimeRoleSettings>,
@@ -414,7 +469,7 @@ function resolvePresetPair(
   warnings: string[],
   roleLabel: string,
   fallbackLabel: string,
-): [string, string, string?, number?] {
+): ResolvedPair {
   const ref = data.provider_ref ?? "";
   if (ref) {
     const preset = presets.find((p) => p.name === ref);
@@ -425,14 +480,32 @@ function resolvePresetPair(
         preset.context_window > 0
           ? preset.context_window
           : undefined;
-      return [preset.base_url, preset.api_key, preset.kind, window];
+      return {
+        ...validatedPair(
+          preset.base_url,
+          preset.api_key,
+          `preset "${preset.name}"`,
+          preset.credential_origin,
+          preset.api_key_cleared === true,
+        ),
+        kind: preset.kind,
+        contextWindow: window,
+      };
     }
     warnings.push(
       `provider_ref "${ref}" for the ${roleLabel} has no matching preset; ` +
         `falling back to the ${fallbackLabel}`,
     );
   }
-  return [data.base_url ?? "", data.api_key ?? "", undefined];
+  return {
+    ...validatedPair(
+      data.base_url ?? "",
+      data.api_key ?? "",
+      roleLabel,
+      data.base_url ? httpUrlOrigin(data.base_url, `${roleLabel} base URL`) : undefined,
+      data.api_key_cleared === true,
+    ),
+  };
 }
 
 function resolvePair(
@@ -441,34 +514,37 @@ function resolvePair(
   presets: ReadonlyArray<EndpointPreset>,
   env: NodeJS.ProcessEnv,
   warnings: string[],
-): [string, string, string?, number?] {
+): ResolvedPair {
   const roleEnv = roleEnvPair(role);
   const roleEnvBase = env[roleEnv[0]] ?? "";
   const roleEnvKey = env[roleEnv[1]] ?? "";
-  if (roleEnvBase || roleEnvKey) return [roleEnvBase, roleEnvKey, undefined];
+  if (roleEnvBase || roleEnvKey) {
+    assertCompleteCredentialPair(roleEnvBase, roleEnvKey, `${role} environment`);
+    return {
+      baseUrl: normalizeEndpointBaseUrl(roleEnvBase, `${role} environment base URL`),
+      apiKey: roleEnvKey,
+      keyCleared: false,
+    };
+  }
   const envBase = env[SHARED_ENV_PAIR[0][0]] ?? "";
   const envKey = env[SHARED_ENV_PAIR[0][1]] ?? "";
-  if (envBase || envKey) return [envBase, envKey, undefined];
+  if (envBase || envKey) {
+    assertCompleteCredentialPair(envBase, envKey, "shared environment");
+    return {
+      baseUrl: normalizeEndpointBaseUrl(envBase, "shared environment base URL"),
+      apiKey: envKey,
+      keyCleared: false,
+    };
+  }
   const roleData = snapshot[role] ?? ({} as RuntimeRoleSettings);
   return resolvePresetPair(roleData, presets, warnings, `${role} role`, "role's manual fields");
 }
 
 /**
  * Effective per-role endpoints: env vars > named preset > role manual fields,
- * with run-level provider/model fallbacks. Pure and injectable — the caller
- * passes the settings snapshot, the decrypted presets, the env map and the
- * run-level defaults, so tests need no process mutation.
- *
- * Connection-field gap fill mirrors Python's shared-config fallback: Python
- * overlays each resolved role pair onto `cfg.base_url`/`cfg.api_key` (junior
- * last) and the responder falls back per field
- * (`role_base_url or cfg.base_url`), so a role with no resolved URL inherits
- * the other role's. Role provider/model fields are never borrowed across
- * roles; the provider is the run-level one unless the role sets its own (the
- * `roleProviders` switch mirrors Python's `apply(allow_provider=False)` when
- * a per-request provider override is in force). Borrowing an API key for a
- * DIFFERENT base URL is reported in `warnings` (a diagnostic only: the fill
- * precedence itself is unchanged and pinned by the tests).
+ * with run-level provider/model fallbacks. Empty connections inherit a complete
+ * pair from the other role. A missing key may be filled only on the same
+ * origin; cross-origin borrowing is refused before provider construction.
  */
 export function resolveRoleEndpoints(
   snapshot: RuntimeSettingsSnapshot,
@@ -478,74 +554,57 @@ export function resolveRoleEndpoints(
   roleProviders = true,
 ): RoleEndpoints {
   const warnings: string[] = [];
-  const endpointFor = (role: "senior" | "junior"): RoleEndpoint => {
+  const endpointFor = (role: "senior" | "junior"): RoleEndpoint & { keyCleared: boolean } => {
     const roleData = snapshot[role] ?? ({} as RuntimeRoleSettings);
-    const [baseUrl, apiKey, kind, contextWindow] = resolvePair(
-      role,
-      snapshot,
-      presets,
-      env,
-      warnings,
-    );
+    const pair = resolvePair(role, snapshot, presets, env, warnings);
     const provider = (roleProviders ? roleData.provider : "") || defaults.provider || "";
     const model = roleData.model || (role === "senior" ? defaults.seniorModel : defaults.juniorModel) || "";
     const effort = normalizeEffortValue(roleData.effort);
     return {
       provider,
-      baseUrl,
-      apiKey,
+      baseUrl: pair.baseUrl,
+      apiKey: pair.apiKey,
       model,
+      keyCleared: pair.keyCleared,
       ...(effort ? { effort } : {}),
-      ...(kind ? { kind } : {}),
-      ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(pair.kind ? { kind: pair.kind } : {}),
+      ...(pair.contextWindow !== undefined ? { contextWindow: pair.contextWindow } : {}),
     };
   };
   const senior = endpointFor("senior");
   const junior = endpointFor("junior");
-  // Which role resolved its OWN (non-empty) key before the cross-role fill
-  // below; only used by the diagnostic after it, never to change the fill.
-  const seniorOwnKey = senior.apiKey !== "";
-  const juniorOwnKey = junior.apiKey !== "";
-  // Connection fields only — never provider/model (see docstring above).
-  // The wire flavor follows a borrowed URL: a preset URL only speaks its
-  // own kind, so kind pairs with the baseUrl it travels with — never
-  // copied onto a role that kept its own connection.
-  if (!senior.baseUrl) {
+  if (!senior.baseUrl && junior.baseUrl) {
     senior.baseUrl = junior.baseUrl;
-    if (!senior.kind) senior.kind = junior.kind;
+    senior.kind = junior.kind;
+    if (!senior.keyCleared) senior.apiKey = junior.apiKey;
   }
-  if (!junior.baseUrl) {
+  if (!junior.baseUrl && senior.baseUrl) {
     junior.baseUrl = senior.baseUrl;
-    if (!junior.kind) junior.kind = senior.kind;
+    junior.kind = senior.kind;
+    if (!junior.keyCleared) junior.apiKey = senior.apiKey;
   }
-  if (!senior.apiKey) senior.apiKey = junior.apiKey;
-  if (!junior.apiKey) junior.apiKey = senior.apiKey;
-  // Diagnostic only (the fill itself is pinned by the precedence matrix): a
-  // key borrowed across roles travels to whatever base URL the borrowing role
-  // resolved. When those URLs differ, one provider's credential is sent to a
-  // different host — the operator configured both endpoints, so report it in
-  // the endpoint warnings instead of letting it pass silently. The fill
-  // precedence is deliberately unchanged (its tightening is owner-gated).
-  if (seniorOwnKey !== juniorOwnKey && !sameRoleBaseUrl(senior.baseUrl, junior.baseUrl)) {
-    const borrowing = seniorOwnKey ? "junior" : "senior";
-    const source = seniorOwnKey ? "senior" : "junior";
-    warnings.push(
-      `the ${borrowing} role has no API key of its own; using the ${source} role's key for a ` +
-        `different base URL — set --${borrowing}-api-key (or a ${borrowing} preset) to keep ` +
-        "each provider's credential on its own endpoint",
-    );
+  for (const role of ["senior", "junior"] as const) {
+    const borrowing = role === "senior" ? senior : junior;
+    const source = role === "senior" ? junior : senior;
+    if (!borrowing.apiKey && !borrowing.keyCleared && source.apiKey && borrowing.baseUrl && source.baseUrl) {
+      if (!sameHttpOrigin(borrowing.baseUrl, source.baseUrl)) {
+        throw new Error(
+          `${role} has no API key for its endpoint origin; ` +
+            "set that role's API key or explicitly clear it — credentials are not borrowed across origins",
+        );
+      }
+      borrowing.apiKey = source.apiKey;
+    }
   }
-  return { senior, junior, warnings };
-}
-
-/**
- * True when two resolved role base URLs name the same endpoint (surrounding
- * whitespace and trailing slashes ignored). Diagnostic-only helper for the
- * cross-role API-key warning.
- */
-function sameRoleBaseUrl(left: string, right: string): boolean {
-  const normalize = (value: string): string => value.trim().replace(/\/+$/, "");
-  return normalize(left) === normalize(right);
+  const seniorPublic: RoleEndpoint = {
+    ...senior,
+    apiKeyCleared: senior.keyCleared || undefined,
+  };
+  const juniorPublic: RoleEndpoint = {
+    ...junior,
+    apiKeyCleared: junior.keyCleared || undefined,
+  };
+  return { senior: seniorPublic, junior: juniorPublic, warnings };
 }
 
 /**
@@ -568,7 +627,7 @@ export function resolveSubagentEndpoint(
   const data = settings ?? emptyRole();
   const ref = data.provider_ref ?? "";
   if (!ref && !data.base_url && !data.model) return null;
-  const [baseUrl, apiKey, kind, contextWindow] = resolvePresetPair(
+  const pair = resolvePresetPair(
     data,
     presets,
     warnings,
@@ -580,12 +639,13 @@ export function resolveSubagentEndpoint(
   const effort = normalizeEffortValue(data.effort);
   return {
     provider,
-    baseUrl,
-    apiKey,
+    baseUrl: pair.baseUrl,
+    apiKey: pair.apiKey,
+    apiKeyCleared: pair.keyCleared || undefined,
     model,
     ...(effort ? { effort } : {}),
-    ...(kind ? { kind } : {}),
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
+    ...(pair.kind ? { kind: pair.kind } : {}),
+    ...(pair.contextWindow !== undefined ? { contextWindow: pair.contextWindow } : {}),
   };
 }
 
@@ -647,12 +707,14 @@ export class RuntimeSettings {
           const value = saved[field];
           if (typeof value === "string" && value) this[role][field] = value;
         }
+        this[role].api_key_cleared = saved.api_key_cleared === true;
       }
       const savedSubagent = store.readSubagent();
       for (const field of ROLE_FIELDS) {
         const value = savedSubagent[field];
         if (typeof value === "string" && value) this.subagent[field] = value;
       }
+      this.subagent.api_key_cleared = savedSubagent.api_key_cleared === true;
     }
   }
 
@@ -697,13 +759,21 @@ export class RuntimeSettings {
    * was written by a newer release and is read-only for this one.
    */
   applyInMemory(data: unknown): void {
+    const next = this.patchedRoles(data);
+    this.senior = next.senior;
+    this.junior = next.junior;
+  }
+
+  private patchedRoles(data: unknown): RuntimeSettingsSnapshot {
+    const senior = { ...this.senior };
+    const junior = { ...this.junior };
     if (isRecord(data)) {
-      for (const role of ["senior", "junior"] as const) {
+      for (const [role, target] of [["senior", senior], ["junior", junior]] as const) {
         const patch = data[role];
-        if (!isRecord(patch)) continue;
-        this.applyRoleFields(this[role], patch);
+        if (isRecord(patch)) this.applyRoleFields(target, patch);
       }
     }
+    return { senior, junior };
   }
 
   /** Validate the helper patch without mutating any in-memory route. */
@@ -719,6 +789,16 @@ export class RuntimeSettings {
   }
 
   private applyRoleFields(target: RuntimeRoleSettings, patch: Record<string, unknown>): void {
+    const oldBase = target.base_url;
+    const baseTouched = typeof patch.base_url === "string";
+    const typedKey = typeof patch.api_key === "string" && patch.api_key.trim() !== "";
+    const clearTouched = patch.clear_api_key !== undefined && patch.clear_api_key !== null;
+    if (clearTouched && typeof patch.clear_api_key !== "boolean") {
+      throw new Error("clear_api_key must be a boolean");
+    }
+    if (patch.clear_api_key === true && typedKey) {
+      throw new Error("api_key and clear_api_key cannot be used together");
+    }
     for (const field of ROLE_FIELDS) {
       const value = patch[field];
       if (value === undefined || value === null) continue;
@@ -735,21 +815,52 @@ export class RuntimeSettings {
         target.effort = effort ?? "";
         continue;
       }
-      target[field] = String(value);
+      // A blank form value means "unchanged". Clearance is an explicit action.
+      if (field === "api_key" && String(value) === "") continue;
+      target[field] = field === "base_url" ? String(value).trim() : String(value);
+    }
+    if (patch.clear_api_key === true) {
+      target.api_key = "";
+      target.api_key_cleared = true;
+    } else if (typedKey) {
+      target.api_key_cleared = false;
+    }
+    if (!baseTouched && !typedKey && patch.clear_api_key !== true) return;
+    const base = target.base_url
+      ? normalizeEndpointBaseUrl(target.base_url, "role base URL")
+      : "";
+    if (target.api_key && !base) {
+      throw new Error("role API key has no base URL; set the base URL or explicitly clear the API key");
+    }
+    if (base) target.base_url = base;
+    if (baseTouched && target.api_key && !typedKey && patch.clear_api_key !== true) {
+      if (!oldBase || !sameHttpOrigin(oldBase, base)) {
+        throw new Error(
+          "a role base URL change requires a replacement API key or explicit clear_api_key; " +
+            "the existing credential is bound to its previous origin",
+        );
+      }
+    }
+    if (typedKey && !base) {
+      throw new Error("role API key has no base URL; set the base URL or explicitly clear the API key");
     }
   }
 
   /** Patch role fields; invalid providers are rejected; persists when backed. */
   update(data: unknown): PublicRuntimeSettings {
-    this.applyInMemory(data);
-    this.store?.write(this.snapshot());
+    const next = this.patchedRoles(data);
+    this.store?.write(next);
+    this.senior = next.senior;
+    this.junior = next.junior;
     return this.public();
   }
 
   /** Patch the dedicated helper route and persist it with the roles. */
   updateSubagent(data: unknown): PublicRuntimeSubagentSettings {
-    this.applySubagentInMemory(data);
-    this.store?.write(this.snapshot(), undefined, undefined, this.snapshotSubagent());
+    const next = { ...this.subagent };
+    if (isRecord(data)) this.applyRoleFields(next, data);
+    this.store?.write(this.snapshot(), undefined, undefined, next);
+    this.subagent = next;
     return this.publicSubagent();
   }
 
@@ -769,8 +880,16 @@ export class RuntimeSettings {
         if (role === "senior") cfg.seniorModel = rs.model;
         else cfg.juniorModel = rs.model;
       }
-      if (rs.api_key) cfg.apiKey = rs.api_key;
-      if (rs.base_url) cfg.baseUrl = rs.base_url;
+      if (rs.base_url || rs.api_key) {
+        const pair = resolveCredentialPair(
+          { baseUrl: rs.base_url, apiKey: rs.api_key },
+          { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey },
+          `${role} role`,
+          rs.api_key_cleared === true,
+        );
+        cfg.baseUrl = pair.baseUrl;
+        cfg.apiKey = pair.apiKey;
+      }
       if (allowProvider && rs.provider) cfg.provider = rs.provider;
     }
     return cfg;

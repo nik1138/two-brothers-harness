@@ -159,6 +159,7 @@
  *   callback is fail-soft (one warning in `result.warnings`).
  */
 import { maxTokensForRole, thinkingBudgetForRole, type Config } from "./config.ts";
+import { resolveCredentialPair } from "./credential_origin.ts";
 import { SharedContext, type ChatMessage } from "./context.ts";
 import {
   compactContext,
@@ -1026,9 +1027,10 @@ export interface HarnessOptions {
   /**
    * Per-role resolved endpoints (Stage 18): when a role's endpoint is given,
    * that role's provider is built from its own baseUrl/apiKey/model
-   * (`providerFromEndpoint`); an endpoint with empty fields falls back per
-   * field to the shared config. Roles without an endpoint keep today's
-   * shared-config provider construction.
+   * (`providerFromEndpoint`). Empty endpoint fields inherit the shared
+   * credential pair atomically; a URL-only override may inherit a shared key
+   * only on the same origin. Roles without an endpoint keep the shared-config
+   * provider construction.
    */
   endpoints?: { senior?: RoleEndpoint; junior?: RoleEndpoint };
   /**
@@ -1615,10 +1617,10 @@ function resolveEndpointKind(
  * HTTP provider over the endpoint's own baseUrl/apiKey/model — the adapter
  * (openai-compatible/anthropic/google) comes from the endpoint's preset
  * `kind` when the connection resolved through a named preset, else from the
- * run-level config kinds (CLI/env). Empty endpoint fields fall back per
- * field to the shared `Config` — Python's `role_base_url or cfg.base_url`
- * semantics. Returns null when no endpoint is given (the caller then uses
- * the shared-config path).
+ * run-level config kinds (CLI/env). Empty endpoint fields inherit the shared
+ * credential pair atomically; a URL-only endpoint may inherit its key only on
+ * the same origin. Returns null when no endpoint is given (the caller then
+ * uses the shared-config path).
  */
 function providerFromEndpoint(
   cfg: Config,
@@ -1631,10 +1633,11 @@ function providerFromEndpoint(
   if (provider === "mock") return new MockProvider();
   if (provider === "openai") {
     const kind = resolveEndpointKind(cfg, role, endpoint);
+    const pair = resolveCredentialPair(endpoint, cfg, `${role} endpoint`, endpoint.apiKeyCleared === true);
     const config = {
       provider,
-      baseUrl: endpoint.baseUrl || cfg.baseUrl,
-      apiKey: endpoint.apiKey || cfg.apiKey,
+      baseUrl: pair.baseUrl,
+      apiKey: pair.apiKey,
       seniorModel: cfg.seniorModel,
       juniorModel: cfg.juniorModel,
       temperature: cfg.temperature,

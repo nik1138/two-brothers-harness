@@ -106,6 +106,7 @@ import {
   type ApprovalMode,
 } from "./permissions.ts";
 import { normalizeEffortValue, type EffortValue } from "./effort.ts";
+import { httpUrlOrigin, normalizeEndpointBaseUrl, sameHttpOrigin } from "./credential_origin.ts";
 import { defaultSecretBox, type SecretBox } from "./secretbox.ts";
 
 const ROLES = ["senior", "junior"] as const;
@@ -113,7 +114,10 @@ type Role = (typeof ROLES)[number];
 const ROLE_FIELDS = ["provider", "model", "base_url", "api_key", "effort"] as const;
 type RoleField = (typeof ROLE_FIELDS)[number];
 
-export type RoleSettings = Partial<Record<RoleField | "provider_ref", string>>;
+export interface RoleSettings extends Partial<Record<RoleField | "provider_ref", string>> {
+  /** Explicit operator clearance; never reattach a seed/cross-role key. */
+  api_key_cleared?: boolean;
+}
 export type SettingsSnapshot = Partial<Record<Role, RoleSettings>>;
 
 /** One options-carrying plugin selection entry (`plugins.ts` `PluginSetting`). */
@@ -137,6 +141,12 @@ export interface ProviderPreset {
   name: string;
   base_url: string;
   api_key: string;
+  /** Environment-variable name carrying the key; never the literal secret. */
+  api_key_env?: string;
+  /** Normalized origin bound to the key; empty marks unknown legacy provenance. */
+  credential_origin?: string;
+  /** Explicit operator clearance; prevents seeded environment-key reattachment. */
+  api_key_cleared?: boolean;
   /** Preset flavor; only "openai-compatible" exists today (default on read). */
   kind: string;
   /** Manual model list for the preset (model discovery is deferred; default []). */
@@ -169,6 +179,24 @@ export const PROVIDER_KIND_DEFAULT = "openai-compatible";
  * settings store and the catalog routes can never disagree.
  */
 export const PROVIDER_CATALOG_ID_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const PROVIDER_API_KEY_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+function providerApiKeyEnv(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  return PROVIDER_API_KEY_ENV_RE.test(name) ? name : undefined;
+}
+
+/** Unknown/mismatched legacy provenance stays unknown so use fails closed. */
+function storedCredentialOrigin(value: unknown, baseUrl: string, keyed: boolean): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return keyed ? "" : undefined;
+  try {
+    const origin = httpUrlOrigin(value, "preset credential origin");
+    return sameHttpOrigin(origin, baseUrl) ? origin : keyed ? "" : undefined;
+  } catch {
+    return keyed ? "" : undefined;
+  }
+}
 
 /** One usable preset context window: a positive safe integer, else unknown. */
 function providerContextWindow(value: unknown): number | undefined {
@@ -635,6 +663,7 @@ export class SettingsStore {
       }
       const ref = asNonEmptyString(data.provider_ref);
       if (ref !== undefined) entry.provider_ref = ref;
+      if (data.api_key_cleared === true) entry.api_key_cleared = true;
       out[role] = entry;
     }
     if (pending.length > 0) {
@@ -670,6 +699,7 @@ export class SettingsStore {
     }
     const ref = asNonEmptyString(data.provider_ref);
     if (ref !== undefined) entry.provider_ref = ref;
+    if (data.api_key_cleared === true) entry.api_key_cleared = true;
     if (storedKey !== undefined) entry.api_key = this.secretBox.unseal(storedKey);
     return entry;
   }
@@ -713,6 +743,9 @@ export class SettingsStore {
       models: string[];
       context_window?: number;
       catalog_id?: string;
+      api_key_env?: string;
+      credential_origin?: string;
+      api_key_cleared?: boolean;
     }> = [];
     for (const item of section) {
       if (!isRecord(item)) continue;
@@ -720,14 +753,19 @@ export class SettingsStore {
       const baseUrl = asNonEmptyString(item.base_url);
       if (name === undefined || baseUrl === undefined) continue;
       const key = item.api_key;
+      const stored = typeof key === "string" && key ? key : null;
+      const envName = providerApiKeyEnv(item.api_key_env);
       kept.push({
         name,
         base_url: baseUrl,
-        stored: typeof key === "string" && key ? key : null,
+        stored,
         kind: asNonEmptyString(item.kind) ?? PROVIDER_KIND_DEFAULT,
         models: asStringList(item.models),
         context_window: providerContextWindow(item.context_window),
         catalog_id: providerCatalogId(item.catalog_id),
+        api_key_env: envName,
+        credential_origin: storedCredentialOrigin(item.credential_origin, baseUrl, Boolean(stored || envName)),
+        api_key_cleared: item.api_key_cleared === true,
       });
     }
     const unsealed = unsealMany(
@@ -742,6 +780,9 @@ export class SettingsStore {
       models: [...k.models],
       ...(k.context_window !== undefined ? { context_window: k.context_window } : {}),
       ...(k.catalog_id !== undefined ? { catalog_id: k.catalog_id } : {}),
+      ...(k.api_key_env !== undefined ? { api_key_env: k.api_key_env } : {}),
+      ...(k.credential_origin !== undefined ? { credential_origin: k.credential_origin } : {}),
+      ...(k.api_key_cleared === true ? { api_key_cleared: true } : {}),
     }));
   }
 
@@ -899,11 +940,51 @@ export class SettingsStore {
     }
     const pinned = envPinnedPairs();
     const pending: Array<{ holder: Record<string, unknown> }> = [];
+    const validateConnectionEntry = (
+      entry: Record<string, unknown>,
+      previous: unknown,
+      label: string,
+    ): void => {
+      const baseUrl = asNonEmptyString(entry.base_url);
+      const apiKey = asNonEmptyString(entry.api_key);
+      if (entry.api_key_cleared === true && apiKey !== undefined) {
+        throw new Error(`${label} API key and explicit key clearance are mutually exclusive`);
+      }
+      const normalizedBase = baseUrl !== undefined
+        ? normalizeEndpointBaseUrl(baseUrl, `${label} base URL`)
+        : undefined;
+      if (normalizedBase !== undefined) entry.base_url = normalizedBase;
+      if (
+        apiKey !== undefined &&
+        normalizedBase !== undefined &&
+        isRecord(previous) &&
+        asNonEmptyString(previous.api_key) !== undefined
+      ) {
+        let movedOrigin = false;
+        try {
+          movedOrigin = !sameHttpOrigin(
+            asNonEmptyString(previous.base_url) ?? "",
+            normalizedBase,
+          );
+        } catch {
+          movedOrigin = true;
+        }
+        if (movedOrigin) {
+          const previousKey = this.secretBox.unseal(asNonEmptyString(previous.api_key) as string);
+          if (previousKey.trim() === apiKey.trim()) {
+            throw new Error(
+              `${label} base URL change cannot reuse the previous API key; ` +
+                "set a replacement API key or explicitly clear it",
+            );
+          }
+        }
+      }
+    };
 
     for (const role of ROLES) {
       const data = settings[role];
       if (!isRecord(data)) continue;
-      const entry: Record<string, string> = {};
+      const entry: Record<string, unknown> = {};
       for (const field of ROLE_FIELDS) {
         if (field === "effort") {
           const effort = normalizeEffortValue(data[field]);
@@ -919,6 +1000,8 @@ export class SettingsStore {
       }
       const ref = asNonEmptyString(data.provider_ref);
       if (ref !== undefined) entry.provider_ref = ref;
+      if (data.api_key_cleared === true) entry.api_key_cleared = true;
+      validateConnectionEntry(entry, raw[role], role);
       payload[role] = entry;
     }
 
@@ -928,7 +1011,7 @@ export class SettingsStore {
     // a protocol role: no env pins apply, and a corrupt/missing section reads
     // back as an absent route.
     if (subagent !== undefined) {
-      const entry: Record<string, string> = {};
+      const entry: Record<string, unknown> = {};
       if (isRecord(subagent)) {
         for (const field of ROLE_FIELDS) {
           if (field === "effort") {
@@ -945,6 +1028,8 @@ export class SettingsStore {
         }
         const ref = asNonEmptyString(subagent.provider_ref);
         if (ref !== undefined) entry.provider_ref = ref;
+        if (subagent.api_key_cleared === true) entry.api_key_cleared = true;
+        validateConnectionEntry(entry, raw.subagent, "subagent route");
       }
       payload.subagent = entry;
     }
@@ -967,12 +1052,30 @@ export class SettingsStore {
       const existing = raw.providers;
       if (Array.isArray(existing)) payload.providers = existing;
     } else {
+      const previousByName = new Map<string, Record<string, unknown>>();
+      if (Array.isArray(raw.providers)) {
+        for (const item of raw.providers) {
+          if (!isRecord(item)) continue;
+          const name = asNonEmptyString(item.name);
+          if (name !== undefined) previousByName.set(name.toLowerCase(), item);
+        }
+      }
       const presets: Array<Record<string, unknown>> = [];
       for (const item of providers) {
-        if (!isRecord(item) || !item.name || !item.base_url) continue;
+        if (!isRecord(item)) continue;
+        const name = asNonEmptyString(item.name);
+        const rawBase = asNonEmptyString(item.base_url);
+        if (name === undefined || rawBase === undefined) continue;
+        let baseUrl: string;
+        try {
+          baseUrl = normalizeEndpointBaseUrl(rawBase, `preset "${name}" base URL`);
+        } catch (exc) {
+          if ((typeof item.api_key === "string" && item.api_key) || item.api_key_env) throw exc;
+          continue;
+        }
         const preset: Record<string, unknown> = {
-          name: String(item.name),
-          base_url: String(item.base_url),
+          name,
+          base_url: baseUrl,
           api_key: "",
           kind: asNonEmptyString(item.kind) ?? PROVIDER_KIND_DEFAULT,
           models: asStringList(item.models),
@@ -986,8 +1089,70 @@ export class SettingsStore {
         // keeps resolving model-declared efforts.
         const catalogId = providerCatalogId(item.catalog_id);
         if (catalogId !== undefined) preset.catalog_id = catalogId;
-        const key = item.api_key;
-        if (typeof key === "string" && key) {
+        const key = typeof item.api_key === "string" ? item.api_key : "";
+        const envName = providerApiKeyEnv(item.api_key_env);
+        const cleared = item.api_key_cleared === true;
+        if (cleared && (key || envName)) {
+          throw new Error(`preset "${name}" cannot carry an API key and explicit key clearance together`);
+        }
+        const previous = previousByName.get(name.toLowerCase());
+        const previousHasCredential =
+          previous !== undefined &&
+          (Boolean(asNonEmptyString(previous.api_key)) ||
+            providerApiKeyEnv(previous.api_key_env) !== undefined ||
+            asNonEmptyString(previous.credential_origin) !== undefined);
+        if ((key || envName) && previousHasCredential && item.credential_origin === undefined) {
+          let previousOrigin: string | undefined;
+          try {
+            previousOrigin = httpUrlOrigin(
+              asNonEmptyString(previous?.base_url) ?? "",
+              `preset "${name}" previous base URL`,
+            );
+          } catch {
+            // An unparseable legacy endpoint has no origin that can be proven
+            // equal; moving it requires an explicit replacement provenance.
+          }
+          if (previousOrigin !== httpUrlOrigin(baseUrl, `preset "${name}" base URL`)) {
+            throw new Error(
+              `preset "${name}" cannot move a stored credential to a different origin without ` +
+                "binding a replacement credential_origin or explicitly clearing the API key",
+            );
+          }
+        }
+        if (key || envName) {
+          let origin: string;
+          if (item.credential_origin === "") {
+            // Read from a legacy entry: preserve unknown provenance rather
+            // than blessing an old key merely because the list was re-saved.
+            origin = "";
+          } else if (item.credential_origin === undefined) {
+            // A caller supplying URL+key together is an explicit atomic pair.
+            origin = httpUrlOrigin(baseUrl, `preset "${name}" base URL`);
+          } else {
+            origin = httpUrlOrigin(String(item.credential_origin), `preset "${name}" credential origin`);
+            if (!sameHttpOrigin(origin, baseUrl)) {
+              throw new Error(`preset "${name}" credential origin does not match its base URL`);
+            }
+          }
+          preset.credential_origin = origin;
+        } else if (item.credential_origin !== undefined) {
+          // Keyless rows may retain valid provenance (for example a stored seed
+          // override before its env reference is inherited). Stale legacy
+          // provenance is dropped: there is no credential here to bind.
+          if (item.credential_origin === "") {
+            preset.credential_origin = "";
+          } else {
+            try {
+              const origin = httpUrlOrigin(String(item.credential_origin), `preset "${name}" credential origin`);
+              if (sameHttpOrigin(origin, baseUrl)) preset.credential_origin = origin;
+            } catch {
+              // Tolerant read/modify/write boundary for a keyless legacy row.
+            }
+          }
+        }
+        if (envName !== undefined) preset.api_key_env = envName;
+        if (cleared) preset.api_key_cleared = true;
+        if (key) {
           pending.push({ holder: preset });
           preset.api_key = key; // placeholder, overwritten after the batch seal
         }

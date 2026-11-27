@@ -61,8 +61,8 @@
  *   disk writes). Effective endpoint precedence per role: role env pair >
  *   shared env pair (both all-or-nothing) > named preset > role manual
  *   fields; per-role providers are built from the resolved endpoints (Stage
- *   18 — python per-role parity), with the shared config as the per-field
- *   fallback. A dangling `provider_ref` warns and falls back to the role's
+ *   18 — python per-role parity), with the shared config as an atomic
+ *   credential-pair fallback. A dangling `provider_ref` warns and falls back to the role's
  *   manual fields (tolerant boundary, never fails the run).
  * - Provider presets carry an additive `kind` (default "openai-compatible")
  *   and a manual `models` list; key material is never echoed back. The
@@ -350,6 +350,12 @@ import {
   presetById,
   type Preset,
 } from "./presets.ts";
+import {
+  assertCompleteCredentialPair,
+  httpUrlOrigin,
+  normalizeEndpointBaseUrl,
+  sameHttpOrigin,
+} from "./credential_origin.ts";
 import {
   emptyUsage,
   isProviderKind,
@@ -737,22 +743,26 @@ function applyEnvOverrides(settings: RuntimeSettings, persist = true): void {
   if (provider === "openai" || provider === "mock") {
     for (const role of ROLES) (patch[role] ??= {}).provider = provider;
   }
-  for (const [envName, field] of [
-    ["TWO_BROTHERS_BASE_URL", "base_url"],
-    ["TWO_BROTHERS_API_KEY", "api_key"],
-  ] as const) {
-    const raw = process.env[envName];
-    if (raw) for (const role of ROLES) (patch[role] ??= {})[field] = raw;
+  const sharedBase = process.env.TWO_BROTHERS_BASE_URL ?? "";
+  const sharedKey = process.env.TWO_BROTHERS_API_KEY ?? "";
+  if (sharedBase || sharedKey) {
+    assertCompleteCredentialPair(sharedBase, sharedKey, "shared environment");
+    for (const role of ROLES) {
+      (patch[role] ??= {}).base_url = sharedBase;
+      (patch[role] ??= {}).api_key = sharedKey;
+    }
   }
-  // Stage 18 per-role env pairs (the new CLI flags' env equivalents).
+  // Stage 18 per-role env pairs (the new CLI flags' env equivalents). Validate
+  // and apply each URL/key pair together; never let a URL-only env overlay
+  // inherit a persisted key from another origin.
   for (const role of ROLES) {
     const prefix = role === "senior" ? "TWO_BROTHERS_SENIOR" : "TWO_BROTHERS_JUNIOR";
-    for (const [envName, field] of [
-      [`${prefix}_BASE_URL`, "base_url"],
-      [`${prefix}_API_KEY`, "api_key"],
-    ] as const) {
-      const raw = process.env[envName];
-      if (raw) (patch[role] ??= {})[field] = raw;
+    const baseUrl = process.env[`${prefix}_BASE_URL`] ?? "";
+    const apiKey = process.env[`${prefix}_API_KEY`] ?? "";
+    if (baseUrl || apiKey) {
+      assertCompleteCredentialPair(baseUrl, apiKey, `${role} environment`);
+      (patch[role] ??= {}).base_url = baseUrl;
+      (patch[role] ??= {}).api_key = apiKey;
     }
   }
   const seniorModel = process.env.TWO_BROTHERS_SENIOR_MODEL;
@@ -809,10 +819,16 @@ function publicProvider(preset: {
  * without the value ever leaving the server.
  */
 function publicPreset(preset: Preset): ReturnType<typeof publicProvider> {
+  let apiKey = "";
+  try {
+    apiKey = presetApiKey(preset);
+  } catch {
+    // Legacy/unknown provenance remains listed but unusable and masked.
+  }
   return publicProvider({
     name: preset.name,
     base_url: preset.base_url,
-    api_key: presetApiKey(preset),
+    api_key: apiKey,
     kind: preset.kind,
     models: preset.models,
     context_window: preset.context_window,
@@ -1517,8 +1533,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     // per-role endpoints to the harness. Connection fields gap-fill across
     // roles inside the resolver (Python's shared-config fallback), so a role
     // without its own resolved URL inherits the other role's; provider and
-    // model are never borrowed across roles. The shared cfg fields remain
-    // only as the per-field fallback inside the harness/validation.
+    // model are never borrowed across roles. The shared cfg credential pair
+    // remains only as an atomic, same-origin fallback inside the harness.
     // Presets are the seeded table with stored presets layered on top; each
     // key is resolved through `presetApiKey` so an env-backed seed works.
     const presets = resolvablePresets();
@@ -1786,39 +1802,42 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     }
   }
 
-  /**
-   * The seeded preset table with the stored presets layered on top: a stored
-   * preset whose name matches a seed replaces it (user edits win), a stored
-   * preset with no key of its own keeps the seed's `api_key_env` so editing a
-   * seed's models does not silently drop its env-backed key.
-   */
+  /** The seeded table with provenance-safe stored overrides layered on top. */
   function mergedPresets(): Preset[] {
-    return mergeSeedPresets(state.settingsStore.readProviders()).map((preset) => {
-      if (preset.api_key || preset.api_key_env) return preset;
-      const seed = presetById(preset.name);
-      return seed?.api_key_env ? { ...preset, api_key_env: seed.api_key_env } : preset;
-    });
+    return mergeSeedPresets(state.settingsStore.readProviders());
   }
 
-  /** Merged presets with each key resolved for the endpoint resolver. */
+  /** Resolve only referenced presets; an unused legacy row cannot poison a run. */
   function resolvablePresets(): Array<{
     name: string;
     base_url: string;
     api_key: string;
+    credential_origin?: string;
+    api_key_cleared?: boolean;
     kind: string;
     context_window?: number;
   }> {
-    return mergedPresets().map((preset) => ({
-      name: preset.name,
-      base_url: preset.base_url,
-      api_key: presetApiKey(preset),
-      kind: preset.kind,
-      ...(typeof preset.context_window === "number" &&
-      Number.isSafeInteger(preset.context_window) &&
-      preset.context_window > 0
-        ? { context_window: preset.context_window }
-        : {}),
-    }));
+    const snapshot = state.settings.snapshot();
+    const refs = new Set(
+      [snapshot.senior?.provider_ref, snapshot.junior?.provider_ref, state.settings.snapshotSubagent().provider_ref]
+        .map((ref) => ref?.trim().toLowerCase() ?? "")
+        .filter(Boolean),
+    );
+    return mergedPresets()
+      .filter((preset) => refs.has(preset.name.toLowerCase()))
+      .map((preset) => ({
+        name: preset.name,
+        base_url: preset.base_url,
+        api_key: presetApiKey(preset),
+        ...(preset.credential_origin !== undefined ? { credential_origin: preset.credential_origin } : {}),
+        ...(preset.api_key_cleared === true ? { api_key_cleared: true } : {}),
+        kind: preset.kind,
+        ...(typeof preset.context_window === "number" &&
+        Number.isSafeInteger(preset.context_window) &&
+        preset.context_window > 0
+          ? { context_window: preset.context_window }
+          : {}),
+      }));
   }
 
   /**
@@ -3760,6 +3779,12 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       if (!name || !baseUrl) {
         throw new HttpError(400, "name and base_url must not be empty");
       }
+      let normalizedBase: string;
+      try {
+        normalizedBase = normalizeEndpointBaseUrl(baseUrl, "preset base URL");
+      } catch (exc) {
+        throw new HttpError(400, errorDetail(exc));
+      }
       const apiKey = optionalString(body, "api_key");
       const kind = optionalString(body, "kind") ?? PROVIDER_KIND_DEFAULT;
       const models = cleanModelList(body.models);
@@ -3773,7 +3798,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       }
       presets.push({
         name,
-        base_url: baseUrl,
+        base_url: normalizedBase,
         api_key: apiKey ?? "",
         kind,
         models,
@@ -3796,9 +3821,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       if (index === -1) {
         // A seed is a read-only default: editing one materializes a stored
         // override from the seed, so later reads merge it back in place. The
-        // seed's literal key is empty; an env-backed seed keeps working
-        // because `mergedPresets` re-attaches its `api_key_env` while the
-        // stored override carries no key of its own.
+        // seed's literal key is empty; provenance-safe merging re-attaches an
+        // env-backed seed key only while the override stays on the seed origin.
         const seed = mergedPresets().find(
           (p) => p.name.toLowerCase() === ctx.params.name.toLowerCase(),
         );
@@ -3807,6 +3831,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           name: seed.name,
           base_url: seed.base_url,
           api_key: seed.api_key,
+          ...(seed.credential_origin !== undefined ? { credential_origin: seed.credential_origin } : {}),
+          ...(seed.api_key_cleared === true ? { api_key_cleared: true } : {}),
           kind: seed.kind,
           models: [...seed.models],
           ...(typeof seed.context_window === "number" && seed.context_window > 0
@@ -3818,17 +3844,56 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         });
         index = presets.length - 1;
       }
+      const clearApiKey = body.clear_api_key;
+      if (clearApiKey !== undefined && typeof clearApiKey !== "boolean") throw invalidBody();
+      const apiKey = optionalString(body, "api_key");
+      const replacementKey = apiKey && apiKey.trim() ? apiKey : undefined;
+      if (clearApiKey === true && replacementKey !== undefined) {
+        throw new HttpError(400, "api_key and clear_api_key are mutually exclusive");
+      }
+      const previous = presets[index];
+      let nextBase: string | undefined;
       if ("base_url" in body && body.base_url !== undefined && body.base_url !== null) {
         if (typeof body.base_url !== "string") throw invalidBody();
-        const baseUrl = body.base_url.trim();
-        if (!baseUrl) throw new HttpError(400, "base_url must not be empty");
-        presets[index].base_url = baseUrl;
+        const rawBase = body.base_url.trim();
+        if (!rawBase) throw new HttpError(400, "base_url must not be empty");
+        try {
+          nextBase = normalizeEndpointBaseUrl(rawBase, "preset base URL");
+        } catch (exc) {
+          throw new HttpError(400, errorDetail(exc));
+        }
       }
-      const apiKey = optionalString(body, "api_key");
-      if (apiKey) {
-        // omitted or empty keeps the stored key — responses never echo key
-        // material, so the form cannot resend it
-        presets[index].api_key = apiKey;
+      let originChanged = false;
+      if (nextBase !== undefined) {
+        try {
+          originChanged = !sameHttpOrigin(nextBase, previous.base_url);
+        } catch {
+          // A malformed legacy URL has no provable shared origin. Treat the
+          // edit as a move so its old key is cleared unless replaced atomically.
+          originChanged = true;
+        }
+      }
+      if (nextBase !== undefined) presets[index].base_url = nextBase;
+      if (clearApiKey === true || (originChanged && replacementKey === undefined)) {
+        // A URL change without a replacement key is an explicit no-auth choice,
+        // not permission to reuse a literal or seeded environment credential.
+        presets[index].api_key = "";
+        delete presets[index].api_key_env;
+        presets[index].credential_origin = "";
+        presets[index].api_key_cleared = true;
+      } else if (replacementKey !== undefined) {
+        // A replacement key is a new atomic pair bound to the resulting URL.
+        presets[index].api_key = replacementKey;
+        delete presets[index].api_key_env;
+        try {
+          presets[index].credential_origin = httpUrlOrigin(
+            presets[index].base_url,
+            "preset base URL",
+          );
+        } catch (exc) {
+          throw new HttpError(400, errorDetail(exc));
+        }
+        delete presets[index].api_key_cleared;
       }
       if ("kind" in body && body.kind !== undefined && body.kind !== null) {
         if (typeof body.kind !== "string") throw invalidBody();
@@ -3930,10 +3995,13 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     fallback: { baseUrl: string; kind: string },
   ): { baseUrl: string; kind: string; typedApiKey: string | undefined } {
     const draftBaseUrl = optionalString(body, "base_url");
-    const baseUrl = (draftBaseUrl ?? fallback.baseUrl).trim();
-    if (!baseUrl) throw new HttpError(400, "base_url must not be empty");
-    if (!/^https?:\/\//i.test(baseUrl)) {
-      throw new HttpError(400, "base_url must start with http:// or https://");
+    const rawBaseUrl = (draftBaseUrl ?? fallback.baseUrl).trim();
+    if (!rawBaseUrl) throw new HttpError(400, "base_url must not be empty");
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeEndpointBaseUrl(rawBaseUrl, "base_url");
+    } catch (exc) {
+      throw new HttpError(400, errorDetail(exc));
     }
     const draftKind = optionalString(body, "kind");
     const kind = (draftKind ?? "").trim() || fallback.kind || PROVIDER_KIND_DEFAULT;
@@ -4008,24 +4076,29 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         kind: preset.kind,
       });
       // Secret handling: a typed key is an explicit one-shot override that may
-      // point anywhere; the preset's stored/env-backed key is only attached when
-      // the probed endpoint IS that preset's own endpoint (trimmed, trailing
-      // slashes ignored). A different endpoint with a saved secret and no typed
-      // key is refused before any request — the secret must never be sent
-      // elsewhere. Keyless presets (local endpoints) still probe their draft
-      // URL unauthenticated. Either way the key never leaves as a value,
-      // `listModels` only puts it in a request header, and neither this response
-      // nor an error message echoes it.
-      const storedApiKey = presetApiKey(preset);
-      const sameEndpoint =
-        baseUrl.replace(/\/+$/, "") === preset.base_url.trim().replace(/\/+$/, "");
-      if (!typedApiKey && !sameEndpoint && storedApiKey) {
+      // point anywhere; the preset's stored/env-backed key is attached only on
+      // the preset's exact origin (paths and trailing slashes do not change an
+      // origin). A different origin with a saved secret and no typed key is
+      // refused before any request. Keyless presets (local endpoints) still
+      // probe their draft URL unauthenticated. The key is never echoed or
+      // persisted, and neither this response nor an error message includes it.
+      let storedApiKey = "";
+      let sameOrigin = false;
+      if (!typedApiKey) {
+        try {
+          sameOrigin = sameHttpOrigin(baseUrl, preset.base_url);
+          storedApiKey = presetApiKey(preset);
+        } catch (exc) {
+          throw new HttpError(400, errorDetail(exc));
+        }
+      }
+      if (!typedApiKey && !sameOrigin && storedApiKey) {
         throw new HttpError(
           400,
-          "a typed API key is required when probing a different base URL",
+          "a typed API key is required when probing a different endpoint origin",
         );
       }
-      const probeKey = typedApiKey ? typedApiKey : sameEndpoint ? storedApiKey : "";
+      const probeKey = typedApiKey ? typedApiKey : sameOrigin ? storedApiKey : "";
       const models = await probeModelList(baseUrl, probeKey || undefined, kind);
       // Empty is a valid answer (`models: []`); the client must not erase a
       // catalog on it. `base_url`/`kind` are additive echoes so a client can
