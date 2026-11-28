@@ -824,7 +824,7 @@ export class RuntimeSettings {
         continue;
       }
       // A blank form value means "unchanged". Clearance is an explicit action.
-      if (field === "api_key" && String(value) === "") continue;
+      if (field === "api_key" && typeof value === "string" && value.trim() === "") continue;
       target[field] = field === "base_url" ? String(value).trim() : String(value);
     }
     if (patch.clear_api_key === true) {
