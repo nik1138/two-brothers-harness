@@ -75,11 +75,10 @@ export interface HarnessResultSummary {
    */
   autoRoute?: { route: "solo" | "consult" | "work"; reason: string; downgradedFrom?: "work" };
   /**
-   * Additive: present only when the run's final review fell back to sanitize +
-   * defaults instead of a usable verdict (mirrors `HarnessResult.reviewDegraded`,
-   * so a clean run's `result` record keeps its pre-feature key set).
+   * Present only when a cancelled run's last review was degraded. Completed
+   * runs require a clean final acceptance; terminal non-acceptance fails.
    */
-  reviewDegraded?: boolean;
+  reviewDegraded?: true;
 }
 
 export interface RunStatusStreamEvent {

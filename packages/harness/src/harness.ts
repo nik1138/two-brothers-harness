@@ -122,7 +122,8 @@
  *   convention) and the request resends the conversation OpenAI-style: the
  *   bad reply as an assistant turn, the repair instruction as a user turn.
  *   A still-bad reply falls back to the tolerant pipeline (sanitize +
- *   defaults + one warning) — the tolerant boundary never throws. Each
+ *   defaults + one warning); a degraded review is forced to `revise`, and
+ *   terminal non-acceptance fails before a decision. Each
  *   role's kind-specific reply formatting also places one tiny fenced,
  *   strict-valid payload example per structured kind on the request's
  *   transcript user turn (never into `shared/prompts.json` and never into the
@@ -405,7 +406,13 @@ export function sanitizePayload(
     data.artifacts = asList(data.artifacts);
     data.confidence = asConfidence(data.confidence);
   } else if (kind === "review") {
-    if (!["accept", "revise", "reject"].includes(String(data.verdict))) data.verdict = "accept";
+    if (
+      data.verdict !== "accept" &&
+      data.verdict !== "revise" &&
+      data.verdict !== "reject"
+    ) {
+      data.verdict = "revise";
+    }
     if (data.notes === undefined) data.notes = "";
     data.points = asList(data.points);
   } else if (kind === "decision") {
@@ -1342,16 +1349,11 @@ export interface HarnessResult {
    */
   autoRoute?: AutoRouteInfo;
   /**
-   * Additive: present only when the run's LAST review was degraded — its reply
-   * never produced a usable verdict, so the tolerant boundary fell back to
-   * sanitize + defaults and the run continued with the tolerant boundary's
-   * default verdict (`accept` when nothing usable survives; a `verdict` the
-   * reply did emit can survive sanitize, e.g. `revise`). The
-   * existing `unstructured model reply for review` warning still records the
-   * degradation; this field is the machine-readable half of it. A degraded
-   * review followed by a clean revised review that completes the run leaves it
-   * absent, and a clean run's result shape is byte-identical to before the
-   * field existed.
+   * Additive: present only when the run's LAST review was degraded and the run
+   * returned without a clean acceptance (for example, an operator cancelled
+   * the revision cycle). A degraded review is forced to `revise`; exhaustion of
+   * the revision budget fails the run before a decision. The existing
+   * `unstructured model reply for review` warning still records the degradation.
    */
   reviewDegraded?: boolean;
 }
@@ -5213,19 +5215,14 @@ export class TwoBrothersHarness {
             : "Review grounded in the senior's own workspace checks.";
       payload.notes = `${String(payload.notes ?? "")} ${grounding}`.trim();
     }
-    const verdict = String(payload.verdict ?? "accept");
-    // The degradation the reviewer's reply fell into: strict parse plus the one
-    // repair re-ask both failed, so sanitize + defaults produced this verdict —
-    // `accept` only when nothing usable survived (a `verdict` the reply did emit
-    // can survive sanitize, e.g. `revise`).
-    // Recorded on the run state (the LAST review wins — a later clean review
-    // clears it) and surfaced as one additive live event, emitted before this
-    // review's envelope (the `auto_route` ordering). The existing
-    // "unstructured model reply for review" warning still fires once; this
-    // signal is what machine consumers can see without reading warnings.
+    // A degraded review must never inherit sanitize's accepting default.
     state.reviewDegraded = this.lastReplyDegraded;
-    if (this.lastReplyDegraded) {
-      this.emitRuntime({ type: "review_degraded", round: state.rounds, verdict });
+    if (state.reviewDegraded) payload.verdict = "revise";
+    const verdict = String(payload.verdict ?? "revise");
+    // Recorded on the run state (the LAST review wins — a later clean review
+    // clears it) and surfaced before this review's envelope.
+    if (state.reviewDegraded) {
+      this.emitRuntime({ type: "review_degraded", round: state.rounds, verdict: "revise" });
     }
     this.append(state, "senior", "junior", "review", payload);
     state.lastVerdict = verdict;
@@ -5257,16 +5254,13 @@ export class TwoBrothersHarness {
     return "END";
   }
 
-  /**
-   * A revise verdict at max_rounds ends the loop: rounds counts completed
-   * revise iterations, so a route to "revise" happens only while
-   * rounds < max_rounds; senior_decide sees the final verdict.
-   */
+  /** Only an accepted review may proceed to the final decision. */
   private routeReview(state: CooperationState): NodeResult {
-    if (state.lastVerdict !== "accept" && state.rounds < state.maxRounds) {
-      return "junior_revise";
-    }
-    return "senior_decide";
+    if (state.lastVerdict === "accept") return "senior_decide";
+    if (state.rounds < state.maxRounds) return "junior_revise";
+    throw new Error(
+      `review did not accept after revision budget exhausted (verdict: ${state.lastVerdict})`,
+    );
   }
 
   private readonly nodes: Record<NodeName, (state: CooperationState) => Promise<NodeResult>> = {

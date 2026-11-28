@@ -108,9 +108,9 @@ test("lists are coerced", () => {
   assert.deepEqual(out.asks, []);
 });
 
-test("bad review verdict becomes accept", () => {
+test("bad review verdict becomes revise", () => {
   const out = sanitizePayload("review", { verdict: "whatever" }, "t");
-  assert.equal(out.verdict, "accept");
+  assert.equal(out.verdict, "revise");
 });
 
 test("unknown keys are dropped", () => {

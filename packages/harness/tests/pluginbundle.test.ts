@@ -38,7 +38,7 @@ import {
   mergeBundleSkills,
   type LoadedPluginBundle,
 } from "../src/pluginbundle.ts";
-import type { Provider } from "../src/provider.ts";
+import { MockProvider } from "../src/provider.ts";
 import type { ChatMessage } from "../src/context.ts";
 import { createServer } from "../src/server.ts";
 import { discoverSkills, renderSkillsSection } from "../src/skills.ts";
@@ -566,12 +566,15 @@ test("bundle skill scope is honored in the rendered skills section", () => {
 });
 
 /** Minimal scripted provider: one consult reply requesting a bundle skill. */
-class SkillAskingProvider implements Provider {
+class SkillAskingProvider extends MockProvider {
   private readonly marker: string;
   constructor(marker: string) {
+    super();
     this.marker = marker;
   }
-  async chat(): Promise<string> {
+  override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+    if (responseKind !== "consult") return super.chat(messages, responseKind);
+    await super.chat(messages, responseKind);
     return (
       JSON.stringify({
         task: "t",
