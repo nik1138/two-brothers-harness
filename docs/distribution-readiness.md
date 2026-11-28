@@ -45,43 +45,55 @@ operator-controlled data policy, not automatic injection prevention.
 Updated 2026-11-28. The independently reviewed trust-boundary, fail-safe,
 whole-run budget, equal-budget benchmark, asymmetric onboarding and executable
 acceptance work is integrated in the isolated `integrate-reviewed-lanes`
-worktree. The completed code-gate baseline is `9dde113`; the CLI reference docs
-remediation `ce5d1dc` was independently accepted and merged as `ec50b112`.
-The integration has no release side effects: nothing is pushed, tagged or
-published.
+worktree at final candidate `85a6e2f`. Post-audit remediations include the
+absolute acceptance `taskkill` path (`687eb9d`), integrated threat-model tests
+(`255c05e`, merged at `717c516`), whitespace-only credential-patch handling
+(`e878ac3`, merged at `85a6e2f`), CLI reference corrections (`ce5d1dc`, merged
+as `ec50b112`), and keyless-local onboarding corrections (`b0be162`,
+`a4a8caa`). The integration has no release side effects: nothing is pushed,
+tagged or published.
 
 | Priority | Concern | Lane state | Evidence |
 |---|---|---|---|
-| P0 | Shared-context data and tool trust boundaries | integrated; threat-model tests pending | independent review ACCEPT-WITH-NOTES; covered by the `9dde113` baseline below |
-| P0 | Tool mutation authorization (boundary-scoped approvals) | integrated | independent review ACCEPT-WITH-NOTES; `9dde113` baseline |
-| P1 | Credential origin binding | integrated | independent review ACCEPT-WITH-NOTES; `9dde113` baseline |
-| P1 | Helper-subagent context preflight | integrated | independent review ACCEPT; `9dde113` baseline |
-| P1 | Whole-run cross-role budget | integrated | independent review ACCEPT-WITH-NOTES; `9dde113` baseline |
-| P0 | Fail-safe review and explicit terminal failure | integrated | independent review ACCEPT-WITH-NOTES; `9dde113` baseline |
-| P0 | Executable acceptance and observable surfaces | integrated; final-audit follow-ups pending | independent review ACCEPT at `835dd18`; `9dde113` baseline |
-| P0 | Equal-budget blind benchmark harness | integrated | independent review ACCEPT at `3385dfa`; integration fixtures reconciled in `c71cd0e`; `9dde113` baseline |
-| P1 | Reproducible asymmetric onboarding | integrated; credential-clearance docs corrected here | independent review ACCEPT at `850a3a0`; `clidocs` 10/10 on accepted docs remediation `ce5d1dc` |
+| P0 | Shared-context data and tool trust boundaries | integrated; threat-model tests complete | independent review ACCEPT-WITH-NOTES; integrated tests ACCEPT at `255c05e`; final candidate gate below |
+| P0 | Tool mutation authorization (boundary-scoped approvals) | integrated | independent review ACCEPT-WITH-NOTES; final candidate gate below |
+| P1 | Credential origin binding | integrated; blank API-key patches fixed | independent review ACCEPT-WITH-NOTES; whitespace fix ACCEPT at `e878ac3` |
+| P1 | Helper-subagent context preflight | integrated | independent review ACCEPT; final candidate gate below |
+| P1 | Whole-run cross-role budget | integrated | independent review ACCEPT-WITH-NOTES; final candidate gate below |
+| P0 | Fail-safe review and explicit terminal failure | integrated | independent review ACCEPT-WITH-NOTES; final candidate gate below |
+| P0 | Executable acceptance and observable surfaces | integrated; taskkill and docs remediations complete | independent review ACCEPT at `835dd18`; taskkill ACCEPT at `687eb9d`; `clidocs` 10/10 |
+| P0 | Equal-budget blind benchmark harness | integrated; real-model value unproven | independent review ACCEPT at `3385dfa`; fixtures reconciled in `c71cd0e`; final candidate gate below |
+| P1 | Reproducible asymmetric onboarding | integrated; credential-clearance docs corrected | independent review ACCEPT at `850a3a0`; docs ACCEPT at `b0be162` and `a4a8caa`; `clidocs` 10/10 |
 
-**Completed gate baseline (`9dde113`, before the docs remediation):**
+**Final candidate gate (`85a6e2f`):**
 
-- Windows package `npm test`: 3037 total / 3024 pass / 0 fail / 13 skip;
-  `npm run test:spawn`: 3037 total / 3024 pass / 0 fail / 13 skip.
-- Build and package/reference selftests passed.
-- Reference tests: 35/35. Web tests: 780/780.
+- Windows package `npm test`: 3046 total / 3033 pass / 0 fail / 13 skip;
+  `npm run test:spawn`: 3046 total / 3033 pass / 0 fail / 13 skip.
+- Typecheck, build, package selftest and reference selftest passed.
+- Reference tests: 35/35. Web tests: 780/780. Web build passed.
 - Hermetic CLI E2E: 19/19. Loopback fault injection: 7/7. Offline smoke: PASS.
 - Independent source and dist CLI E2E: 19/19 each. Pack, dependency and
-  tarball smoke: 7/7.
+  tarball smoke checks passed; tarball smoke: 7/7.
 - Browser E2E: 44 pass / 0 fail / 1 expected real skip; freshness: 14/14;
   registry: 6/6.
-- WSL package tests: 3037 total / 3034 pass / 0 fail / 3 Windows-only skips.
-  WSL reference tests: 35/35.
+- WSL package tests: 3046 total / 3043 pass / 0 fail / 3 Windows-only skips.
+  WSL reference tests: 35/35. The explicit acceptance suite passed all three
+  POSIX process-cleanup cases (26 total / 25 pass / 0 fail / 1 Windows-only
+  skip).
 
-The CLI reference docs remediation `ce5d1dc` was independently accepted with
-`clidocs` 10/10 and merged as `ec50b112`. These results are baseline evidence,
-not a final post-remediation gate. Final-audit remediations for the absolute
-acceptance `taskkill` path and integrated trust-boundary tests are still
-pending. The full gate will be rerun after both merge; the post-remediation
-tree is not final, and no publish-readiness claim is made.
+The main Windows run used Node `v24.22.1`; the independent CLI lane reported
+`v24.13.0`. WSL used the installed `Ubuntu-24.04` distro with Node `v24.16.0`
+because no distro named `Ubuntu` is installed. Its pre-existing
+`package-lock.json` peer-field drift remained unchanged with SHA-256
+`9b21b279ddd4606246aae74defb359806d54b6b3d2a263c061c4a0b3b7e51c53`.
+`attw` warned only about ignored Node 10/CJS profiles; ESM and bundler profiles
+passed. The web build emitted a non-fatal chunk-size warning.
+
+All post-audit code remediations are included in this candidate. The CLI
+reference corrections `ce5d1dc` were independently accepted with `clidocs`
+10/10 and merged as `ec50b112`. These results establish executable safety and
+benchmark infrastructure, not real-model marginal cooperation value or publish
+approval. No publish-readiness claim is made.
 
 **Still open.** (1) *Marginal cooperation value is not yet demonstrated on
 real models.* LM Studio was reachable at `127.0.0.1:1234/v1/models` on
@@ -116,15 +128,14 @@ larger local model. No capable endpoint or API-key environment variables are
 currently available. Across the recorded runs there are zero valid cooperative
 runs; valid solo results do not establish cooperation, so marginal cooperation
 value remains unproven.
-(2) Executable acceptance is independently accepted and integrated; the
-absolute acceptance `taskkill` path and integrated trust-boundary tests remain
-pending before the final merged-tree gate. (3) The `--budget-max-tokens`
-and `--budget-max-cost-nano-usd` CLI flags are integrated. (4) The evidence-
-backed architectural refactor remains deferred until integration and real-
-model evidence justify one. (5) Cross-origin credential borrowing is refused,
-and same-origin inheritance remains allowed. The remaining operational
-requirement is explicit clearance for a keyless role on a different origin
-when the other role has a key; a blank field is not clearance.
+**Other residual gaps.** The evidence-backed architectural refactor remains
+deferred until integration and real-model evidence justify one. Dedicated web
+acceptance settings controls and a visible clear-key control in web Settings or
+the current TUI `/provider` form remain follow-up work; the supported CLI, env,
+API and TUI save-layer clearance paths are documented. Cross-origin credential
+borrowing remains refused, same-origin inheritance remains allowed, and a
+keyless role on a different origin requires explicit clearance when the other
+role has a key. A blank API-key field means unchanged, not clearance.
 
 ## Proposed benchmark gate
 
@@ -236,9 +247,10 @@ status. Executable acceptance is independently accepted at `835dd18` and
 integrated: argv-only execution, a 1 MiB stdin bound, fail-closed CLI/env
 configuration, bounded process-tree cleanup, exactly-once verification,
 decision withholding, and CLI/API/settings/run-record/SSE/session observability
-all carry focused tests. Dedicated web settings controls remain follow-up work;
-the core fail-safe/executable P0 is implemented, with final release gates still
-pending.
+all carry focused tests. The absolute Windows cleanup executable is resolved
+from a trusted system path rather than PATH or the current directory. Dedicated
+web settings controls remain follow-up work; the core fail-safe/executable P0
+is implemented and included in the final candidate gate recorded above.
 
 **Done when:** malformed, missing, or degraded review output cannot silently
 become acceptance; a work-mode acceptance is tied to executable verification
@@ -260,8 +272,10 @@ boundary-scoped mutation approvals, and origin-bound credentials each carry
 focused tests and independent review. Cross-origin credential borrowing is
 refused; same-origin inheritance remains allowed, and a keyless role on a
 different origin requires explicit clearance when the other role has a key.
-Integrated threat-model coverage for prompt injection through files, tool
-results, junior proposals and external MCP responses remains pending.
+Integrated threat-model tests cover prompt injection through files, tool
+results, junior proposals and external MCP responses. They pin harness-owned
+structure, provenance, authorization and acceptance outcomes; they do not claim
+that a model cannot be persuaded by injected text.
 
 **Done when:** documentation and enforcement agree on what each role and
 provider can see; sensitive-data configurations have a clear refusal or
@@ -297,16 +311,16 @@ make cooperative arms cheaper on paper than they are in practice.
 
 ### P1 — Reproduce onboarding and release evidence
 
-**Current status:** partially complete. The asymmetric onboarding walkthrough is
-independently accepted and integrated at `850a3a0`, including the shared-context
-data boundary, safe `--api-key-env` usage, valid cooperation modes and workspace
-limits. The CLI reference docs remediation `ce5d1dc` was independently accepted
-with `clidocs` 10/10 and merged as `ec50b112`. This follow-up replaces the stale
-credential-inheritance warning with the implemented cross-origin refusal and
-the supported explicit-clearance API. The completed `9dde113` gate baseline is
-recorded above; the full gate will be rerun after the absolute acceptance
-`taskkill` path and integrated trust-boundary tests merge. No wider release or
-publish-readiness claim is made.
+**Current status:** implemented for the documented asymmetric configurations
+and integrated at `85a6e2f`. The onboarding walkthrough was independently
+accepted at `850a3a0`, including the shared-context data boundary, safe
+`--api-key-env` usage, valid cooperation modes and workspace limits. CLI
+reference corrections (`ce5d1dc`, `clidocs` 10/10) and keyless-local onboarding
+corrections (`b0be162`, `a4a8caa`) are independently accepted. Cross-origin
+credential borrowing is refused, explicit clearance is documented, and a
+whitespace-only API-key patch preserves the saved key. The final candidate gate
+is recorded above. Dedicated web clear-key controls remain follow-up work; no
+wider release or publish-readiness claim is made.
 
 **Done when:** a clean install can configure a frontier senior and a
 small/local/task-adapted junior without editing internals; the quickstart
