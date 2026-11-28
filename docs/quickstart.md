@@ -123,6 +123,67 @@ and are never written to the settings file (see the
 neither set, the persisted role providers stay in effect (see
 [Provider connection](cli-reference.md#provider-connection-provider)).
 
+### Asymmetric frontier + small/local junior
+
+The useful default is not two interchangeable models. Give the Senior a
+frontier model and give the Junior a smaller, local, or task-adapted model
+that can contribute domain evidence, independent challenge, data access,
+or bounded execution. The Senior remains the arbiter; the Junior's value
+must be measured on your tasks rather than assumed.
+
+> **Shared-context data boundary.** Both roles share one append-only context.
+> The Junior sees the same task context as the Senior, and evidence the Junior
+> retrieves or generates becomes visible to the Senior. A frontier Senior
+> therefore receives whatever a local Junior pulls in, and an external Junior
+> receives the task context. Make that data-sharing decision explicitly before
+> pointing either role at an endpoint outside your machine.
+
+Use a complete URL/key pair for each role. This keeps credentials bound to
+their endpoint and makes the setup reproducible in CI without putting keys
+in a script or settings file:
+
+```powershell
+# Reference the key, never paste it into a command line.
+$env:SENIOR_API_KEY = "sk-..."
+
+$env:TWO_BROTHERS_SENIOR_BASE_URL = "https://api.example.com/v1"
+$env:TWO_BROTHERS_SENIOR_API_KEY  = $env:SENIOR_API_KEY
+$env:TWO_BROTHERS_SENIOR_MODEL    = "frontier-model-id"
+
+$env:TWO_BROTHERS_JUNIOR_BASE_URL = "http://127.0.0.1:1234/v1"
+$env:TWO_BROTHERS_JUNIOR_MODEL    = "small-local-model-id"
+# A local endpoint that needs no auth simply leaves TWO_BROTHERS_JUNIOR_API_KEY
+# unset: the base URL alone already resolves to an empty key. (In PowerShell
+# `$env:VAR = ""` removes the variable rather than setting it to empty.)
+
+# Discover each endpoint independently; keys are never printed. `--api-key-env`
+# names the variable to read, so the secret never appears in the command line.
+two-brothers models --base-url $env:TWO_BROTHERS_SENIOR_BASE_URL --api-key-env SENIOR_API_KEY
+two-brothers models --base-url $env:TWO_BROTHERS_JUNIOR_BASE_URL
+
+# Validate both role configurations, then run one grounded cooperation cycle.
+two-brothers doctor
+two-brothers run "Inspect the migration evidence and challenge my rollback plan" --mode consult
+```
+
+For a task-adapted Junior, point its endpoint at your local inference server
+or compatible hosted endpoint and select the adapted model id. Keep the
+Senior and Junior model ids distinct. Start with `consult` for evidence and
+challenge. `work` adds bounded execution and needs a confined workspace: a
+bare `run` has no workspace option, so use `serve` or
+[`tui --workspace <dir>`](cli-reference.md#workspace-bound-tui-runs---workspace)
+with an approval policy configured.
+
+The `--mode` values are `consult`, `work` and `auto`. `solo` is not one of
+them — it is a route `auto` may choose. Before claiming the second model
+improves decisions, run the same tasks under the same whole-run budget with
+`auto` and compare the runs that stayed on the solo route against the runs
+that consulted or delegated.
+
+`onboard` persists one shared base URL for both roles, so an asymmetric pair
+is configured through the environment as above, or persisted per role through
+the web workspace's Settings while `serve` is running.
+
 > **Local models (LM Studio, CPU):** small models on CPU can take 2–7+
 > minutes per provider call. The default `--timeout` (120 s) bounds *each
 > attempt*, and every retry restarts generation from scratch — so a slow
