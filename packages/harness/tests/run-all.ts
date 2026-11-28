@@ -153,6 +153,8 @@ import "./serverundo.test.ts";
 import "./modebytes.test.ts";
 import "./autoroute.test.ts";
 import "./solo.test.ts";
+import "./coopbenchmark.test.ts";
+import "./coopreal.test.ts";
 import "./mcpstatus.test.ts";
 import "./usagebyrole.test.ts";
 import "./usagebyrolesurfaces.test.ts";

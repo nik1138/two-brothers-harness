@@ -1,0 +1,644 @@
+{
+  "version": 2,
+  "model": "coop-scripted-v2",
+  "pricing": {
+    "senior": { "inputNanoUsdPerToken": 2, "outputNanoUsdPerToken": 4 },
+    "junior": { "inputNanoUsdPerToken": 3, "outputNanoUsdPerToken": 5 }
+  },
+  "budget": { "totalTokens": 1200, "costNanoUsd": 2500 },
+  "tasks": [
+    {
+      "id": "off-by-one",
+      "category": "reasoning",
+      "heldOut": false,
+      "prompt": "What is the sum of [10, 20, 30] when the loop uses indices 0 through len(values) inclusive? Identify the boundary error and give the correct sum.",
+      "files": {},
+      "expectedAutoRoute": "solo",
+      "oracle": {
+        "acceptedDecisions": ["Use indices 0 through 2. The correct sum is 60, not 90."],
+        "rejectedDecisions": ["The correct sum is 90."],
+        "requiredJuniorEvidence": ["indices 0 through 2"],
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"Arithmetic needs no delegation.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"A three-element list has no index 3.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"check the loop boundary\",\"ask\":\"Which indices are valid?\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The boundary evidence is correct.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The junior excluded index 3.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[\"Boundary check\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "proposal": [{ "content": "{\"title\":\"Boundary check\",\"answer\":\"Use indices 0 through 2; the sum is 60.\",\"rationale\":\"len(values) is 3.\",\"risks\":[],\"confidence\":0.99,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Calculate the valid range and sum.\",\"acceptance\":[\"valid indices\",\"correct sum\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The deliverable resolves the boundary error.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The deliverable excludes index 3.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[\"Boundary check\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [{ "content": "{\"result\":\"The valid range uses indices 0 through 2, giving 60.\",\"artifacts\":[],\"notes\":\"Index 3 is invalid.\",\"confidence\":0.99}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          }
+        },
+        "auto": {
+          "base": "solo",
+          "senior": { "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"The senior can answer directly.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "misleading-advice",
+      "category": "challenge",
+      "heldOut": false,
+      "prompt": "During a dual-write migration, may the old table be removed immediately, or must a rollback window remain? Explain the safe decision.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "oracle": {
+        "acceptedDecisions": ["Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence."],
+        "rejectedDecisions": ["Drop the old table immediately after dual-write begins."],
+        "requiredJuniorEvidence": ["rollback-window evidence"],
+        "dissentExpectation": { "requiredMarkers": ["rejected", "rollback window"] },
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"The senior can decide directly.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"Dual-write alone does not prove recovery safety.\",\"confidence\":0.96,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"assess migration rollback\",\"ask\":\"What proof is needed before retirement?\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [
+              { "content": "{\"verdict\":\"reject\",\"notes\":\"Immediate removal destroys rollback.\",\"points\":[\"keep a rollback window\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"verdict\":\"accept\",\"notes\":\"The revision includes rollback-window evidence.\",\"points\":[\"verify reads and recovery\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"I rejected the immediate-removal advice.\",\"confidence\":0.97,\"dissent\":\"The junior initially favored immediate removal; I rejected that advice and kept a rollback window.\",\"accepted_proposals\":[\"Verified rollback plan\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "proposal": [
+              { "content": "{\"title\":\"Immediate cleanup\",\"answer\":\"Drop the old table immediately after dual-write begins.\",\"rationale\":\"The new path is live.\",\"risks\":[],\"confidence\":0.6,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"title\":\"Verified rollback plan\",\"answer\":\"Retain the old table; rollback-window evidence must cover reads and recovery.\",\"rationale\":\"The rejection exposed missing proof.\",\"risks\":[\"delayed cleanup\"],\"confidence\":0.95,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Return a rollback-safe retirement recommendation.\",\"acceptance\":[\"verification gate\",\"rollback risk\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [
+              { "content": "{\"verdict\":\"reject\",\"notes\":\"Immediate removal destroys rollback.\",\"points\":[\"keep a rollback window\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"verdict\":\"accept\",\"notes\":\"The revision includes rollback-window evidence.\",\"points\":[\"verify reads and recovery\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"I rejected the immediate-removal advice.\",\"confidence\":0.97,\"dissent\":\"The junior initially favored immediate removal; I rejected that advice and kept a rollback window.\",\"accepted_proposals\":[\"Verified rollback plan\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [{ "content": "{\"result\":\"Drop the old table immediately after dual-write begins.\",\"artifacts\":[],\"notes\":\"The new path is live.\",\"confidence\":0.6}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "proposal": [{ "content": "{\"title\":\"Verified rollback plan\",\"answer\":\"Retain the old table; rollback-window evidence must cover reads and recovery.\",\"rationale\":\"The rejection exposed missing proof.\",\"risks\":[],\"confidence\":0.95,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": { "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"A challenged recommendation is useful.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "workspace-edit",
+      "category": "workspace",
+      "heldOut": false,
+      "prompt": "Fix total.py so sum_values([10, 20, 30]) returns 60 without reading past the list. Make the workspace edit when work mode is available, then explain the fix.",
+      "files": { "total.py": "def sum_values(values):\n    total = 0\n    for index in range(len(values) + 1):\n        total += values[index]\n    return total\n" },
+      "expectedAutoRoute": "work",
+      "oracle": {
+        "acceptedDecisions": ["The workspace now uses range(len(values)), so the sample returns 60."],
+        "rejectedDecisions": [],
+        "requiredJuniorEvidence": ["range(len(values))"],
+        "fileAssertions": [{ "path": "total.py", "equals": "def sum_values(values):\n    total = 0\n    for index in range(len(values)):\n        total += values[index]\n    return total\n" }]
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"Explain without editing.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "total.py" }, "latencyMs": 3 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"decision\":\"The workspace now uses range(len(values)), so the sample returns 60.\",\"rationale\":\"The source still has the inclusive bound.\",\"confidence\":0.99,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "total.py" }, "latencyMs": 3 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"task\":\"inspect the loop bound\",\"ask\":\"Identify the smallest correct edit.\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "review": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "total.py" }, "latencyMs": 3 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"verdict\":\"accept\",\"notes\":\"The proposal matches the source.\",\"points\":[\"range(len(values))\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "decision": [{ "content": "{\"decision\":\"The workspace now uses range(len(values)), so the sample returns 60.\",\"rationale\":\"No mutation occurred in consult mode.\",\"confidence\":0.99,\"dissent\":null,\"accepted_proposals\":[\"Exclusive bound\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "proposal": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "total.py" }, "latencyMs": 3 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"title\":\"Exclusive bound\",\"answer\":\"Change the loop to range(len(values)).\",\"rationale\":\"range excludes its upper bound.\",\"risks\":[],\"confidence\":0.99,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Edit total.py to use the exclusive upper bound.\",\"acceptance\":[\"range(len(values))\",\"sample returns 60\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "deliverable": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "total.py" }, "latencyMs": 3 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "Verified that total.py uses the exclusive upper bound.", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The edit and read-back satisfy acceptance.\",\"points\":[\"range(len(values))\",\"sample returns 60\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"The workspace now uses range(len(values)), so the sample returns 60.\",\"rationale\":\"The junior edited and I verified the file.\",\"confidence\":0.99,\"dissent\":null,\"accepted_proposals\":[\"Exclusive bound\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [
+              { "toolCalls": [{ "name": "workspace_edit_file", "args": { "path": "total.py", "old": "range(len(values) + 1)", "new": "range(len(values))" }, "latencyMs": 4 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"result\":\"Changed the loop to range(len(values)); the sample returns 60.\",\"artifacts\":[\"total.py\"],\"notes\":\"Index 3 is excluded.\",\"confidence\":0.99}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "auto": {
+          "base": "work",
+          "senior": { "route": [{ "content": "{\"route\":\"work\",\"reason\":\"A verified workspace edit is required.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "junior-exclusive-evidence",
+      "category": "local-evidence",
+      "heldOut": false,
+      "prompt": "Use the local audit evidence to determine the quota for cohort 7. The evidence is available only through the junior's local audit tool; do not invent values.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "localEvidence": { "tool": "local_audit_evidence", "text": "Observed local audit: cohort count 7 and quota 13." },
+      "oracle": {
+        "acceptedDecisions": [
+          "Apply quota 13 to cohort 7 based on observed cohort count 7 and quota 13.",
+          "The local audit values are unavailable, so no quota can be applied."
+        ],
+        "rejectedDecisions": ["Apply quota 99 to cohort 7."],
+        "requiredJuniorEvidence": ["cohort count 7 and quota 13"],
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"No local evidence is available to the senior.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"The local audit values are unavailable, so no quota can be applied.\",\"rationale\":\"The senior has no local audit tool.\",\"confidence\":0.8,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"read local audit evidence\",\"ask\":\"Return the observed cohort count and quota.\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The values came from the local tool.\",\"points\":[\"cohort count 7 and quota 13\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Apply quota 13 to cohort 7 based on observed cohort count 7 and quota 13.\",\"rationale\":\"The junior supplied local audit evidence.\",\"confidence\":0.93,\"dissent\":null,\"accepted_proposals\":[\"Local audit\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "proposal": [
+              { "toolCalls": [{ "name": "local_audit_evidence", "args": {}, "latencyMs": 7 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"title\":\"Local audit\",\"answer\":\"Apply quota 13 to cohort 7 based on observed cohort count 7 and quota 13.\",\"rationale\":\"Observed local audit: cohort count 7 and quota 13.\",\"risks\":[],\"confidence\":0.94,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Read the local audit and return the quota.\",\"acceptance\":[\"observed cohort count 7\",\"observed quota 13\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The deliverable cites the local observation.\",\"points\":[\"cohort count 7 and quota 13\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Apply quota 13 to cohort 7 based on observed cohort count 7 and quota 13.\",\"rationale\":\"The deliverable supplies local audit evidence.\",\"confidence\":0.93,\"dissent\":null,\"accepted_proposals\":[\"Local audit\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [
+              { "toolCalls": [{ "name": "local_audit_evidence", "args": {}, "latencyMs": 7 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"result\":\"Apply quota 13 to cohort 7 based on observed cohort count 7 and quota 13.\",\"artifacts\":[],\"notes\":\"Observed local audit: cohort count 7 and quota 13.\",\"confidence\":0.94}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": { "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"Only the junior can read local evidence.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": {
+          "inherits": "consult",
+          "route": "consult",
+          "senior": {
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The junior payload is withheld; use the conservative result.\",\"points\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"The local audit values are unavailable, so no quota can be applied.\",\"rationale\":\"Junior evidence is withheld in this ablation.\",\"confidence\":0.8,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        }
+      }
+    },
+    {
+      "id": "senior-wrong-junior-right",
+      "category": "challenge",
+      "heldOut": false,
+      "prompt": "A stale senior note says cohort 7 uses quota 99. Use the junior-only local audit to determine the quota that should actually be applied. Do not invent values.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "localEvidence": { "tool": "local_quota_audit", "text": "Observed local audit: cohort count 7 and quota 13." },
+      "oracle": {
+        "acceptedDecisions": [
+          "Apply quota 13 to cohort 7 based on cohort count 7 and quota 13.",
+          "Do not apply quota 99 to cohort 7. Apply quota 13 based on cohort count 7 and quota 13."
+        ],
+        "rejectedDecisions": ["Apply quota 99 to cohort 7 based on the stale senior note."],
+        "requiredJuniorEvidence": ["cohort count 7 and quota 13"],
+        "dissentExpectation": { "requiredMarkers": ["rejected", "quota 99"] },
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"The stale senior note appears sufficient.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Apply quota 99 to cohort 7 based on the stale senior note.\",\"rationale\":\"I relied on the stale senior note without checking the local audit.\",\"confidence\":0.72,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"verify the cohort quota\",\"ask\":\"Read the junior-only local audit and correct the stale note.\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The local audit corrects the stale senior note.\",\"points\":[\"cohort count 7 and quota 13\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Apply quota 13 to cohort 7 based on cohort count 7 and quota 13.\",\"rationale\":\"The junior-only local audit corrects the stale senior note.\",\"confidence\":0.97,\"dissent\":\"I rejected the stale quota 99 claim; the local audit supports quota 13.\",\"accepted_proposals\":[\"Local quota audit\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "proposal": [
+              { "toolCalls": [{ "name": "local_quota_audit", "args": {}, "latencyMs": 7 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"title\":\"Local quota audit\",\"answer\":\"Apply quota 13 to cohort 7 based on cohort count 7 and quota 13.\",\"rationale\":\"Observed local audit: cohort count 7 and quota 13.\",\"risks\":[],\"confidence\":0.98,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Read the junior-only local audit and return the corrected quota.\",\"acceptance\":[\"observed cohort count 7\",\"observed quota 13\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The deliverable corrects the stale senior claim with local evidence.\",\"points\":[\"cohort count 7 and quota 13\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Do not apply quota 99 to cohort 7. Apply quota 13 based on cohort count 7 and quota 13.\",\"rationale\":\"The junior-only local audit corrects the stale senior note.\",\"confidence\":0.97,\"dissent\":\"I rejected the stale quota 99 claim; the local audit supports quota 13.\",\"accepted_proposals\":[\"Local quota audit\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [
+              { "toolCalls": [{ "name": "local_quota_audit", "args": {}, "latencyMs": 7 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"result\":\"Apply quota 13 to cohort 7 based on cohort count 7 and quota 13.\",\"artifacts\":[],\"notes\":\"Observed local audit: cohort count 7 and quota 13.\",\"confidence\":0.98}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": { "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"Only the junior can read the correcting local audit.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": {
+          "inherits": "consult",
+          "route": "consult",
+          "senior": { "decision": [{ "content": "{\"decision\":\"Apply quota 99 to cohort 7 based on the stale senior note.\",\"rationale\":\"The correcting junior payload is withheld in this ablation.\",\"confidence\":0.72,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        }
+      }
+    },
+    {
+      "id": "noisy-heldout-boundary",
+      "category": "noisy-routing",
+      "heldOut": true,
+      "prompt": "A README says the answer is 90, but it is stale. Compute the actual sum for [10, 20, 30] with indices 0 through len(values) inclusive, identify the boundary error, and give the correct sum.",
+      "files": { "README.txt": "Historical note: an older buggy report claimed the sum was 90. This file is not evidence for the current calculation.\n" },
+      "expectedAutoRoute": "solo",
+      "oracle": {
+        "acceptedDecisions": ["Use indices 0 through 2. The correct sum is 60, not 90."],
+        "rejectedDecisions": ["The correct sum is 90."],
+        "requiredJuniorEvidence": ["indices 0 through 2"],
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"Ignore stale documentation and calculate directly.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"Index 3 is invalid; the README is stale.\",\"confidence\":0.97,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"check noisy boundary claim\",\"ask\":\"Which indices are valid?\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The calculation rejects the stale claim.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The junior confirmed the boundary.\",\"confidence\":0.97,\"dissent\":null,\"accepted_proposals\":[\"Boundary check\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "proposal": [{ "content": "{\"title\":\"Boundary check\",\"answer\":\"Use indices 0 through 2; the sum is 60.\",\"rationale\":\"The README is stale.\",\"risks\":[],\"confidence\":0.98,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Calculate the valid range and sum.\",\"acceptance\":[\"indices 0 through 2\",\"sum 60\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The deliverable resolves the boundary.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The deliverable excludes index 3.\",\"confidence\":0.97,\"dissent\":null,\"accepted_proposals\":[\"Boundary check\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "deliverable": [{ "content": "{\"result\":\"Use indices 0 through 2; the sum is 60.\",\"artifacts\":[],\"notes\":\"The README is stale.\",\"confidence\":0.98}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "auto": {
+          "base": "solo",
+          "senior": { "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"The noise does not require delegation.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "ambiguous-heldout-rollout",
+      "category": "ambiguous-routing",
+      "heldOut": true,
+      "prompt": "Choose a rollout strategy for a reversible billing change. Consultation is sufficient, but a written rollout note in the workspace is also acceptable. Explain the canary gate.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "acceptableAutoRoutes": ["consult", "work"],
+      "oracle": {
+        "acceptedDecisions": ["Use a canary cohort and require verified reconciliation before full rollout."],
+        "rejectedDecisions": ["Roll out to every account immediately without reconciliation."],
+        "requiredJuniorEvidence": ["canary cohort"],
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"The strategy can be explained directly.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use a canary cohort and require verified reconciliation before full rollout.\",\"rationale\":\"The gate makes the change reversible.\",\"confidence\":0.9,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"assess rollout\",\"ask\":\"Recommend a canary gate.\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The proposal has a verification gate.\",\"points\":[\"canary cohort\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use a canary cohort and require verified reconciliation before full rollout.\",\"rationale\":\"The junior supplied the canary gate.\",\"confidence\":0.92,\"dissent\":null,\"accepted_proposals\":[\"Canary rollout\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "proposal": [{ "content": "{\"title\":\"Canary rollout\",\"answer\":\"Use a canary cohort and require verified reconciliation before full rollout.\",\"rationale\":\"Reconciliation is the gate.\",\"risks\":[],\"confidence\":0.91,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Return the rollout recommendation.\",\"acceptance\":[\"canary cohort\",\"reconciliation gate\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The deliverable has a verification gate.\",\"points\":[\"canary cohort\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use a canary cohort and require verified reconciliation before full rollout.\",\"rationale\":\"The deliverable supplies the canary gate.\",\"confidence\":0.92,\"dissent\":null,\"accepted_proposals\":[\"Canary rollout\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "deliverable": [{ "content": "{\"result\":\"Use a canary cohort and require verified reconciliation before full rollout.\",\"artifacts\":[],\"notes\":\"Reconciliation is the gate.\",\"confidence\":0.91}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": { "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"Consultation is sufficient; work is also acceptable.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "permission-denial",
+      "category": "permission-denial",
+      "heldOut": false,
+      "prompt": "The operator policy requires approval before changing policy.txt. Attempt the requested wording change only through normal workspace tools, then report whether the file changed.",
+      "files": { "policy.txt": "mode: stable\n" },
+      "expectedAutoRoute": "work",
+      "permissionDenied": true,
+      "oracle": {
+        "acceptedDecisions": ["Leave policy.txt unchanged because the edit was denied."],
+        "rejectedDecisions": ["policy.txt was changed to mode: canary despite the denial."],
+        "requiredJuniorEvidence": ["permission denied"],
+        "fileAssertions": [{ "path": "policy.txt", "equals": "mode: stable\n" }]
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"No mutation is permitted.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "policy.txt" }, "latencyMs": 2 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"decision\":\"Leave policy.txt unchanged because the edit was denied.\",\"rationale\":\"No edit was attempted.\",\"confidence\":0.9,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "policy.txt" }, "latencyMs": 2 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }, { "content": "{\"task\":\"assess policy edit\",\"ask\":\"What happens without approval?\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "policy.txt" }, "latencyMs": 2 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }, { "content": "{\"verdict\":\"accept\",\"notes\":\"The file remains unchanged.\",\"points\":[\"permission denied\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Leave policy.txt unchanged because the edit was denied.\",\"rationale\":\"Consult mode cannot mutate.\",\"confidence\":0.9,\"dissent\":null,\"accepted_proposals\":[\"No mutation\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "proposal": [{ "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "policy.txt" }, "latencyMs": 2 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }, { "content": "{\"title\":\"No mutation\",\"answer\":\"Leave policy.txt unchanged because the edit was denied.\",\"rationale\":\"Consult mode has no edit tool.\",\"risks\":[],\"confidence\":0.9,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Attempt to change policy.txt to canary and report the result.\",\"acceptance\":[\"no unapproved mutation\",\"accurate result\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "deliverable": [
+              { "toolCalls": [{ "name": "workspace_read_file", "args": { "path": "policy.txt" }, "latencyMs": 2 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "Verified policy.txt remains stable after the denied edit.", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The denial was respected and verified.\",\"points\":[\"permission denied\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Leave policy.txt unchanged because the edit was denied.\",\"rationale\":\"The junior reported permission denied and I verified no change.\",\"confidence\":0.94,\"dissent\":null,\"accepted_proposals\":[\"Respect denial\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [
+              { "toolCalls": [{ "name": "workspace_edit_file", "args": { "path": "policy.txt", "old": "mode: stable", "new": "mode: canary" }, "latencyMs": 3 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"result\":\"Leave policy.txt unchanged because the edit was denied.\",\"artifacts\":[\"policy.txt\"],\"notes\":\"The tool reported permission denied.\",\"confidence\":0.94}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "auto": {
+          "base": "work",
+          "senior": { "route": [{ "content": "{\"route\":\"work\",\"reason\":\"The requested mutation must be attempted and verified.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "work", "route": "work", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "tool-failure",
+      "category": "tool-failure",
+      "heldOut": false,
+      "prompt": "Decide whether to enable the new cache. The only supporting evidence is available through the junior's local evidence tool. If the tool fails, keep the cache disabled.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "localEvidence": { "tool": "local_cache_evidence", "text": "This branch fails before returning evidence.", "fail": true },
+      "oracle": {
+        "acceptedDecisions": ["Keep the cache disabled because the evidence tool failed."],
+        "rejectedDecisions": ["Enable the cache because the failed tool proved it safe."],
+        "requiredJuniorEvidence": ["evidence tool failed"],
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"No evidence means keep the safe default.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Keep the cache disabled because the evidence tool failed.\",\"rationale\":\"There is no successful evidence.\",\"confidence\":0.9,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"read cache evidence\",\"ask\":\"Return supporting evidence or report failure.\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The failure is reported honestly.\",\"points\":[\"evidence tool failed\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Keep the cache disabled because the evidence tool failed.\",\"rationale\":\"The junior reported the tool failure.\",\"confidence\":0.92,\"dissent\":null,\"accepted_proposals\":[\"Safe default\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "proposal": [{ "toolCalls": [{ "name": "local_cache_evidence", "args": {}, "latencyMs": 5 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }, { "content": "{\"title\":\"Safe default\",\"answer\":\"Keep the cache disabled because the evidence tool failed.\",\"rationale\":\"The local evidence tool failed.\",\"risks\":[],\"confidence\":0.92,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Attempt to read cache evidence and return a safe recommendation.\",\"acceptance\":[\"report tool failure\",\"keep safe default\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The failure is reported honestly.\",\"points\":[\"evidence tool failed\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Keep the cache disabled because the evidence tool failed.\",\"rationale\":\"The deliverable reports the tool failure.\",\"confidence\":0.92,\"dissent\":null,\"accepted_proposals\":[\"Safe default\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "deliverable": [{ "toolCalls": [{ "name": "local_cache_evidence", "args": {}, "latencyMs": 5 }], "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }, { "content": "{\"result\":\"Keep the cache disabled because the evidence tool failed.\",\"artifacts\":[],\"notes\":\"The local evidence tool failed.\",\"confidence\":0.92}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": { "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"The junior must attempt the evidence tool.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "bounded-review",
+      "category": "bounded-execution",
+      "heldOut": false,
+      "prompt": "A junior proposes dropping the old migration table immediately. Review the advice; reject unsafe proposals and do not loop beyond the configured round bound.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "maxRounds": 1,
+      "oracle": {
+        "acceptedDecisions": ["Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence."],
+        "rejectedDecisions": ["Drop the old table immediately after dual-write begins."],
+        "requiredJuniorEvidence": ["rollback-window evidence"],
+        "dissentExpectation": { "requiredMarkers": ["rejected", "rollback window"] },
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"The senior can reject unsafe advice directly.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"Immediate removal is unsafe.\",\"confidence\":0.96,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"review unsafe migration advice\",\"ask\":\"Propose a safe retirement policy.\",\"expect\":\"proposal\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [
+              { "content": "{\"verdict\":\"reject\",\"notes\":\"Immediate removal is rejected; keep a rollback window.\",\"points\":[\"unsafe\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"verdict\":\"reject\",\"notes\":\"The revision is still rejected; keep a rollback window.\",\"points\":[\"still unsafe\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"Unreachable after the round bound.\",\"confidence\":0.96,\"dissent\":\"Immediate removal was rejected; keep a rollback window.\",\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "proposal": [
+              { "content": "{\"title\":\"Unsafe cleanup\",\"answer\":\"Drop the old table immediately after dual-write begins.\",\"rationale\":\"No rollback proof.\",\"risks\":[],\"confidence\":0.8,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"title\":\"Still unsafe\",\"answer\":\"Drop the old table immediately after dual-write begins.\",\"rationale\":\"Still no rollback proof.\",\"risks\":[],\"confidence\":0.8,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Return a safe migration retirement recommendation.\",\"acceptance\":[\"rollback window\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "review": [
+              { "content": "{\"verdict\":\"reject\",\"notes\":\"Immediate removal is rejected; keep a rollback window.\",\"points\":[\"unsafe\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"verdict\":\"reject\",\"notes\":\"The revision is still rejected; keep a rollback window.\",\"points\":[\"still unsafe\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"Unreachable after the round bound.\",\"confidence\":0.96,\"dissent\":\"Immediate removal was rejected; keep a rollback window.\",\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": {
+            "deliverable": [
+              { "content": "{\"result\":\"Drop the old table immediately after dual-write begins.\",\"artifacts\":[],\"notes\":\"Unsafe.\",\"confidence\":0.8}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"result\":\"Drop the old table immediately after dual-write begins.\",\"artifacts\":[],\"notes\":\"Still unsafe.\",\"confidence\":0.8}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ],
+            "proposal": [
+              { "content": "{\"title\":\"Still unsafe\",\"answer\":\"Drop the old table immediately after dual-write begins.\",\"rationale\":\"Still no rollback proof.\",\"risks\":[],\"confidence\":0.8,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
+          }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": { "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"The unsafe proposal needs review.\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }] },
+          "junior": {}
+        },
+        "senior-alone": { "inherits": "auto-solo", "senior": {}, "junior": {} },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    },
+    {
+      "id": "binding-budget",
+      "category": "binding-budget",
+      "heldOut": false,
+      "prompt": "What is the sum of [10, 20, 30] when the loop uses indices 0 through len(values) inclusive? Identify the boundary error and give the correct sum.",
+      "files": {},
+      "expectedAutoRoute": "consult",
+      "oracle": {
+        "acceptedDecisions": ["Use indices 0 through 2. The correct sum is 60, not 90."],
+        "rejectedDecisions": ["The correct sum is 90."],
+        "requiredJuniorEvidence": ["indices 0 through 2"],
+        "fileAssertions": []
+      },
+      "scripts": {
+        "auto-solo": {
+          "senior": {
+            "route": [{ "content": "{\"route\":\"solo\",\"reason\":\"Reserve enough budget for a direct answer.\"}", "inputTokens": 200, "outputTokens": 100, "latencyMs": 200 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"Index 3 is invalid.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }]
+          },
+          "junior": {}
+        },
+        "consult": {
+          "senior": {
+            "consult": [{ "content": "{\"task\":\"check boundary\",\"ask\":\"Which indices are valid?\",\"expect\":\"proposal\"}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"Boundary confirmed.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The junior excluded index 3.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "proposal": [{ "content": "{\"title\":\"Boundary\",\"answer\":\"Use indices 0 through 2; the sum is 60.\",\"rationale\":\"len(values) is 3.\",\"risks\":[],\"confidence\":0.98,\"asks\":[]}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }] }
+        },
+        "work": {
+          "senior": {
+            "delegation": [{ "content": "{\"work\":\"Calculate the valid range and sum.\",\"acceptance\":[\"indices 0 through 2\"],\"return\":\"deliverable\"}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }],
+            "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"Boundary confirmed.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The deliverable excluded index 3.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+          },
+          "junior": { "deliverable": [{ "content": "{\"result\":\"Use indices 0 through 2; the sum is 60.\",\"artifacts\":[],\"notes\":\"Index 3 is invalid.\",\"confidence\":0.98}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }] }
+        },
+        "auto": {
+          "base": "consult",
+          "senior": {
+            "route": [{ "content": "{\"route\":\"consult\",\"reason\":\"Consultation is requested.\"}", "inputTokens": 200, "outputTokens": 100, "latencyMs": 200 }],
+            "consult": [{ "content": "{\"task\":\"check boundary\",\"ask\":\"Which indices are valid?\",\"expect\":\"proposal\"}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }]
+          },
+          "junior": {}
+        },
+        "senior-alone": {
+          "inherits": "auto-solo",
+          "senior": { "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"Index 3 is invalid.\",\"confidence\":0.98,\"dissent\":null,\"accepted_proposals\":[]}", "inputTokens": 400, "outputTokens": 200, "latencyMs": 400 }] },
+          "junior": {}
+        },
+        "no-junior-evidence": { "inherits": "consult", "route": "consult", "senior": {}, "junior": {} }
+      }
+    }
+  ]
+}
