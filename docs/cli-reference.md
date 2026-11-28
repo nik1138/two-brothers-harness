@@ -952,8 +952,8 @@ The human output is an aligned table with a `source` column (`flag
 --senior-model`, `role env TWO_BROTHERS_SENIOR_MODEL`, `shared env
 TWO_BROTHERS_BASE_URL`, `preset deepseek`, `settings <dir>/settings.json`,
 `default`), followed by the cooperation mode, sessions directory,
-plugin/skills/commands roots, compaction mode and thresholds, and the
-max-tokens/retries/timeout limits. `--json` prints one stable object
+plugin/skills/commands roots, compaction mode and thresholds, the whole-run
+budget, and the max-tokens/retries/timeout limits. `--json` prints one stable object
 (`schema: "two-brothers.config/1"`) with the same information plus the
 env-pinning notes. **API keys are only ever reported as `set` / `not set` — a
 key value is never printed.**
@@ -1469,6 +1469,8 @@ per-role connection without leaving the terminal.
 | `--timeout` | int ≥ 0 | `120` | per-request HTTP timeout, seconds; bounds every attempt of the retry loop (a non-negative integer; anything else fails before any request — see [Local models and timeouts](#local-models-lm-studio-and-timeouts)) |
 | `--retries` | int `0`–`32` | `6` | retries after a failed model call (`0` = single attempt; values outside `0`–`32` fail before any request); backoff 2 s, 4 s, 8 s, … capped at 30 s with a 0–25% jitter reduction (so those values are the upper bound; 7 attempts total by default); a provider's `retry-after-ms`/`Retry-After` replaces that attempt's backoff; a stopped run aborts the loop between attempts |
 | `--max-tokens` | int | — | (TS package) output-token cap for both roles (env `TWO_BROTHERS_MAX_TOKENS`; per-role `TWO_BROTHERS_SENIOR_MAX_TOKENS` / `TWO_BROTHERS_JUNIOR_MAX_TOKENS` override it); Anthropic's default stays 4096, OpenAI/Gemini omit the cap when unset |
+| `--budget-max-tokens` | int ≥ 0 (safe integer) | — (unset) | (TS package, `run`/`chat`/`tui`/`serve`/`config`) whole-run token allowance shared by both roles, the compaction summarizer and every helper subagent; `0` is an active zero allowance. Flag > env `TWO_BROTHERS_BUDGET_MAX_TOKENS` > persisted `run_budget.max_tokens` (where the command reads settings) > absent |
+| `--budget-max-cost-nano-usd` | int ≥ 0 (safe integer) | — (unset) | (TS package, `run`/`chat`/`tui`/`serve`/`config`) whole-run cost allowance in nano-USD (1 USD = 1 000 000 000 nano-USD), shared like the token allowance; `0` is active and local weights may use zero prices. Flag > env `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` > persisted `run_budget.max_cost_nano_usd` (where the command reads settings) > absent |
 | `--thinking-budget` | int | — | (TS package) Anthropic extended-thinking budget in tokens, run-level for both roles (min 1024; only Anthropic Messages roles use it, other providers ignore it; env `TWO_BROTHERS_THINKING_BUDGET`; never persisted). When an Anthropic provider's effective `--max-tokens` does not exceed the budget, that provider's request cap is raised to budget + 1024 with one honest warning per provider instance (up to two when both roles are Anthropic); `temperature` is omitted while thinking is enabled (see [Anthropic extended thinking](#anthropic-extended-thinking-ts-package)) |
 | `--mode` | `consult`, `work`, `auto` | `consult` | cooperation mode |
 | `--mode` | `print`, `json` | — | (TS package, `run` and each `chat` REPL turn) non-interactive automation output — see [Automation output](#automation-output-ts-package); `--mode work --json-events` stays possible because `print`/`json` are output modes, not cooperation modes |
@@ -1544,8 +1546,8 @@ per-role connection without leaving the terminal.
 | `TWO_BROTHERS_TUI_KEYS_WATCH` | `--keys-watch` (`1`/`true`/`yes`/`on`; TS package, `tui` only; pinned, never persisted) |
 | `TWO_BROTHERS_REPEAT_GUARD` | — (runtime-only, no flag: `off`/`0`/`false`/`no` disables the default-on advisory [repeat-tool-call guard](#repeat-tool-call-guard-ts-package) for `run`/`chat`/`tui`/`serve`; never persisted) |
 | `TWO_BROTHERS_PROJECT_INSTRUCTIONS` | — (runtime-only, no flag: `off`/`0`/`false`/`no` disables root-level workspace instruction loading for TUI workspace runs and `serve`; never persisted) |
-| `TWO_BROTHERS_BUDGET_MAX_TOKENS` | — (runtime-only, no flag: whole-run token allowance shared by both roles and every helper subagent of one run; non-negative safe integer; see [whole-run budget](#whole-run-budget-ts-package)) |
-| `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` | — (runtime-only, no flag: whole-run cost allowance in nano-USD (1 USD = 1 000 000 000), shared like the token allowance; zero prices are allowed for local weights; see [whole-run budget](#whole-run-budget-ts-package)) |
+| `TWO_BROTHERS_BUDGET_MAX_TOKENS` | `--budget-max-tokens` (TS package, `run`/`chat`/`tui`/`serve`/`config`; whole-run token allowance shared by both roles and every helper subagent; non-negative safe integer; see [whole-run budget](#whole-run-budget-ts-package)) |
+| `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` | `--budget-max-cost-nano-usd` (TS package, `run`/`chat`/`tui`/`serve`/`config`; whole-run cost allowance in nano-USD, 1 USD = 1 000 000 000; zero prices are allowed for local weights; see [whole-run budget](#whole-run-budget-ts-package)) |
 
 **Precedence:** CLI flags > environment variables > defaults. Persisted
 settings from `onboard` / the web Settings sit between env vars and defaults,
@@ -2155,10 +2157,10 @@ the Senior stays inside its own per-call cap.
 
 Two fields, either of which may be used alone:
 
-| Field | Env var (CLI) | Settings key (`sessions/settings.json`, `GET/PUT /api/settings`) | Run request (`POST /api/runs`) |
+| Field | CLI flag / env var | Settings key (`sessions/settings.json`, `GET/PUT /api/settings`) | Run request (`POST /api/runs`) |
 |---|---|---|---|
-| token allowance | `TWO_BROTHERS_BUDGET_MAX_TOKENS` | `run_budget.max_tokens` | `budget.max_tokens` |
-| cost allowance (nano-USD) | `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` | `run_budget.max_cost_nano_usd` | `budget.max_cost_nano_usd` |
+| token allowance | `--budget-max-tokens <n>` / `TWO_BROTHERS_BUDGET_MAX_TOKENS` | `run_budget.max_tokens` | `budget.max_tokens` |
+| cost allowance (nano-USD) | `--budget-max-cost-nano-usd <n>` / `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` | `run_budget.max_cost_nano_usd` | `budget.max_cost_nano_usd` |
 
 A cost is an integer number of nano-USD (1 USD = 1 000 000 000); zero prices
 are valid, which is what local weights should use. Prices come from the
@@ -2168,9 +2170,12 @@ input / cached-input / cache-write rates so a cache miss can never overspend
 the allowance.
 
 **Precedence** (per field): a run request's `budget` > `ServerOptions.budget` >
-`--`/env config > the persisted `run_budget` section. A flag/env or
-server-option pin is never written to the settings file; `two-brothers config`
-reports it as `whole-run budget: max-tokens … (stored …; source …)`.
+an explicit `--budget-*` flag > its matching `TWO_BROTHERS_BUDGET_*` env var >
+the persisted `run_budget` section > absent. The request/options layers apply
+to the server/API; `run`/`chat` use flag > env > absent. A flag/env or
+server-option pin is never written to the settings file;
+`two-brothers config` reports it as `whole-run budget: max-tokens … (stored …;
+source …)`, and `run --dry-run` includes the same effective values.
 
 **Enforcement.** Each provider call — and each HTTP attempt inside it —
 reserves its worst-case cost before dispatch and settles the reservation with
@@ -2182,9 +2187,18 @@ run closed instead of being treated as free. Exhaustion raises
 `serve` answers `422`. Helper subagent usage is charged to the run ledger once,
 with its own per-call overrides for model family, output cap and price.
 
-There are no `--budget-*` CLI flags today: the CLI surface is env-only (the
-two variables above), while `serve`, the web Settings and the API carry the
-persisted/per-request fields.
+`--budget-max-tokens <n>` and `--budget-max-cost-nano-usd <n>` are accepted by
+`run`, `chat`, `tui`, `serve` and `config`. Each value must be a non-negative
+safe integer; a missing value, negative number, fraction or unsafe integer is a
+usage error (exit `2`). Zero is an active allowance, not "unset". The cost flag
+is always in nano-USD (1 USD = 1 000 000 000), and zero prices remain valid for
+local weights.
+
+```powershell
+node dist/cli.js run "Plan a migration" --provider mock --budget-max-tokens 20000
+node dist/cli.js serve --budget-max-cost-nano-usd 100000000
+node dist/cli.js config --json --budget-max-tokens 20000 --budget-max-cost-nano-usd 0
+```
 
 ## Features beyond the original prototype
 

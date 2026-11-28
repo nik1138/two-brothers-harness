@@ -168,6 +168,22 @@ export const FLAGS: Record<string, FlagHelp> = {
     value: "<n>",
     description: "output-token cap for both roles (env TWO_BROTHERS_MAX_TOKENS)",
   },
+  "budget-max-tokens": {
+    name: "budget-max-tokens",
+    value: "<n>",
+    description:
+      "whole-run token allowance shared by both roles and every helper subagent; " +
+      "non-negative safe integer, 0 is active (run/chat/tui/serve/config; env " +
+      "TWO_BROTHERS_BUDGET_MAX_TOKENS)",
+  },
+  "budget-max-cost-nano-usd": {
+    name: "budget-max-cost-nano-usd",
+    value: "<n>",
+    description:
+      "whole-run cost allowance in nano-USD (1 USD = 1 000 000 000), shared by both " +
+      "roles and every helper subagent; non-negative safe integer, 0 is active for " +
+      "local weights (run/chat/tui/serve/config; env TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD)",
+  },
   "thinking-budget": {
     name: "thinking-budget",
     value: "<n>",
@@ -453,6 +469,8 @@ export const SHARED_FLAGS: readonly string[] = [
   "junior-system",
   "max-rounds",
   "max-tokens",
+  "budget-max-tokens",
+  "budget-max-cost-nano-usd",
   "temperature",
   "timeout",
   "retries",
@@ -528,6 +546,8 @@ defineCommand({
     "junior-system",
     "max-rounds",
     "max-tokens",
+    "budget-max-tokens",
+    "budget-max-cost-nano-usd",
     "thinking-budget",
     "temperature",
     "timeout",
@@ -616,6 +636,8 @@ defineCommand({
     "junior-system",
     "max-rounds",
     "max-tokens",
+    "budget-max-tokens",
+    "budget-max-cost-nano-usd",
     "thinking-budget",
     "temperature",
     "timeout",
@@ -726,6 +748,8 @@ defineCommand({
     "junior-system",
     "max-rounds",
     "max-tokens",
+    "budget-max-tokens",
+    "budget-max-cost-nano-usd",
     "thinking-budget",
     "temperature",
     "timeout",
@@ -816,6 +840,8 @@ defineCommand({
     "senior-model",
     "junior-model",
     "max-tokens",
+    "budget-max-tokens",
+    "budget-max-cost-nano-usd",
     "thinking-budget",
     "compact",
     "compact-threshold",
@@ -1181,7 +1207,8 @@ defineCommand({
     "provider, wire kind, base URL, model and API-key presence, each with the " +
     "layer that supplied it (flag > role env > shared env > preset > settings > " +
     "default), then the cooperation mode, sessions directory, plugin/skills/" +
-    "commands roots, compaction settings and the token/retry/timeout limits. " +
+    "commands roots, compaction settings, the whole-run budget and the " +
+    "token/retry/timeout limits. " +
     "API keys are only ever reported as set or not set — a value never leaves " +
     "the process. The settings and preset layers come from " +
     "<sessions-dir>/settings.json (the serve store); run/chat/tui resolve flags " +
@@ -1201,6 +1228,8 @@ defineCommand({
     "senior-model",
     "junior-model",
     "max-tokens",
+    "budget-max-tokens",
+    "budget-max-cost-nano-usd",
     "retries",
     "timeout",
     "mode",
@@ -1222,6 +1251,8 @@ defineCommand({
     "senior-model",
     "junior-model",
     "max-tokens",
+    "budget-max-tokens",
+    "budget-max-cost-nano-usd",
     "retries",
     "timeout",
     "mode",
@@ -1693,6 +1724,14 @@ export function renderMainHelp(
       style,
     ),
     paintHelpLine(
+      "  --budget-max-tokens <n>    whole-run token allowance for both roles and helpers",
+      style,
+    ),
+    paintHelpLine(
+      "  --budget-max-cost-nano-usd <n>  whole-run cost allowance (1 USD = 1 000 000 000 nano-USD)",
+      style,
+    ),
+    paintHelpLine(
       "  --thinking-budget <n>      Anthropic extended-thinking budget in tokens (min 1024;",
       style,
     ),
@@ -1793,6 +1832,10 @@ export function renderMainHelp(
       style,
     ),
     paintHelpLine(
+      "  TWO_BROTHERS_BUDGET_MAX_TOKENS, TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD,",
+      style,
+    ),
+    paintHelpLine(
       "  TWO_BROTHERS_PLUGINS_DIR, TWO_BROTHERS_SKILLS_DIR, TWO_BROTHERS_COMMANDS_DIR,",
       style,
     ),
@@ -1874,6 +1917,16 @@ export const ENVIRONMENT: readonly EnvironmentHelp[] = [
   { variable: "TWO_BROTHERS_CONTEXT_WINDOW", flag: "--context-window" },
   { variable: "TWO_BROTHERS_COMPACT_KEEP_RECENT", flag: "--compact-keep-recent" },
   { variable: "TWO_BROTHERS_MAX_TOKENS", flag: "--max-tokens" },
+  {
+    variable: "TWO_BROTHERS_BUDGET_MAX_TOKENS",
+    flag: "--budget-max-tokens",
+    note: "run/chat/tui/serve/config",
+  },
+  {
+    variable: "TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD",
+    flag: "--budget-max-cost-nano-usd",
+    note: "run/chat/tui/serve/config",
+  },
   { variable: "TWO_BROTHERS_THINKING_BUDGET", flag: "--thinking-budget" },
   {
     variable: "TWO_BROTHERS_SENIOR_MAX_TOKENS",
