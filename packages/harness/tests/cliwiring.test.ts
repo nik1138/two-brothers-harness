@@ -121,7 +121,126 @@ test("--stream-tokens without --stream exits 2 and runs nothing", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// (iii) chat REPL slash commands: expansion, /commands, unknown names
+// (iii) whole-run budget flags: parsing, validation, scope and dry-run visibility
+// ---------------------------------------------------------------------------
+
+const BUDGET_FLAGS = ["budget-max-tokens", "budget-max-cost-nano-usd"] as const;
+const BUDGET_ENV_KEYS = [
+  "TWO_BROTHERS_BUDGET_MAX_TOKENS",
+  "TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD",
+] as const;
+
+async function withBudgetEnv<T>(
+  values: Record<string, string | undefined>,
+  fn: () => T | Promise<T>,
+): Promise<T> {
+  const previous = new Map(BUDGET_ENV_KEYS.map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test("budget flags parse safe integers and override env in dry-run config", async () => {
+  await withBudgetEnv(
+    {
+      TWO_BROTHERS_BUDGET_MAX_TOKENS: "800",
+      TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD: "900",
+    },
+    async () => {
+      const io = makeIO();
+      const code = await main(
+        [
+          "run",
+          "budget plan",
+          "--provider",
+          "mock",
+          "--dry-run",
+          "--json",
+          "--budget-max-tokens",
+          "0",
+          "--budget-max-cost-nano-usd",
+          String(Number.MAX_SAFE_INTEGER),
+        ],
+        io,
+      );
+      assert.equal(code, 0, io.err.join("\n"));
+      const plan = JSON.parse(io.out[0]);
+      assert.deepEqual(plan.config.runBudget.max_tokens, {
+        persisted: null,
+        effective: 0,
+        source: "config",
+      });
+      assert.deepEqual(plan.config.runBudget.max_cost_nano_usd, {
+        persisted: null,
+        effective: Number.MAX_SAFE_INTEGER,
+        source: "config",
+      });
+    },
+  );
+});
+
+test("budget flags reject negative fractional unsafe empty and missing values", async () => {
+  await withBudgetEnv(
+    {
+      TWO_BROTHERS_BUDGET_MAX_TOKENS: undefined,
+      TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD: undefined,
+    },
+    async () => {
+      for (const flag of BUDGET_FLAGS) {
+        for (const value of ["-1", "1.5", String(Number.MAX_SAFE_INTEGER + 1), ""]) {
+          const io = makeIO();
+          const code = await main(
+            ["run", "invalid budget", "--provider", "mock", "--dry-run", `--${flag}=${value}`],
+            io,
+          );
+          assert.equal(code, 2, `${flag}=${JSON.stringify(value)}: ${io.err.join("\n")}`);
+          assert.match(io.err.join("\n"), /invalid whole-run .*non-negative safe integer/);
+          assert.ok(io.err.join("\n").includes(`--${flag} <n>`));
+          assert.deepEqual(io.out, []);
+        }
+        const missing = makeIO();
+        assert.equal(
+          await main(["run", "invalid budget", "--provider", "mock", `--${flag}`], missing),
+          2,
+        );
+        assert.ok(missing.err.join("\n").includes(`--${flag}`));
+        assert.match(missing.err.join("\n"), /Usage: two-brothers run/);
+        assert.deepEqual(missing.out, []);
+      }
+    },
+  );
+});
+
+test("budget flags are scoped to run/chat/tui/serve/config and appear in help", async () => {
+  for (const command of ["run", "chat", "tui", "serve", "config"]) {
+    const io = makeIO();
+    const code = await main(
+      [command, "--budget-max-tokens", "1", "--budget-max-cost-nano-usd", "2", "--help"],
+      io,
+    );
+    assert.equal(code, 0, `${command}: ${io.err.join("\n")}`);
+    assert.ok(io.out.join("\n").includes("--budget-max-tokens"), `${command} token help`);
+    assert.ok(io.out.join("\n").includes("--budget-max-cost-nano-usd"), `${command} cost help`);
+  }
+  for (const command of ["doctor", "sessions", "models", "mcp", "onboard", "selftest"]) {
+    const io = makeIO();
+    const code = await main([command, "--budget-max-tokens", "1"], io);
+    assert.equal(code, 2, `${command}: ${io.err.join("\n")}`);
+    assert.match(io.err.join("\n"), /Unknown option '--budget-max-tokens'/);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// (iv) chat REPL slash commands: expansion, /commands, unknown names
 // ---------------------------------------------------------------------------
 
 function writeCommand(root: string, name: string, source: string): void {
@@ -234,6 +353,8 @@ const PINNED_ENV_KEYS = [
   "TWO_BROTHERS_COMPACT_THRESHOLD_TOKENS",
   "TWO_BROTHERS_CONTEXT_WINDOW",
   "TWO_BROTHERS_STREAM_TOKENS",
+  "TWO_BROTHERS_BUDGET_MAX_TOKENS",
+  "TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD",
 ] as const;
 
 interface ChatProcessResult {

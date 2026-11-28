@@ -74,6 +74,8 @@ import {
   FLAGS,
   allFlagNames,
   commandHelp,
+  renderCommandHelp,
+  renderFullHelp,
 } from "../src/clihelp.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -490,6 +492,62 @@ function assertCatalogueCoherent(): void {
 // ---------------------------------------------------------------------------
 // tests
 // ---------------------------------------------------------------------------
+
+test("whole-run budget flags have command-scoped help and env mappings", () => {
+  const commands = ["run", "chat", "tui", "serve", "config"];
+  for (const flag of ["budget-max-tokens", "budget-max-cost-nano-usd"]) {
+    assert.equal(FLAGS[flag]?.value, "<n>");
+    assert.match(FLAGS[flag]?.description ?? "", /non-negative safe integer/);
+    assert.match(FLAGS[flag]?.description ?? "", /run\/chat\/tui\/serve\/config/);
+    for (const command of commands) {
+      const spec = commandHelp(command);
+      assert.ok(spec?.flags.includes(flag), `${command} help omits --${flag}`);
+      assert.ok(spec?.acceptedFlags?.includes(flag), `${command} rejects --${flag}`);
+      assert.ok(renderCommandHelp(command).includes(`--${flag}`));
+    }
+  }
+  assert.match(FLAGS["budget-max-cost-nano-usd"]?.description ?? "", /1 USD = 1 000 000 000/);
+  assert.match(FLAGS["budget-max-cost-nano-usd"]?.description ?? "", /local weights/);
+  assert.deepEqual(
+    ENVIRONMENT.filter((entry) => entry.variable.startsWith("TWO_BROTHERS_BUDGET_")),
+    [
+      {
+        variable: "TWO_BROTHERS_BUDGET_MAX_TOKENS",
+        flag: "--budget-max-tokens",
+        note: "run/chat/tui/serve/config",
+      },
+      {
+        variable: "TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD",
+        flag: "--budget-max-cost-nano-usd",
+        note: "run/chat/tui/serve/config",
+      },
+    ],
+  );
+  const full = renderFullHelp();
+  assert.ok(full.includes("TWO_BROTHERS_BUDGET_MAX_TOKENS"));
+  assert.ok(full.includes("TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD"));
+  assert.ok(full.includes("--budget-max-tokens"));
+  assert.ok(full.includes("--budget-max-cost-nano-usd"));
+});
+
+test(
+  "budget docs name both flags and no longer call the CLI surface env-only",
+  { skip: docsMissingReason },
+  () => {
+    const markdown = fs.readFileSync(docsPath, "utf-8");
+    assert.match(
+      markdown,
+      /\| `TWO_BROTHERS_BUDGET_MAX_TOKENS` \| `--budget-max-tokens`/,
+    );
+    assert.match(
+      markdown,
+      /\| `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` \| `--budget-max-cost-nano-usd`/,
+    );
+    assert.match(markdown, /`--budget-max-tokens <n>` and `--budget-max-cost-nano-usd <n>`/);
+    assert.match(markdown, /1 USD = 1 000 000 000/);
+    assert.doesNotMatch(markdown, /no `--budget-\*` CLI flags/i);
+  },
+);
 
 test(
   "docs env-var table and clihelp.ts ENVIRONMENT stay in sync (bidirectional)",

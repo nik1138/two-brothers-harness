@@ -370,6 +370,146 @@ test("CLI run enforces one token allowance across senior and junior", async () =
   );
 });
 
+test("CLI budget flags override env and enforce the shared token allowance", async () => {
+  await withEnv(
+    {
+      [TOKEN_ENV]: "40000",
+      [COST_ENV]: undefined,
+      [OUTPUT_ENV]: "5",
+      TWO_BROTHERS_SENIOR_MAX_TOKENS: undefined,
+      TWO_BROTHERS_JUNIOR_MAX_TOKENS: undefined,
+    },
+    async () => {
+      const io = makeIO();
+      await assert.rejects(
+        () =>
+          main(
+            [
+              "run",
+              "flagged shared budget",
+              "--provider",
+              "mock",
+              "--mode",
+              "json",
+              "--budget-max-tokens",
+              "800",
+            ],
+            io,
+          ),
+        /whole-run token budget exceeded before junior\/proposal/,
+      );
+    },
+  );
+});
+
+test("config and dry-run expose budget flags over env and persisted settings", async () => {
+  const temp = tmpdir();
+  const sessionFile = path.join(temp.root, "dry-run.jsonl");
+  try {
+    const store = new SettingsStore(path.join(temp.root, "settings.json"));
+    store.writeRunBudget({ max_tokens: 1_000, max_cost_nano_usd: 2_000 });
+    await withEnv({ [TOKEN_ENV]: "800", [COST_ENV]: "900" }, async () => {
+      const jsonIO = makeIO();
+      assert.equal(
+        await main(
+          [
+            "config",
+            "--sessions-dir",
+            temp.root,
+            "--json",
+            "--budget-max-tokens",
+            "0",
+            "--budget-max-cost-nano-usd",
+            "123",
+          ],
+          jsonIO,
+        ),
+        0,
+        jsonIO.err.join("\n"),
+      );
+      const view = JSON.parse(jsonIO.out[0]);
+      assert.deepEqual(view.runBudget.max_tokens, {
+        persisted: 1_000,
+        effective: 0,
+        source: "config",
+      });
+      assert.deepEqual(view.runBudget.max_cost_nano_usd, {
+        persisted: 2_000,
+        effective: 123,
+        source: "config",
+      });
+
+      const humanIO = makeIO();
+      assert.equal(
+        await main(
+          ["config", "--sessions-dir", temp.root, "--budget-max-tokens", "0", "--budget-max-cost-nano-usd", "123"],
+          humanIO,
+        ),
+        0,
+        humanIO.err.join("\n"),
+      );
+      assert.match(humanIO.out.join("\n"), /whole-run budget:\n  max-tokens: 0 .*source config/);
+      assert.match(humanIO.out.join("\n"), /max-cost-nano-usd: 123 .*source config/);
+
+      const dryJSON = makeIO();
+      assert.equal(
+        await main(
+          [
+            "run",
+            "budget dry run",
+            "--provider",
+            "mock",
+            "--dry-run",
+            "--json",
+            "--session-file",
+            sessionFile,
+            "--budget-max-tokens",
+            "0",
+            "--budget-max-cost-nano-usd",
+            "123",
+          ],
+          dryJSON,
+        ),
+        0,
+        dryJSON.err.join("\n"),
+      );
+      const plan = JSON.parse(dryJSON.out[0]);
+      assert.equal(plan.config.runBudget.max_tokens.effective, 0);
+      assert.equal(plan.config.runBudget.max_cost_nano_usd.effective, 123);
+      assert.equal(fs.existsSync(sessionFile), false);
+
+      const dryHuman = makeIO();
+      assert.equal(
+        await main(
+          [
+            "run",
+            "budget dry run",
+            "--provider",
+            "mock",
+            "--dry-run",
+            "--session-file",
+            sessionFile,
+            "--budget-max-tokens",
+            "0",
+            "--budget-max-cost-nano-usd",
+            "123",
+          ],
+          dryHuman,
+        ),
+        0,
+        dryHuman.err.join("\n"),
+      );
+      assert.match(
+        dryHuman.out.join("\n"),
+        /whole-run budget: max-tokens=0 \(source config\), max-cost-nano-usd=123 \(source config\)/,
+      );
+      assert.equal(fs.existsSync(sessionFile), false);
+    });
+  } finally {
+    temp.cleanup();
+  }
+});
+
 test("config --json reports stored/effective run budget without exposing keys", async () => {
   const temp = tmpdir();
   try {

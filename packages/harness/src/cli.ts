@@ -219,6 +219,8 @@ export const OPTIONS = {
   "junior-system": { type: "string" as const },
   "max-rounds": { type: "string" as const },
   "max-tokens": { type: "string" as const },
+  "budget-max-tokens": { type: "string" as const },
+  "budget-max-cost-nano-usd": { type: "string" as const },
   temperature: { type: "string" as const },
   timeout: { type: "string" as const },
   retries: { type: "string" as const },
@@ -399,6 +401,51 @@ function reportThinkingBudgetProblem(command: string, problem: string, io: CliIO
   return 2;
 }
 
+const RUN_BUDGET_FLAG_SPECS = [
+  {
+    flag: "budget-max-tokens",
+    env: "TWO_BROTHERS_BUDGET_MAX_TOKENS",
+    label: "whole-run token budget",
+  },
+  {
+    flag: "budget-max-cost-nano-usd",
+    env: "TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD",
+    label: "whole-run nano-USD cost budget",
+  },
+] as const;
+
+/**
+ * Validate the CLI/env whole-run allowances before a command starts. An explicit
+ * flag wins over its env counterpart even when the flag is zero; `resolveConfig`
+ * repeats the strict check for programmatic callers and the server config path.
+ */
+function runBudgetCliProblem(values: Record<string, any>): string | null {
+  for (const spec of RUN_BUDGET_FLAG_SPECS) {
+    const flagged = values[spec.flag] !== undefined;
+    const raw = flagged ? values[spec.flag] : process.env[spec.env];
+    if (raw === undefined || (!flagged && raw.trim() === "")) continue;
+    const text = String(raw).trim();
+    const parsed = text === "" ? Number.NaN : Number(text);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      const shown =
+        text.length > 48 ? `${text.slice(0, 48)}…<clipped ${text.length} chars>` : text;
+      return (
+        `invalid ${spec.label}: ${shown} ` +
+        `(use a non-negative safe integer; --${spec.flag} <n>)`
+      );
+    }
+  }
+  return null;
+}
+
+/** One usage-error block for a bad whole-run budget; returns exit code 2. */
+function reportRunBudgetCliProblem(command: string, problem: string, io: CliIO): number {
+  io.error(`[error] ${problem}`);
+  io.error(`Usage: ${commandUsage(command)}`);
+  io.error(`Run 'two-brothers ${command} --help'.`);
+  return 2;
+}
+
 const FLAG_TO_CONFIG: Record<string, string> = {
   provider: "provider",
   "provider-kind": "kind",
@@ -416,6 +463,8 @@ const FLAG_TO_CONFIG: Record<string, string> = {
   "junior-system": "juniorSystem",
   "max-rounds": "maxRounds",
   "max-tokens": "maxTokens",
+  "budget-max-tokens": "budgetMaxTokens",
+  "budget-max-cost-nano-usd": "budgetMaxCostNanoUsd",
   "thinking-budget": "thinkingBudget",
   temperature: "temperature",
   timeout: "timeout",
@@ -2022,6 +2071,12 @@ function renderDryRunPlan(plan: DryRunPlan): string[] {
       `keep-recent=${config.compaction.keepRecentChars} chars, ` +
       `reserve=${config.compaction.reserveChars} chars/` +
       `${config.compaction.reserveTokens} tokens`,
+  );
+  lines.push(
+    `whole-run budget: max-tokens=${config.runBudget.max_tokens.effective ?? "(unset)"} ` +
+      `(source ${config.runBudget.max_tokens.source}), ` +
+      `max-cost-nano-usd=${config.runBudget.max_cost_nano_usd.effective ?? "(unset)"} ` +
+      `(source ${config.runBudget.max_cost_nano_usd.source})`,
     `limits: max-tokens=${config.limits.maxTokens ?? "(unset)"} ` +
       `retries=${config.limits.retries} timeout=${config.limits.timeoutSeconds}s`,
   );
@@ -2073,6 +2128,8 @@ async function doRun(
   if (approvalProblem !== null) return reportApprovalModeProblem("run", approvalProblem, io);
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("run", thinkingProblem, io);
+  const budgetProblem = runBudgetCliProblem(values);
+  if (budgetProblem !== null) return reportRunBudgetCliProblem("run", budgetProblem, io);
   const cfg = resolveConfig(argsToConfigArgs(values));
   if (
     values.stream === true &&
@@ -2261,6 +2318,8 @@ async function doChat(
   if (approvalProblem !== null) return reportApprovalModeProblem("chat", approvalProblem, io);
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("chat", thinkingProblem, io);
+  const budgetProblem = runBudgetCliProblem(values);
+  if (budgetProblem !== null) return reportRunBudgetCliProblem("chat", budgetProblem, io);
   const cfg = resolveConfig(argsToConfigArgs(values));
   // `--stream-tokens` is a `run --stream` option; a REPL turn prints the
   // human transcript, so there is no stream sink to carry token records.
@@ -2721,6 +2780,8 @@ async function doTui(
   if (approvalProblem !== null) return reportApprovalModeProblem("tui", approvalProblem, io);
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("tui", thinkingProblem, io);
+  const budgetProblem = runBudgetCliProblem(values);
+  if (budgetProblem !== null) return reportRunBudgetCliProblem("tui", budgetProblem, io);
   if (isOutputMode(values.mode)) {
     io.error(
       "Error: tui is interactive; --mode takes consult|work|auto (print/json are run output modes).",
@@ -4394,6 +4455,8 @@ const CONFIG_OPTIONS = {
   "senior-model": { type: "string" as const },
   "junior-model": { type: "string" as const },
   "max-tokens": { type: "string" as const },
+  "budget-max-tokens": { type: "string" as const },
+  "budget-max-cost-nano-usd": { type: "string" as const },
   retries: { type: "string" as const },
   timeout: { type: "string" as const },
   mode: { type: "string" as const },
@@ -4420,6 +4483,8 @@ function doConfig(
     io.log(renderCommandHelp("config", style));
     return 0;
   }
+  const budgetProblem = runBudgetCliProblem(values);
+  if (budgetProblem !== null) return reportRunBudgetCliProblem("config", budgetProblem, io);
   let cfg: Config;
   try {
     cfg = resolveConfig(argsToConfigArgs(values));
@@ -4549,6 +4614,8 @@ async function doServe(
     io.log(renderCommandHelp("serve", style));
     return 0;
   }
+  const budgetProblem = runBudgetCliProblem(values);
+  if (budgetProblem !== null) return reportRunBudgetCliProblem("serve", budgetProblem, io);
   const host = values.host ?? "127.0.0.1";
   const port = Number.parseInt(values.port ?? "8600", 10);
   if (!Number.isFinite(port)) {

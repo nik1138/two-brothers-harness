@@ -11,7 +11,7 @@ import {
   type RunBudget,
 } from "../src/budget.ts";
 import { estimateTokens } from "../src/compaction.ts";
-import { resolveConfig } from "../src/config.ts";
+import { resolveConfig, runBudgetFromConfig } from "../src/config.ts";
 import { SharedContext, type ChatMessage } from "../src/context.ts";
 import { TwoBrothersHarness, runFailureUsage } from "../src/harness.ts";
 import { RunBudgetUsageError as PublicRunBudgetUsageError } from "../src/index.ts";
@@ -127,6 +127,39 @@ function expectBudget(
     return true;
   };
 }
+
+test("CLI-config budget values keep zero active and nano-USD units unchanged", () => {
+  const cfg = resolveConfig({
+    provider: "mock",
+    maxTokens: 5,
+    budgetMaxTokens: 0,
+    budgetMaxCostNanoUsd: 1_000_000_000,
+  });
+  const budget = runBudgetFromConfig(cfg);
+  assert.deepEqual(budget, { maxTokens: 0, maxCostNanoUsd: 1_000_000_000 });
+
+  const roles = {
+    senior: {
+      family: "openai-compatible" as const,
+      maxOutputTokens: 5,
+      price: { model: "local", inputPer1M: 0, outputPer1M: 0 },
+    },
+    junior: {
+      family: "openai-compatible" as const,
+      maxOutputTokens: 5,
+      price: { model: "local", inputPer1M: 0, outputPer1M: 0 },
+    },
+  };
+  const zeroTokens = new RunBudgetLedger({ maxTokens: 0 }, roles);
+  assert.throws(
+    () => zeroTokens.reserve("senior", "consult", [], []),
+    expectBudget({ role: "senior", kind: "consult", unit: "tokens", phase: "before" }),
+  );
+
+  const nanoUsd = new RunBudgetLedger({ maxCostNanoUsd: budget!.maxCostNanoUsd! }, roles);
+  const reservation = nanoUsd.reserve("senior", "consult", [], []);
+  assert.equal(reservation.costNanoUsd, 0, "zero-priced local weights cost zero nano-USD");
+});
 
 test("no run budget preserves the ordinary consult call sequence and usage", async () => {
   const senior = new MeteredProvider(new MockProvider(), 10, 5);
