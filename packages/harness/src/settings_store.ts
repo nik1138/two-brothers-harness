@@ -116,6 +116,13 @@ import {
 import { normalizeEffortValue, type EffortValue } from "./effort.ts";
 import { httpUrlOrigin, normalizeEndpointBaseUrl, sameHttpOrigin } from "./credential_origin.ts";
 import { defaultSecretBox, type SecretBox } from "./secretbox.ts";
+import {
+  acceptanceConfigFromPersisted,
+  acceptanceConfigToPersisted,
+  normalizeAcceptanceConfigPatch,
+  type AcceptanceConfig,
+  type AcceptanceConfigPatch,
+} from "./acceptance.ts";
 
 const ROLES = ["senior", "junior"] as const;
 type Role = (typeof ROLES)[number];
@@ -232,6 +239,16 @@ export const COMPACTION_SECTION = "compaction";
 /** Top-level settings section carrying the whole-run cross-role allowance. */
 export const RUN_BUDGET_SECTION = "run_budget";
 
+/** Top-level settings section carrying the executable acceptance gate. */
+export const ACCEPTANCE_SECTION = "acceptance";
+
+/** Persisted snake_case acceptance configuration (arguments are never secrets). */
+export interface PersistedAcceptanceSettings {
+  command?: string[];
+  timeout_ms?: number;
+  required?: boolean;
+}
+
 /** Schema version written by every settings write path. */
 export const SETTINGS_SCHEMA_VERSION = 1;
 
@@ -327,6 +344,7 @@ const KNOWN_SECTIONS = new Set<string>([
   APPROVAL_POLICY_SECTION,
   COMPACTION_SECTION,
   RUN_BUDGET_SECTION,
+  ACCEPTANCE_SECTION,
   "version",
 ]);
 
@@ -446,6 +464,33 @@ export function strictRunBudgetSettings(value: unknown): PersistedRunBudgetSetti
     }
     out[key as keyof PersistedRunBudgetSettings] = budget;
   }
+  return out;
+}
+
+/** Strict validation for one persisted `acceptance` section. */
+export function strictPersistedAcceptanceSettings(
+  value: unknown,
+): PersistedAcceptanceSettings {
+  if (!isRecord(value)) throw new TypeError("acceptance must be an object");
+  const allowed = new Set(["command", "timeout_ms", "required"]);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new TypeError(`unknown acceptance field: ${key}`);
+  }
+  const patch: AcceptanceConfigPatch = {};
+  if (Object.hasOwn(value, "command")) patch.command = value.command as string[] | null;
+  if (Object.hasOwn(value, "timeout_ms")) patch.timeoutMs = value.timeout_ms as number;
+  if (Object.hasOwn(value, "required")) patch.required = value.required as boolean;
+  const normalized = normalizeAcceptanceConfigPatch({
+    ...(Object.hasOwn(patch, "command") ? { command: patch.command } : {}),
+    ...(patch.timeoutMs !== undefined ? { timeout_ms: patch.timeoutMs } : {}),
+    ...(patch.required !== undefined ? { required: patch.required } : {}),
+  });
+  const out: PersistedAcceptanceSettings = {};
+  if (normalized.command !== undefined && normalized.command !== null) {
+    out.command = [...normalized.command];
+  }
+  if (normalized.timeoutMs !== undefined) out.timeout_ms = normalized.timeoutMs;
+  if (normalized.required !== undefined) out.required = normalized.required;
   return out;
 }
 
@@ -918,6 +963,21 @@ export class SettingsStore {
     this.writeRaw(raw);
   }
 
+  /** Full effective acceptance config; missing/damaged fields use safe defaults. */
+  readAcceptance(): AcceptanceConfig {
+    return acceptanceConfigFromPersisted(this.readRaw()[ACCEPTANCE_SECTION]);
+  }
+
+  /** Replace (or with `{}`, remove) the persisted acceptance section atomically. */
+  writeAcceptance(settings: PersistedAcceptanceSettings): void {
+    const normalized = strictPersistedAcceptanceSettings(settings);
+    const raw = this.readRaw();
+    this.assertWritable(raw);
+    if (Object.keys(normalized).length > 0) raw[ACCEPTANCE_SECTION] = normalized;
+    else delete raw[ACCEPTANCE_SECTION];
+    this.writeRaw(raw);
+  }
+
   /**
    * Persisted session-allowed `approvalPairKey` pairs for one session file
    * (empty when the session has none, when the section is missing/corrupt, or
@@ -1255,6 +1315,20 @@ export class SettingsStore {
     const storedRunBudget = runBudgetSection(raw[RUN_BUDGET_SECTION]);
     if (Object.keys(storedRunBudget).length > 0) {
       payload[RUN_BUDGET_SECTION] = storedRunBudget;
+    }
+    // Preserve valid acceptance fields independently. In particular, a damaged
+    // command must not erase a separately persisted `required: true` fail-closed
+    // directive during an unrelated role/plugin/provider save.
+    const rawAcceptance = raw[ACCEPTANCE_SECTION];
+    if (isRecord(rawAcceptance)) {
+      const config = acceptanceConfigFromPersisted(rawAcceptance);
+      const validTimeout =
+        typeof rawAcceptance.timeout_ms === "number" &&
+        Number.isSafeInteger(rawAcceptance.timeout_ms) &&
+        rawAcceptance.timeout_ms > 0;
+      if (config.command !== undefined || config.required || validTimeout) {
+        payload[ACCEPTANCE_SECTION] = acceptanceConfigToPersisted(config);
+      }
     }
 
     if (pending.length > 0) {

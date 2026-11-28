@@ -28,6 +28,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 
+import {
+  acceptanceSummaryLine,
+  harnessAcceptanceOptions,
+  type AcceptanceConfig,
+} from "../acceptance.ts";
 import { discoverCommands, expandCommand, matchCommand, type Command, type CommandCatalog } from "../commands.ts";
 import { findBaseCommand, type BaseCommand } from "../basecommands.ts";
 import {
@@ -504,6 +509,8 @@ export interface TuiAppOptions {
   commandsRoots?: string[];
   /** `--mcp-config` file path. */
   mcpConfig?: string;
+  /** Effective executable acceptance gate captured from settings plus flags/env at startup. */
+  acceptance?: AcceptanceConfig;
   /** `--stream-tokens`: append provider text deltas in place while a turn runs. */
   streamTokens?: boolean;
   /**
@@ -1310,6 +1317,7 @@ interface TurnSetup {
   endpoints: RoleEndpoints;
   resources: TuiResources;
   mcpConfig?: string;
+  acceptance?: AcceptanceConfig;
   /**
    * Private spill directory for oversized tool results (`<sessionsDir>/spill`).
    * The app always passes it; an embedded caller that omits it keeps the
@@ -1457,6 +1465,7 @@ async function buildTurnHarness(setup: TurnSetup): Promise<TurnHarness> {
     ...(setup.resources.skills.skills.length > 0 ? { skills: setup.resources.skills } : {}),
     ...(setup.onRuntimeEvent !== undefined ? { onEvent: setup.onRuntimeEvent } : {}),
     onStreamEvent: setup.onStreamEvent,
+    ...harnessAcceptanceOptions(setup.acceptance),
     ...(setup.streamTokens === true ? { streamTokens: true } : {}),
     ...(setup.dedupeInitialTask === true ? { dedupeInitialTask: true } : {}),
     ...(setup.signal !== undefined ? { signal: setup.signal } : {}),
@@ -3490,6 +3499,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
           runId: turnRunId,
           resources,
           ...(options.mcpConfig !== undefined ? { mcpConfig: options.mcpConfig } : {}),
+          ...(options.acceptance !== undefined ? { acceptance: options.acceptance } : {}),
           spillRoot: path.join(sessionsDir, "spill"),
           ...(options.streamTokens === true ? { streamTokens: true } : {}),
           ...(turnBudget !== undefined ? { budget: turnBudget } : {}),
@@ -3551,6 +3561,13 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
                   senior: roleCosts.senior === null ? null : roleCosts.senior.totalCost,
                   junior: roleCosts.junior === null ? null : roleCosts.junior.totalCost,
                 };
+          if (result.acceptance !== undefined) {
+            model = addNotice(
+              model,
+              result.acceptance.status === "passed" ? "info" : "error",
+              acceptanceSummaryLine(result.acceptance),
+            );
+          }
           lastElapsedMs = Date.now() - turnStartedAt;
           measureContext();
           const estimate = estimateRunCostFromUsage({
@@ -3581,9 +3598,13 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
           // provider's own message above.
           const errorsHint = providerFailureHint(result.errors.join("\n"));
           if (errorsHint !== null) model = addNotice(model, "info", errorsHint);
-          if (result.errors.length > 0) {
+          const acceptanceFailed =
+            result.acceptance !== undefined && result.acceptance.status !== "passed";
+          if (result.errors.length > 0 || acceptanceFailed) {
             lastFailedTask = { task, turnMode };
-            activity = "turn completed with errors — /retry re-sends it";
+            activity = acceptanceFailed
+              ? "acceptance not passed — decision withheld; /retry re-sends it"
+              : "turn completed with errors — /retry re-sends it";
             updateAttentionTitle("failed");
           } else {
             updateAttentionTitle("done");

@@ -14,8 +14,8 @@
  * tool_started / tool_completed / approval_requested / approval_resolved /
  * approval_auto_denied / approval_auto_allowed / todo_updated / prompt_audit /
  * call_usage / reasoning / usage / auto_route / review_degraded /
- * subagent_started / subagent_activity / subagent_completed / steering_dropped /
- * run_error / run_end) plus `run_id`
+ * acceptance_completed / subagent_started / subagent_activity /
+ * subagent_completed / steering_dropped / run_error / run_end) plus `run_id`
  * and `at` (epoch seconds). Event JSON keeps the Python field names
  * (`run_id`, `approval_id`) so sidecar files stay interchangeable with the
  * Python implementation; `prompt_audit` keeps its camelCase payload
@@ -41,6 +41,12 @@ import {
   type OperatorQuestion,
   type QuestionOutcome,
 } from "./permissions.ts";
+import type {
+  AcceptanceCheck,
+  AcceptanceEventProjection,
+  AcceptanceStatus,
+  AcceptanceUnverifiedCause,
+} from "./acceptance.ts";
 import type { CostPromptFamily } from "./cost.ts";
 import type { PromptAuditEntry } from "./harness.ts";
 import type { UsageTotals } from "./provider.ts";
@@ -394,6 +400,30 @@ export interface ReviewDegradedEvent extends RuntimeEventMeta {
   verdict: "revise";
 }
 
+/**
+ * Additive event: one executable acceptance verdict for one actual work
+ * deliverable revision. Emitted after the verifier settles and before senior
+ * verification/review. `checks` is a bounded copy (at most
+ * `ACCEPTANCE_EVENT_MAX_CHECKS`, each evidence field capped); the result keeps
+ * the complete normalized one-check-per-criterion report. Old consumers can
+ * ignore the event type without affecting protocol envelopes or session JSONL.
+ */
+export interface AcceptanceCompletedEvent extends RuntimeEventMeta {
+  type: "acceptance_completed";
+  /** Monotonic deliverable revision within this run (first deliverable = 1). */
+  deliverable_revision: number;
+  /** Completed work-mode revise iterations (0 on the first deliverable). */
+  round: number;
+  status: AcceptanceStatus;
+  criteria_count: number;
+  checks: AcceptanceCheck[];
+  /** True when `checks` omits the tail to keep the sidecar record bounded. */
+  checks_truncated?: boolean;
+  /** Machine-readable explanation when `status` is `unverified`. */
+  cause?: AcceptanceUnverifiedCause;
+  reason?: string;
+}
+
 /** The job raised; surfaced to the operator before run_end. */
 export interface RunErrorEvent extends RuntimeEventMeta {
   type: "run_error";
@@ -424,6 +454,8 @@ export interface RunEndEvent extends RuntimeEventMeta {
    * unchanged; `usage` itself never changes.
    */
   usage_by_role?: UsageByRole;
+  /** Bounded executable-gate outcome, present only when the gate was active. */
+  acceptance?: AcceptanceEventProjection;
 }
 
 /** Every typed runtime event the harness/manager/broker can emit. */
@@ -443,6 +475,7 @@ export type RuntimeEvent =
   | SteeringDroppedEvent
   | AutoRouteEvent
   | ReviewDegradedEvent
+  | AcceptanceCompletedEvent
   | UsageEvent
   | SubagentStartedEvent
   | SubagentActivityEvent

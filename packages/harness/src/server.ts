@@ -291,6 +291,14 @@ import {
   findBaseCommand,
   type BaseCommand,
 } from "./basecommands.ts";
+import {
+  acceptanceConfigToPersisted,
+  harnessAcceptanceOptions,
+  mergeAcceptanceConfig,
+  normalizeAcceptanceConfigPatch,
+  type AcceptanceConfig,
+  type AcceptanceConfigPatch,
+} from "./acceptance.ts";
 import { compactContext, type CompactionSettings } from "./compaction.ts";
 import { RunBudgetExceededError, type RunBudget } from "./budget.ts";
 import { discoverCommands, expandCommand, matchCommand, type CommandCatalog } from "./commands.ts";
@@ -400,6 +408,8 @@ import {
   envPluginSelectionNames,
   strictCompactionSettings,
   strictRunBudgetSettings,
+  strictPersistedAcceptanceSettings,
+  type PersistedAcceptanceSettings,
   type PersistedCompactionSettings,
   type PersistedRunBudgetSettings,
   type PluginSelection,
@@ -612,6 +622,8 @@ interface RunRequestData {
   workspace_id?: string;
   /** Strict per-run whole-run allowance; omitted fields inherit lower layers. */
   budget?: RunBudget;
+  /** Partial executable acceptance override for this run (snake_case JSON). */
+  acceptance?: AcceptanceConfigPatch;
   /**
    * Additive `POST /api/runs` option: stream provider thinking/text deltas as
    * ephemeral namespaced SSE frames (`event: token`). Strictly boolean when
@@ -651,6 +663,13 @@ function parseRunRequest(body: unknown): RunRequestData {
   req.provider = optionalString(body, "provider");
   req.workspace_id = optionalString(body, "workspace_id");
   req.budget = requestRunBudget(body);
+  if (body.acceptance !== undefined) {
+    try {
+      req.acceptance = normalizeAcceptanceConfigPatch(body.acceptance);
+    } catch (exc) {
+      throw new HttpError(400, errorDetail(exc));
+    }
+  }
   return req;
 }
 
@@ -1038,6 +1057,13 @@ export interface ServerOptions {
    */
   approvalPolicy?: ApprovalMode;
   /**
+   * Executable acceptance gate overlay (camelCase library option). Fields set
+   * here override the corresponding saved fields for this server process; a
+   * per-run request has final say. The overlay is never persisted. `command`
+   * is literal argv, spawned without a shell.
+   */
+  acceptance?: AcceptanceConfigPatch;
+  /**
    * Opt-in startup retention for `<sessionsDir>/spill`: when set to a positive
    * number of days, the server prunes valid spill files strictly older than
    * that age once at startup (it already holds the writer lock). Absent means
@@ -1090,6 +1116,8 @@ export interface ServerState {
   mcpConfig?: string;
   /** Test hook pass-through (see `ServerOptions.mcpLoadOptions`). */
   mcpLoadOptions?: McpLoadOptions;
+  /** Validated process-local acceptance overlay; never persisted. */
+  acceptanceOverride?: AcceptanceConfigPatch;
   /**
    * MCP outcome of the most recent run whose merged server set was non-empty:
    * per-server connected/failed statuses plus the bounded failure detail.
@@ -1210,7 +1238,23 @@ export function resolveDefaultWebDist(moduleUrl: string | URL = import.meta.url)
   return null;
 }
 
+function normalizeServerAcceptanceOptions(
+  value: AcceptanceConfigPatch | undefined,
+): AcceptanceConfigPatch | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new TypeError("acceptance must be an object");
+  const raw: Record<string, unknown> = {};
+  if (Object.hasOwn(value, "command")) raw.command = value.command;
+  if (Object.hasOwn(value, "timeoutMs")) raw.timeout_ms = value.timeoutMs;
+  if (Object.hasOwn(value, "required")) raw.required = value.required;
+  return normalizeAcceptanceConfigPatch(raw);
+}
+
 export function createServer(options: ServerOptions = {}): ServerHandle {
+  // Validate executable configuration before creating directories or acquiring
+  // the session writer lock. A bad boundary value is a startup programming
+  // error, never a silently weakened gate.
+  const acceptanceOverride = normalizeServerAcceptanceOptions(options.acceptance);
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : path.join(process.cwd(), "sessions");
@@ -1247,6 +1291,19 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   const approvalPolicyView = (): { mode: ApprovalMode; pinned: boolean } => ({
     mode: effectiveApprovalPolicy(),
     pinned: approvalPolicyOverride !== null,
+  });
+  // Per-field precedence: per-run request > process-local CLI/env or library
+  // overlay > persisted settings. Overlay fields are never written to disk.
+  const effectiveAcceptance = (
+    request?: AcceptanceConfigPatch,
+  ): AcceptanceConfig =>
+    mergeAcceptanceConfig(
+      mergeAcceptanceConfig(settingsStore.readAcceptance(), acceptanceOverride ?? {}),
+      request ?? {},
+    );
+  const acceptanceView = (): Record<string, unknown> => ({
+    ...acceptanceConfigToPersisted(effectiveAcceptance()),
+    pinned: acceptanceOverride !== undefined && Object.keys(acceptanceOverride).length > 0,
   });
 
   const layout = new SessionLayout(sessionsDir);
@@ -1389,6 +1446,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     pluginDiagnostics: [],
     mcpConfig: options.mcpConfig,
     mcpLoadOptions: options.mcpLoadOptions,
+    acceptanceOverride,
     lastMcpStatus: null,
     compactions: new Set<string>(),
     syncRuns: new Set<string>(),
@@ -1966,6 +2024,25 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       record.error = error.message;
     }
     if (isRecord(end.decision)) record.decision = end.decision;
+    const acceptance = isRecord(end.acceptance)
+      ? end.acceptance
+      : reversed.find((event) => event.type === "acceptance_completed");
+    if (
+      isRecord(acceptance) &&
+      (acceptance.status === "passed" ||
+        acceptance.status === "failed" ||
+        acceptance.status === "unverified")
+    ) {
+      record.acceptance = {
+        status: acceptance.status,
+        criteria_count:
+          typeof acceptance.criteria_count === "number" ? acceptance.criteria_count : 0,
+        checks: Array.isArray(acceptance.checks) ? acceptance.checks : [],
+        ...(acceptance.checks_truncated === true ? { checks_truncated: true } : {}),
+        ...(typeof acceptance.cause === "string" ? { cause: acceptance.cause } : {}),
+        ...(typeof acceptance.reason === "string" ? { reason: acceptance.reason } : {}),
+      };
+    }
     // Auto-mode routing honesty survives the rebuild: the effective route and
     // its reason are derived from the persisted `auto_route` event (the same
     // additive derivation RunRecord.public() applies to live records). `mode`
@@ -2021,6 +2098,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     subagentEndpoint?: RoleEndpoint | null,
     approvals?: ApprovalBroker,
     budget?: RunBudget,
+    acceptance?: AcceptanceConfig,
   ): Promise<HarnessResult> {
     const store = materializeStore(name, projectPath ?? workspace?.root ?? null);
     // OpenCode routes each conversation by this stable id (x-opencode-session);
@@ -2192,6 +2270,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       // the built-in tool parks structured operator questions on it, so a
       // question works with or without a bound workspace.
       ...(approvals ? { approvals } : {}),
+      ...harnessAcceptanceOptions(acceptance),
       subagents: {
         store: state.subagents,
         parentSession: name,
@@ -2310,6 +2389,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         subagentEndpoint,
         broker,
         req.budget,
+        effectiveAcceptance(req.acceptance),
       );
       // Workspace-instruction skips (oversize/binary/unreadable) are fail-soft
       // but must not be silent on the serve path; the TUI already prints them.
@@ -2322,6 +2402,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         cancelled: result.cancelled,
         decision: result.decision,
         errors: result.errors,
+        ...(result.acceptance !== undefined ? { acceptance: result.acceptance } : {}),
         usage: result.usage,
         ...(result.usageByRole !== undefined ? { usageByRole: result.usageByRole } : {}),
         // Additive run cost (wave 24): computed here, where the resolved
@@ -2901,6 +2982,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
             cfg.subagentEndpoint,
             undefined,
             runReq.budget,
+            effectiveAcceptance(runReq.acceptance),
           );
         } catch (exc) {
           if (exc instanceof RunConfigError) throw new HttpError(400, exc.message);
@@ -2915,6 +2997,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           events: result.messages,
           decision: result.decision,
           errors: result.errors,
+          ...(result.acceptance !== undefined ? { acceptance: result.acceptance } : {}),
         };
       } finally {
         // The run is over (or failed to start): release the session so the
@@ -3461,6 +3544,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         approval_policy: approvalPolicyView(),
         compaction: compactionView(),
         run_budget: runBudgetView(),
+        acceptance: acceptanceView(),
         // Additive schema state: a legacy file reports version null, a current
         // one 1, and a future-version or existing-but-unreadable document keeps
         // reads working while writable is false (writes then answer 409; the
@@ -3540,6 +3624,14 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           throw new HttpError(400, errorDetail(exc));
         }
       }
+      let acceptancePatch: PersistedAcceptanceSettings | null = null;
+      if (body.acceptance !== undefined) {
+        try {
+          acceptancePatch = strictPersistedAcceptanceSettings(body.acceptance);
+        } catch (exc) {
+          throw new HttpError(400, errorDetail(exc));
+        }
+      }
       let updated: PublicRuntimeSettings;
       try {
         if (body.subagent !== undefined) {
@@ -3609,6 +3701,14 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           throw new HttpError(500, `could not persist the run budget: ${errorDetail(exc)}`);
         }
       }
+      if (acceptancePatch !== null) {
+        try {
+          state.settingsStore.writeAcceptance(acceptancePatch);
+        } catch (exc) {
+          if (exc instanceof SettingsWriteRefusedError) throw exc;
+          throw new HttpError(500, `could not persist the acceptance settings: ${errorDetail(exc)}`);
+        }
+      }
       return {
         ...updated,
         subagent: state.settings.publicSubagent(),
@@ -3616,6 +3716,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         approval_policy: approvalPolicyView(),
         compaction: compactionView(),
         run_budget: runBudgetView(),
+        acceptance: acceptanceView(),
       };
     }),
   );

@@ -40,6 +40,7 @@
  * The summary still carries the decision — clipped, with the marker showing
  * what was cut.
  */
+import type { AcceptanceReport } from "./acceptance.ts";
 import type { Message } from "./protocol.ts";
 import type { UsageTotals } from "./provider.ts";
 
@@ -78,7 +79,9 @@ export interface HarnessResultSummary {
    * Present only when a cancelled run's last review was degraded. Completed
    * runs require a clean final acceptance; terminal non-acceptance fails.
    */
-  reviewDegraded?: true;
+  reviewDegraded?: boolean;
+  /** Latest executable gate outcome; absent on legacy/no-work runs. */
+  acceptance?: AcceptanceReport;
 }
 
 export interface RunStatusStreamEvent {

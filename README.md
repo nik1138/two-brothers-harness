@@ -88,8 +88,8 @@ Protocol in brief (full contract: [PROTOCOL.md](PROTOCOL.md), JSON Schema:
 - **Cycle**: consult → proposal → review → (revise → review)* → decision on
   acceptance; terminal reject or max-rounds revise must fail rather than force
   a decision. The fail-safe lane implements that contract; executable-work
-  artifact verification is committed in `feat-acceptance-surfaces`, but its
-  independent review found three blockers and remediation is in progress.
+  artifact verification is independently accepted at `835dd18` and integrated
+  with bounded input, fail-closed configuration and process-tree cleanup.
 
 Why this is cooperation, not subagents: [DESIGN.md](DESIGN.md).
 
@@ -179,10 +179,9 @@ proposed real-model P0/P1 gate remains pending. The five reviewed hardening
 lanes, fail-safe review, budget CLI flags, benchmark and asymmetric onboarding
 are integrated in `integrate-reviewed-lanes`; the latest full merged package
 gate passes 3003 tests / 2993 pass / 10 skip / 0 fail. Executable acceptance is
-committed as `fc53a65`, but independent review rejected it on stdin bounding,
-CLI/env fail-closed parsing and verifier process-tree cleanup; remediation is
-in progress. Final browser E2E, WSL and independent release-gate reruns remain;
-see
+independently accepted at `835dd18` and integrated; the cross-lane focused gate
+passes 165 tests / 162 pass / 3 POSIX skips / 0 fail. Final full-package, browser
+E2E, WSL and independent release-gate reruns remain; see
 [Distribution readiness](docs/distribution-readiness.md) for the exact state.
 Contributor gates remain in [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -40,12 +40,10 @@ decision before use.
 
 Updated 2026-11-28. The five independently reviewed P0/P1 lanes, fail-safe
 review, whole-run budget CLI flags, the equal-budget benchmark and asymmetric
-onboarding are integrated in the isolated `integrate-reviewed-lanes`
-worktree, branched from `main` (`6cfbdf1`). Executable acceptance is committed
-as `fc53a65`; independent review rejected it on verifier-stdin bounding,
-CLI/env fail-closed parsing and process-tree cleanup, so remediation is in
-progress before its merge. The integration has no release side effects:
-nothing is pushed, tagged or published.
+onboarding and executable acceptance are integrated in the isolated
+`integrate-reviewed-lanes` worktree, branched from `main` (`6cfbdf1`). Acceptance
+remediation is independently accepted at `835dd18`; the integration has no
+release side effects: nothing is pushed, tagged or published.
 
 | Priority | Concern | Lane state | Evidence |
 |---|---|---|---|
@@ -55,17 +53,18 @@ nothing is pushed, tagged or published.
 | P1 | Helper-subagent context preflight | integrated | independent review ACCEPT; same merged package gate |
 | P1 | Whole-run cross-role budget | integrated | independent review ACCEPT-WITH-NOTES; same merged package gate |
 | P0 | Fail-safe review and explicit terminal failure | integrated | independent review ACCEPT-WITH-NOTES: 2836 tests / 2827 pass / 9 skip / 0 fail; CLI E2E 19/19; reference tests 35/35 |
-| P0 | Executable acceptance and observable surfaces | `feat-acceptance-surfaces`, commit `fc53a65`, remediation in progress after independent REJECT | focused acceptance/CLI/server tests 26/26 and lane package 2855 tests / 2846 pass / 9 skip / 0 fail, but verifier stdin was unbounded, null/empty CLI/env could disable the gate, and timeout/abort lacked process-tree cleanup; web settings controls remain follow-up |
+| P0 | Executable acceptance and observable surfaces | integrated | independent review ACCEPT at `835dd18`; focused 34 tests / 31 pass / 3 POSIX skips, WSL 34 tests / 33 pass / 1 Windows skip, lane package 2863 tests / 2851 pass / 12 skip / 0 fail, CLI E2E 19/19; dedicated web settings controls remain follow-up |
 | P0 | Equal-budget blind benchmark harness | integrated | independent review ACCEPT at `3385dfa`; focused 39/39; lane package 2868 tests / 2859 pass / 9 skip / 0 fail; integration fixtures reconciled in `c71cd0e` |
 | P1 | Reproducible asymmetric onboarding | integrated | independent review ACCEPT at `850a3a0`; shared-context boundary, safe key indirection, valid modes/workspace limits and server/TUI credential-inheritance warning; integrated `clidocs` 10/10 |
 
-The latest full merged in-process package gate at `c71cd0e` (before the
-docs-only onboarding merge) passes: `npm test` 3003 tests / 2993 pass / 10 skip
-/ 0 fail. Typecheck and the 39 focused benchmark tests pass after integration;
-CLI E2E sources pass 19/19. The earlier spawn, build, dist CLI E2E, fault,
+The latest full merged in-process package gate before acceptance passes at
+`c71cd0e`: `npm test` 3003 tests / 2993 pass / 10 skip / 0 fail. After acceptance
+integration, typecheck and the cross-lane focused gate pass 165 tests / 162 pass
+/ 3 POSIX skips / 0 fail. The earlier spawn, build, dist CLI E2E, fault,
 selftest, reference, smoke, dependency, packaging and tarball evidence predates
-these latest merges and will be rerun on the final tree. Browser E2E, the true
-WSL POSIX pass and a separate final acceptance audit remain pending.
+the latest merges and will be rerun on the final tree. A fresh full-package run,
+browser E2E, the true WSL POSIX pass and a separate final acceptance audit
+remain pending.
 
 **Still open.** (1) *Marginal cooperation value is not yet demonstrated on
 real models.* LM Studio was reachable at `127.0.0.1:1234/v1/models` on
@@ -97,9 +96,8 @@ content, so its structured replies fail the protocol. **Conclusion: a
 1.7B-class local model cannot carry this benchmark.** The frontier-versus-local
 asymmetry this document asks about needs a frontier endpoint and key, or a
 larger local model; no cooperative-value claim is made until such a run lands.
-(2) Executable acceptance remediation must close the three independent-review
-blockers and then pass re-review and integration; the final merged-tree release
-gates also remain. (3) The `--budget-max-tokens`
+(2) Executable acceptance is independently accepted and integrated; the final
+merged-tree release gates remain. (3) The `--budget-max-tokens`
 and `--budget-max-cost-nano-usd` CLI flags are integrated. (4) The evidence-
 backed architectural refactor remains deferred until integration and real-
 model evidence justify one. (5) The server/TUI resolver still borrows a
@@ -213,11 +211,13 @@ review output is forced to `revise`, and terminal reject or max-rounds revise
 fails explicitly without a forced decision. Executable acceptance is committed
 as `fc53a65` with argv-only execution, CLI/env configuration, persisted and
 per-run server settings, run-record/SSE/sidecar observability, and failed-run
-status. Focused acceptance/CLI/server tests pass 26/26, but independent review
-rejected `fc53a65` on unbounded verifier stdin, CLI/env forms that can disable
-the gate, and incomplete timeout/abort process-tree cleanup. Remediation and
-re-review are pending. Dedicated web settings controls remain follow-up work,
-so the P0 is not closed.
+status. Executable acceptance is independently accepted at `835dd18` and
+integrated: argv-only execution, a 1 MiB stdin bound, fail-closed CLI/env
+configuration, bounded process-tree cleanup, exactly-once verification,
+decision withholding, and CLI/API/settings/run-record/SSE/session observability
+all carry focused tests. Dedicated web settings controls remain follow-up work;
+the core fail-safe/executable P0 is implemented, with final release gates still
+pending.
 
 **Done when:** malformed, missing, or degraded review output cannot silently
 become acceptance; a work-mode acceptance is tied to executable verification

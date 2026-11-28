@@ -205,9 +205,9 @@ the original and its sidecar stay byte-identical.
   decision on acceptance, with delegation → deliverable in `work` mode; the
   junior's objections are recorded explicitly (`decision.dissent`). Required
   fail-safe contract: a terminal reject or max-rounds revise ends in failure,
-  not a forced decision. Executable-work artifact verification is committed in
-  `feat-acceptance-surfaces`; independent review found three blockers and
-  remediation is in progress before integration.
+  not a forced decision. Executable-work artifact verification is independently
+  accepted at `835dd18` and integrated with bounded input, fail-closed
+  configuration and process-tree cleanup.
 - **Helper subagents**: the senior may hand a focused side task to a
   single-role helper with its own isolated conversation and provider — it never
   sees the brothers' context and it is not a second junior. When a whole-run

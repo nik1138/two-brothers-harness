@@ -170,6 +170,18 @@ import {
 import { maxTokensForRole, thinkingBudgetForRole, type Config } from "./config.ts";
 import { priceForModel, type ModelPrice } from "./cost.ts";
 import { resolveCredentialPair } from "./credential_origin.ts";
+import {
+  acceptanceEvidenceLines,
+  acceptanceEventProjection,
+  acceptanceFailureError,
+  cloneAcceptanceReport,
+  executeAcceptanceVerifier,
+  normalizeAcceptanceReport,
+  resolveAcceptanceTimeoutMs,
+  type AcceptanceReport,
+  type AcceptanceVerifier,
+  type AcceptanceVerifierInput,
+} from "./acceptance.ts";
 import { SharedContext, type ChatMessage } from "./context.ts";
 import {
   compactContext,
@@ -336,6 +348,14 @@ import {
   type SubagentStatus,
   type SubagentTranscriptEntry,
 } from "./subagent.ts";
+
+export type {
+  AcceptanceCheck,
+  AcceptanceReport,
+  AcceptanceStatus,
+  AcceptanceVerifier,
+  AcceptanceVerifierInput,
+} from "./acceptance.ts";
 
 const FALLBACK_TEXT = "The model did not return a structured reply; using the text as is.";
 
@@ -1069,6 +1089,26 @@ export interface HarnessOptions {
    */
   workspace?: Workspace;
   /**
+   * Executable work-acceptance gate (opt-in). When supplied, every actual work
+   * deliverable revision is verified exactly once before senior verification
+   * and review. Criteria are passed as opaque strings; the harness never
+   * interprets or executes them. A failed/unverified report forces `revise` and
+   * blocks the final decision. Without this option and without
+   * `requireAcceptanceVerification`, legacy work behavior is unchanged.
+   */
+  acceptanceVerifier?: AcceptanceVerifier;
+  /**
+   * Fail closed when no `acceptanceVerifier` is configured (default `false`).
+   * Active work runs produce an `unverified` acceptance report instead of
+   * silently accepting work. CLI/server onboarding is intentionally separate.
+   */
+  requireAcceptanceVerification?: boolean;
+  /**
+   * Bound one acceptance-verifier invocation (default 30 s, hard max 5 min).
+   * The verifier receives a signal aborted by this timeout or the run's stop.
+   */
+  acceptanceTimeoutMs?: number;
+  /**
    * Additive: the run's approval broker (a `RunApprovalBroker` on `serve`/TUI).
    * External tool mutations require an explicit allow from this broker; absent
    * a broker they are denied without execution. When set, the built-in
@@ -1356,6 +1396,11 @@ export interface HarnessResult {
    * `unstructured model reply for review` warning still records the degradation.
    */
   reviewDegraded?: boolean;
+  /**
+   * Latest executable work-acceptance report. Present only when the opt-in gate
+   * is active on a work run, including cancelled runs; absent on legacy runs.
+   */
+  acceptance?: AcceptanceReport;
 }
 
 interface ProviderCallTarget {
@@ -1421,12 +1466,23 @@ interface CooperationState {
    * final review, not any earlier degradation.
    */
   reviewDegraded: boolean;
+  /** Acceptance criteria/delegation captured before the first work deliverable. */
+  acceptanceCriteria: string[];
+  acceptanceDelegation: Record<string, unknown>;
+  /** Actual work deliverable revisions produced in this run. */
+  deliverableRevision: number;
+  /** Revisions already sent to the acceptance gate (exactly-once guard). */
+  acceptanceVerifiedRevisions: Set<number>;
+  /** Latest normalized report and the deliverable revision it describes. */
+  acceptanceReport?: AcceptanceReport;
+  acceptanceRevision?: number;
 }
 
 type NodeName =
   | "senior_route"
   | "senior_open"
   | "junior_answer"
+  | "acceptance_verify"
   | "senior_verify"
   | "senior_review"
   | "junior_revise"
@@ -2097,6 +2153,9 @@ export class TwoBrothersHarness {
       // Additive: present only when the run's final review was degraded, so a
       // clean run's `result` record keeps its pre-feature key set.
       ...(result.reviewDegraded === true ? { reviewDegraded: true } : {}),
+      ...(result.acceptance !== undefined
+        ? { acceptance: cloneAcceptanceReport(result.acceptance) }
+        : {}),
     };
   }
 
@@ -2614,7 +2673,17 @@ export class TwoBrothersHarness {
       warn ?? this.lastErrors,
       rebuild,
     );
-    return sanitizePayload(responseKind, reply.payload, reply.text, taskOf(state.ctx));
+    const payload = sanitizePayload(responseKind, reply.payload, reply.text, taskOf(state.ctx));
+    if (
+      responseKind === "delegation" &&
+      this.acceptanceGateConfigured() &&
+      asList(reply.payload.acceptance).length === 0
+    ) {
+      // Legacy sanitize supplies ["done"] for an empty list. The opt-in gate
+      // must instead see the real empty criteria and fail closed.
+      payload.acceptance = [];
+    }
+    return payload;
   }
 
   /**
@@ -4936,6 +5005,110 @@ export class TwoBrothersHarness {
     };
   }
 
+  // -- executable acceptance gate --------------------------------------------
+
+  private acceptanceGateConfigured(): boolean {
+    return (
+      this.options.acceptanceVerifier !== undefined ||
+      this.options.requireAcceptanceVerification === true
+    );
+  }
+
+  private acceptanceGateActive(state: CooperationState): boolean {
+    return state.mode === "work" && this.acceptanceGateConfigured();
+  }
+
+  private acceptancePassed(state: CooperationState): boolean {
+    return (
+      this.acceptanceGateActive(state) &&
+      state.acceptanceReport?.status === "passed" &&
+      state.acceptanceRevision === state.deliverableRevision
+    );
+  }
+
+  /** Optional result field; omitted entirely on legacy/no-work runs. */
+  private acceptanceResultField(state: CooperationState): { acceptance?: AcceptanceReport } {
+    if (!this.acceptanceGateActive(state)) return {};
+    if (state.acceptanceReport !== undefined) {
+      return { acceptance: cloneAcceptanceReport(state.acceptanceReport) };
+    }
+    const reason = "acceptance verification did not complete";
+    return {
+      acceptance: {
+        status: "unverified",
+        checks: state.acceptanceCriteria.map((_, criterionIndex) => ({
+          criterionIndex,
+          status: "unverified",
+          evidence: reason,
+        })),
+        cause: "incomplete",
+        reason,
+      },
+    };
+  }
+
+  private latestDeliverable(state: CooperationState): Record<string, unknown> | undefined {
+    for (let i = state.ctx.events.length - 1; i >= 0; i -= 1) {
+      const event = state.ctx.events[i]!;
+      if (event.kind === "deliverable") return event.payload;
+    }
+    return undefined;
+  }
+
+  /** Protocol payloads are JSON-safe; copy before crossing the callback boundary. */
+  private acceptancePayloadCopy(payload: Record<string, unknown>): Record<string, unknown> {
+    return JSON.parse(JSON.stringify(payload)) as Record<string, unknown>;
+  }
+
+  /**
+   * Verify the current work deliverable exactly once. The revision guard is
+   * defense in depth for the graph; review/decision never invoke the verifier.
+   */
+  private async acceptanceVerify(state: CooperationState): Promise<NodeResult> {
+    const revision = state.deliverableRevision;
+    if (state.acceptanceVerifiedRevisions.has(revision)) {
+      return this.routeAfterAcceptance(state);
+    }
+    state.acceptanceVerifiedRevisions.add(revision);
+
+    const deliverable = this.latestDeliverable(state);
+    let execution: Awaited<ReturnType<typeof executeAcceptanceVerifier>>;
+    if (deliverable === undefined) {
+      execution = {
+        report: normalizeAcceptanceReport(
+          { status: "failed", checks: [], reason: "work deliverable is missing" },
+          state.acceptanceCriteria,
+        ),
+        cancelled: false,
+      };
+    } else {
+      const input: Omit<AcceptanceVerifierInput, "signal"> = {
+        task: state.task,
+        criteria: [...state.acceptanceCriteria],
+        delegation: this.acceptancePayloadCopy(state.acceptanceDelegation),
+        deliverable: this.acceptancePayloadCopy(deliverable),
+        workspace: this.options.workspace,
+      };
+      execution = await executeAcceptanceVerifier(
+        this.options.acceptanceVerifier,
+        input,
+        resolveAcceptanceTimeoutMs(this.options.acceptanceTimeoutMs),
+        this.options.signal,
+      );
+    }
+
+    state.acceptanceReport = execution.report;
+    state.acceptanceRevision = revision;
+    this.emitRuntime({
+      type: "acceptance_completed",
+      deliverable_revision: revision,
+      round: state.rounds,
+      ...acceptanceEventProjection(execution.report),
+    });
+    if (execution.cancelled) throw new ProviderAbortError();
+    return this.routeAfterAcceptance(state);
+  }
+
   // -- nodes -----------------------------------------------------------------
 
   /**
@@ -5048,6 +5221,10 @@ export class TwoBrothersHarness {
         ? await this.ask(state, "senior", kind)
         : await this.consultNode(state, "senior", kind);
     this.append(state, "senior", "junior", kind, payload);
+    if (kind === "delegation" && this.acceptanceGateActive(state)) {
+      state.acceptanceCriteria = asList(payload.acceptance);
+      state.acceptanceDelegation = this.acceptancePayloadCopy(payload);
+    }
     return "junior_answer";
   }
 
@@ -5072,6 +5249,7 @@ export class TwoBrothersHarness {
       payload = await this.consultNode(state, "junior", kind);
     }
     this.append(state, "junior", "senior", kind, payload);
+    if (kind === "deliverable") state.deliverableRevision += 1;
     return this.routeAfterJunior(state);
   }
 
@@ -5123,6 +5301,17 @@ export class TwoBrothersHarness {
   }
 
   private routeAfterJunior(state: CooperationState): NodeResult {
+    const last = state.ctx.events[state.ctx.events.length - 1];
+    if (
+      this.acceptanceGateActive(state) &&
+      last.kind === "deliverable"
+    ) {
+      return "acceptance_verify";
+    }
+    return this.routeAfterAcceptance(state);
+  }
+
+  private routeAfterAcceptance(state: CooperationState): NodeResult {
     const last = state.ctx.events[state.ctx.events.length - 1];
     if (
       state.mode === "work" &&
@@ -5215,7 +5404,32 @@ export class TwoBrothersHarness {
             : "Review grounded in the senior's own workspace checks.";
       payload.notes = `${String(payload.notes ?? "")} ${grounding}`.trim();
     }
-    // A degraded review must never inherit sanitize's accepting default.
+    if (this.acceptanceGateActive(state)) {
+      const report: AcceptanceReport = state.acceptanceReport ?? {
+        status: "unverified",
+        checks: [],
+        cause: "incomplete",
+        reason: "acceptance verification did not complete",
+      };
+      payload.points = [
+        ...asList(payload.points),
+        ...acceptanceEvidenceLines(report),
+      ];
+    }
+    if (this.acceptanceGateActive(state) && !this.acceptancePassed(state)) {
+      // Model review cannot overrule executable acceptance. A fresh work
+      // deliverable must be produced and verified before an accept can survive.
+      payload.verdict = "revise";
+    }
+    // The degradation the reviewer's reply fell into: strict parse plus the one
+    // repair re-ask both failed, so sanitize + defaults produced this verdict —
+    // `accept` only when nothing usable survived (a `verdict` the reply did emit
+    // can survive sanitize, e.g. `revise`).
+    // Recorded on the run state (the LAST review wins — a later clean review
+    // clears it) and surfaced as one additive live event, emitted before this
+    // review's envelope (the `auto_route` ordering). The existing
+    // "unstructured model reply for review" warning still fires once; this
+    // signal is what machine consumers can see without reading warnings.
     state.reviewDegraded = this.lastReplyDegraded;
     if (state.reviewDegraded) payload.verdict = "revise";
     const verdict = String(payload.verdict ?? "revise");
@@ -5233,8 +5447,21 @@ export class TwoBrothersHarness {
   }
 
   private async juniorRevise(state: CooperationState): Promise<NodeResult> {
-    // A revision is the junior's proposal node: consult mode grounds it with
-    // the read-only belt, work mode keeps the plain pre-tools call.
+    if (state.mode === "work" && this.acceptanceGateActive(state)) {
+      // An acceptance revise is a request for another ACTUAL deliverable, not
+      // merely another plan. Reuse the mutating tool loop whenever available.
+      const tools = this.toolSet(state);
+      const payload =
+        tools.length > 0 && this.providers.junior.chatWithTools !== undefined
+          ? await this.juniorWithTools(state, tools)
+          : await this.ask(state, "junior", "deliverable");
+      this.append(state, "junior", "senior", "deliverable", payload);
+      state.deliverableRevision += 1;
+      state.rounds += 1;
+      return "acceptance_verify";
+    }
+    // Legacy/inactive gate: a revision is the junior's proposal node. Consult
+    // mode grounds it with the read-only belt; work mode keeps the plain call.
     const payload =
       state.mode === "work"
         ? await this.ask(state, "junior", "proposal")
@@ -5245,6 +5472,21 @@ export class TwoBrothersHarness {
   }
 
   private async seniorDecide(state: CooperationState): Promise<NodeResult> {
+    if (this.acceptanceGateActive(state) && !this.acceptancePassed(state)) {
+      // Defense in depth: even a malformed/stale report or an unexpected graph
+      // route can never turn unaccepted work into a final decision.
+      state.errors.push(
+        acceptanceFailureError(
+          state.acceptanceReport ?? {
+            status: "unverified",
+            checks: [],
+            cause: "incomplete",
+            reason: "acceptance verification did not complete",
+          },
+        ),
+      );
+      return "END";
+    }
     // Deliberately lean: the review immediately before this node already ran
     // the read-only checks, and the arbiter's final statement reads the
     // transcript instead of re-running tools.
@@ -5258,6 +5500,7 @@ export class TwoBrothersHarness {
   private routeReview(state: CooperationState): NodeResult {
     if (state.lastVerdict === "accept") return "senior_decide";
     if (state.rounds < state.maxRounds) return "junior_revise";
+    if (this.acceptanceGateActive(state) && !this.acceptancePassed(state)) return "senior_decide";
     throw new Error(
       `review did not accept after revision budget exhausted (verdict: ${state.lastVerdict})`,
     );
@@ -5267,6 +5510,7 @@ export class TwoBrothersHarness {
     senior_route: (state) => this.seniorRoute(state),
     senior_open: (state) => this.seniorOpen(state),
     junior_answer: (state) => this.juniorAnswer(state),
+    acceptance_verify: (state) => this.acceptanceVerify(state),
     senior_verify: (state) => this.seniorVerify(state),
     senior_review: (state) => this.seniorReview(state),
     junior_revise: (state) => this.juniorRevise(state),
@@ -5355,6 +5599,10 @@ export class TwoBrothersHarness {
       injectedSkills: new Set(),
       todos: [],
       reviewDegraded: false,
+      acceptanceCriteria: [],
+      acceptanceDelegation: {},
+      deliverableRevision: 0,
+      acceptanceVerifiedRevisions: new Set(),
     };
     this.emitStream({ type: "run_status", status: "started", at: nowIso() });
     try {
@@ -5440,8 +5688,16 @@ export class TwoBrothersHarness {
           : {}),
         ...(state.autoRoute !== undefined ? { autoRoute: { ...state.autoRoute } } : {}),
         ...(state.reviewDegraded ? { reviewDegraded: true } : {}),
+        ...this.acceptanceResultField(state),
       };
-      this.emitStream({ type: "run_status", status: "completed", at: nowIso() });
+      const acceptanceFailed =
+        result.acceptance !== undefined && result.acceptance.status !== "passed";
+      if (acceptanceFailed) status = "failed";
+      this.emitStream({
+        type: "run_status",
+        status: acceptanceFailed ? "failed" : "completed",
+        at: nowIso(),
+      });
       this.emitStream({ type: "result", result: this.streamSummary(result, ctx), at: nowIso() });
       return result;
     } catch (err) {
@@ -5476,6 +5732,7 @@ export class TwoBrothersHarness {
             : {}),
           ...(state.autoRoute !== undefined ? { autoRoute: { ...state.autoRoute } } : {}),
           ...(state.reviewDegraded ? { reviewDegraded: true } : {}),
+          ...this.acceptanceResultField(state),
         };
       }
       status = "failed";
