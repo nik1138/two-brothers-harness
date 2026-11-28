@@ -73,7 +73,7 @@ user → CLI → cooperation state machine (TypeScript package)
                 Senior: verify (workspace checks, work mode) → review
                          ├─ accept → decision (final)
                          ├─ revise + rounds left → junior revise → review
-                         └─ terminal reject / max-rounds revise → failure (required; open)
+                         └─ terminal reject / max-rounds revise → failure (required)
                          │
                          ▼
                 SharedContext (one shared append-only log)
@@ -87,8 +87,8 @@ Protocol in brief (full contract: [PROTOCOL.md](PROTOCOL.md), JSON Schema:
   `decision`, `message`.
 - **Cycle**: consult → proposal → review → (revise → review)* → decision on
   acceptance; terminal reject or max-rounds revise must fail rather than force
-  a decision. The current checkout still decides at the round limit, and its
-  work-mode verification is not yet an executable-artifact acceptance gate.
+  a decision. The fail-safe lane implements that contract; executable-work
+  artifact verification is being completed in the acceptance-surfaces lane.
 
 Why this is cooperation, not subagents: [DESIGN.md](DESIGN.md).
 
@@ -172,11 +172,13 @@ Full flags and per-command detail: [docs/cli-reference.md](docs/cli-reference.md
 ## Status
 
 Deterministic harness validation is not real-model benchmark evidence; the
-proposed real-model P0/P1 gate remains pending. Offline-gate results from
-isolated, unmerged improvement lanes do not validate a releasable merged tree,
-and no merged commit currently demonstrates these changes. Independent
-merged-tree acceptance is still required; contributor gates remain in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+proposed real-model P0/P1 gate remains pending. The five reviewed hardening
+lanes are integrated in `integrate-reviewed-lanes` and pass the merged offline
+gate, dependency checks, package checks and tarball clean-install smoke. The
+acceptance and benchmark lanes are not yet integrated, and independent browser
+E2E / WSL acceptance is still being completed; see
+[Distribution readiness](docs/distribution-readiness.md) for the exact state.
+Contributor gates remain in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository layout
 

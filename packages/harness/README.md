@@ -205,15 +205,17 @@ the original and its sidecar stay byte-identical.
   decision on acceptance, with delegation → deliverable in `work` mode; the
   junior's objections are recorded explicitly (`decision.dissent`). Required
   fail-safe contract: a terminal reject or max-rounds revise ends in failure,
-  not a forced decision. This checkout still decides at the round limit, and
-  executable-work artifact verification remains open.
+  not a forced decision. Executable-work artifact verification remains open in
+  the acceptance-surfaces lane.
 - **Helper subagents**: the senior may hand a focused side task to a
   single-role helper with its own isolated conversation and provider — it never
-  sees the brothers' context, its usage never enters their numbers, and it is
-  not a second junior. A workspace-bound helper gets the seven workspace
-  built-ins, its mutations park as ordinary approvals on the parent run, its
-  bounded transcript persists under `<sessions>/subagents/`, and the web
-  workspace and the TUI (`Ctrl+Y` / `/agents`) show the live helpers.
+  sees the brothers' context and it is not a second junior. When a whole-run
+  budget is active, helper calls are charged to that parent ledger; their
+  separate events and roll-ups remain available. A workspace-bound helper gets
+  the seven workspace built-ins, its mutations park as ordinary approvals on
+  the parent run, its bounded transcript persists under
+  `<sessions>/subagents/`, and the web workspace and the TUI
+  (`Ctrl+Y` / `/agents`) show the live helpers.
 - **Tools for both brothers**: in consult mode the senior's opening, the
   junior's proposal/revision and the senior's review may call the consult
   belt before emitting the structured reply (bounded; the four workspace
