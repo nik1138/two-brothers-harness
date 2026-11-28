@@ -18,6 +18,7 @@ One flat set of documents, grouped by what you are trying to do.
 
 ## Project
 
+- [Distribution readiness](distribution-readiness.md) — the asymmetric-model thesis, proposed benchmark gate, current status, and priorities before wider distribution.
 - [Backlog](backlog.md) — deferred work, shipped items, and design requirements.
 - [Design review](design-review.md) — the v0.1 critique and what changed since.
 - [Attribution](attribution.md) — the vendored MIT references and the code and ideas adopted from them.
