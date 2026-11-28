@@ -131,20 +131,30 @@ that can contribute domain evidence, independent challenge, data access,
 or bounded execution. The Senior remains the arbiter; the Junior's value
 must be measured on your tasks rather than assumed.
 
-> **Shared-context data boundary.** Both roles share one append-only context.
+> **Shared-context data and trust boundary.** Both roles share one append-only
+> context; there is no per-role private context between the Senior and Junior.
 > The Junior sees the same task context as the Senior, and evidence the Junior
 > retrieves or generates becomes visible to the Senior. A frontier Senior
 > therefore receives whatever a local Junior pulls in, and an external Junior
-> receives the task context. Make that data-sharing decision explicitly before
-> pointing either role at an endpoint outside your machine.
+> receives the task context. Tool results, file contents, Junior output and MCP
+> responses are untrusted data. There is no automatic DLP. Keep private data off
+> external endpoints, or explicitly accept that the shared task, retrieved
+> evidence and generated text may be sent to every configured external role.
+> This is an operator-controlled data policy, not a guarantee that prompt
+> injection will be prevented.
 
-For bare `run`/`chat`, use a complete URL/key pair for each role. The CLI
-keeps these per-role keys separate, so credentials stay bound to their
-endpoint and the setup is reproducible in CI without putting keys in a
-script or settings file:
+For bare `run`/`chat`, the CLI has no persisted settings store. Remove any
+ambient shared credential pair before using a keyless local Junior: a URL-only
+role override can inherit the shared key only on the same origin, and an
+ambient `TWO_BROTHERS_API_KEY` must not become the local Junior's credential.
+The per-role keys stay separate and never need to appear in a script:
 
 ```powershell
-# Reference the key, never paste it into a command line.
+# Remove inherited shared credentials and any ambient Junior key first.
+Remove-Item Env:TWO_BROTHERS_BASE_URL, Env:TWO_BROTHERS_API_KEY -ErrorAction SilentlyContinue
+Remove-Item Env:TWO_BROTHERS_JUNIOR_API_KEY -ErrorAction SilentlyContinue
+
+# Reference the Senior key, never paste it into a command line.
 $env:SENIOR_API_KEY = "sk-..."
 
 $env:TWO_BROTHERS_SENIOR_BASE_URL = "https://api.example.com/v1"
@@ -153,29 +163,58 @@ $env:TWO_BROTHERS_SENIOR_MODEL    = "frontier-model-id"
 
 $env:TWO_BROTHERS_JUNIOR_BASE_URL = "http://127.0.0.1:1234/v1"
 $env:TWO_BROTHERS_JUNIOR_MODEL    = "small-local-model-id"
-# CLI run/chat only: a local endpoint that needs no auth leaves the Junior key
-# unset. (In PowerShell `$env:VAR = ""` removes the variable rather than setting
-# it to empty.) Do not reuse this keyless-Junior setup unchanged with serve/TUI;
-# see the credential-inheritance warning below.
+# This local endpoint requires no authentication, so the Junior key stays unset.
+# If it requires authentication, give it a DISTINCT per-role key instead:
+# $env:JUNIOR_API_KEY = "local-token"
+# $env:TWO_BROTHERS_JUNIOR_API_KEY = $env:JUNIOR_API_KEY
 
 # Discover each endpoint independently; keys are never printed. `--api-key-env`
 # names the variable to read, so the secret never appears in the command line.
 two-brothers models --base-url $env:TWO_BROTHERS_SENIOR_BASE_URL --api-key-env SENIOR_API_KEY
 two-brothers models --base-url $env:TWO_BROTHERS_JUNIOR_BASE_URL
+# For an authenticated local endpoint, add: --api-key-env JUNIOR_API_KEY
 
 # Validate both role configurations, then run one grounded cooperation cycle.
 two-brothers doctor
 two-brothers run "Inspect the migration evidence and challenge my rollback plan" --mode consult
 ```
 
-> **Server/TUI credential inheritance.** The `serve` and TUI runtime resolver
-> currently fills a missing role key from the other role even when the base
-> URLs differ; it warns, but still sends the borrowed credential. Do not combine
-> a keyed Senior with the keyless Junior above on those surfaces. Configure
-> separate per-role credentials or presets in the web Settings/TUI instead. If
-> the local endpoint truly needs no authentication, give it a distinct,
-> non-secret local token only when that endpoint accepts one; otherwise keep the
-> keyless asymmetric pair on bare `run`/`chat`.
+> **Credential origin boundary (`serve` and TUI).** The runtime resolver
+> refuses to borrow a missing role key from the other role when their endpoint
+> origins differ, before either provider is constructed. Same-origin key
+> inheritance remains intentional and tested. Empty connections can also
+> inherit the other role's complete pair; explicit clearance suppresses later
+> key reattachment.
+>
+> When the other role has a key, a keyless role on a different origin must be
+> explicitly cleared. A blank API-key field means "unchanged", not "no
+> authentication". The settings API accepts `clear_api_key: true` on the role
+> patch. With a loopback `serve` running on the same port and sessions directory,
+> use:
+>
+> ```powershell
+> $settingsBody = @{
+>   junior = @{
+>     provider = "openai"
+>     provider_ref = ""
+>     base_url = "http://127.0.0.1:1234/v1"
+>     model = "small-local-model-id"
+>     clear_api_key = $true
+>   }
+> } | ConvertTo-Json -Depth 3
+> Invoke-RestMethod -Method Put -Uri "http://127.0.0.1:8600/api/settings" `
+>   -ContentType "application/json" -Body $settingsBody
+> ```
+>
+> This persists `api_key_cleared: true` for the role in
+> `<sessions-dir>/settings.json` without key material. A later non-empty
+> `api_key` replaces the clearance; changing a stored role's base URL requires
+> either a replacement key or explicit clearance. Remove relevant environment
+> pins first because they override saved settings. The TUI save layer calls
+> this action `clearApiKey` and translates it to `clear_api_key`, but neither
+> the web Settings nor the visible TUI `/provider` form currently exposes a
+> clear-key control. Use the settings API above instead of assuming that
+> emptying a field clears the credential.
 
 For a task-adapted Junior, point its endpoint at your local inference server
 or compatible hosted endpoint and select the adapted model id. Keep the
@@ -193,9 +232,11 @@ improves decisions, run the same tasks under the same whole-run budget with
 that consulted or delegated.
 
 `onboard` persists one shared base URL for both roles, so the environment
-example above is for bare `run`/`chat`. Persist an asymmetric pair per role
-through the web workspace's Settings (or separate presets) when using `serve`
-or the TUI, and keep each role's credential on its own endpoint.
+example above is for bare `run`/`chat`. Persist asymmetric routes per role
+through the web workspace's Settings, separate presets or the settings API when
+using `serve` or the TUI. For a keyless role on a different origin, use the
+explicit credential clearance described above; blank API-key fields do not clear
+saved credentials.
 
 > **Local models (LM Studio, CPU):** small models on CPU can take 2–7+
 > minutes per provider call. The default `--timeout` (120 s) bounds *each
@@ -327,9 +368,12 @@ the same hero appears inside a selected session that has no transcript yet.
    keyboard path).
 2. **Set the models** — the Settings dialog opens from the bottom-left of the
    sidebar; per-role Senior/Junior provider, model, base URL, and API key
-   (keys are never echoed back; the server seals them at rest). Runs use the
-   configured models; there is no separate "mock" switch in the UI. The
-   composer's **Models** chip is the fast path: it opens the current
+   (keys are never echoed back; the server seals them at rest). A blank API-key
+   field leaves an existing key unchanged, and the web UI has no clear-key
+   control; use the settings API described in the asymmetric setup above for
+   explicit no-auth clearance. Runs use the configured models; there is no
+   separate "mock" switch in the UI. The composer's **Models** chip is the fast
+   path: it opens the current
    Senior/Junior routes, then a searchable provider-grouped model list of
    providers with a usable key (stored or environment-backed). The current
    route stays visible even when it is keyless (a manual connection or a local
@@ -730,7 +774,9 @@ the Ctrl+P palette):
    `API key: set` or `not set` (never the key value).
 2. Pick a role, then either a named preset (seed or stored) with one of its
    model ids, or a manual connection (Base URL / model / optional API key; the
-   key is masked while you type).
+   key is masked while you type). Leaving the key blank keeps any stored key;
+   the current form has no clear-key action, so use the settings API described
+   in the asymmetric setup above when explicit no-auth clearance is required.
 3. Saving is one atomic settings write with the key encrypted at rest; a failed
    save keeps the dialog open with the real error and changes nothing.
    Changing providers is refused while a turn or compaction is running.
