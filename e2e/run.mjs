@@ -626,6 +626,8 @@ async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunk
       env = tsEnv({
         TWO_BROTHERS_PROVIDER: 'openai',
         TWO_BROTHERS_BASE_URL: modelBase,
+        // Origin binding requires the shared URL/key pair; the fixture ignores the key.
+        TWO_BROTHERS_API_KEY: 'e2e-key',
         TWO_BROTHERS_SENIOR_MODEL: 'e2e-senior',
         TWO_BROTHERS_JUNIOR_MODEL: 'e2e-junior',
       })
