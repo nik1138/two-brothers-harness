@@ -321,8 +321,9 @@ the protocol reference and is not modified by work here either.
    and the session JSONL; the request resends the conversation
    OpenAI-style (bad reply as an assistant turn, repair instruction as a
    user turn). A still-bad reply falls back to sanitize + defaults + one
-   "unstructured model reply" warning — the tolerant boundary never throws
-   and `--max-rounds` is untouched. The kind-specific block
+   "unstructured model reply" warning — the tolerant payload boundary itself
+   does not throw, but a degraded review is forced to `revise` and terminal
+   non-acceptance fails the run before a decision. `--max-rounds` is untouched. The kind-specific block
    (`PAYLOAD_EXAMPLES`, `harness.ts`, code only — `shared/prompts.json` stays
    byte-identical) rides on the request's transcript user turn via
    `withReplyFormat`, not in the system prompt, so nodes with the same role and

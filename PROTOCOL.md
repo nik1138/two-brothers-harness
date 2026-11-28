@@ -168,6 +168,11 @@ The verdict on a proposal / result: accept, rework, or reject.
 - `notes` (string).
 - `points` (list[string]).
 
+A review without a usable verdict is recorded as `revise`, never `accept`.
+Only `accept` permits a subsequent `decision`. A `revise` or `reject` that
+remains terminal when the revision budget is exhausted fails the cycle before
+a decision envelope is created.
+
 ### `decision` — senior (arbiter) → user
 The **final decision**. A single such message ends the cycle.
 
@@ -214,9 +219,11 @@ senior.consult(junior)  ── consult / delegation
 junior.respond(context) ── proposal / deliverable
    │
    ▼
-senior.review(context)  ── accept | revise | reject
-   │  revise ──► loop (max_rounds)
-   ▼
+senior.review(context)
+   ├── accept ─────────────────────────────► senior.decision(context)
+   ├── revise + rounds left ─► junior.revise ─► senior.review(context)
+   └── terminal revise / reject ────────────► fail (no decision)
+
 senior.decision(context) ── decision (final)
    │
    ▼
@@ -230,8 +237,10 @@ The senior controls the cycle:
    work** (`delegation`), or **decide on its own**. By default — `consult`, so
    that cooperation is visible.
 3. Receives the junior's answer.
-4. Reviews it (`review`). If `revise` — sends additions and the cycle repeats
-   (bounded by `--max-rounds`, default 3).
+4. Reviews it (`review`). Only `accept` proceeds to `decision`. If `revise` —
+   sends additions and the cycle repeats (bounded by `--max-rounds`, default 3).
+   A malformed review is forced to `revise`; a terminal `revise` or `reject`
+   with no rounds left fails the run before a decision.
 5. Formulates the `decision` — the final decision with rationale, confidence,
    and the junior's objections.
 6. The harness prints the whole conversation with explicit role labels.

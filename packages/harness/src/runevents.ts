@@ -378,26 +378,17 @@ export interface AutoRouteEvent extends RuntimeEventMeta {
 }
 
 /**
- * Additive event: the review node's reply never produced a usable verdict, so
- * the tolerant boundary fell back to sanitize + defaults and the run continued
- * with the tolerant boundary's default verdict (`accept` when nothing usable
- * survives; a `verdict` the reply did emit can survive sanitize, e.g. `revise`)
- * — the pre-existing fail-soft behavior, unchanged.
- * The warning (`unstructured model reply for review`) already records the
- * degradation; this event makes it visible LIVE — the run's machine consumers
- * otherwise see only the accept. `round` is the discussion round the review
- * answered and `verdict` the sanitized verdict it fell back to. Emitted once
- * per degraded review, immediately before that review's envelope; persisted by
- * the run sidecar like every typed event, so the sidecar replay (type-driven)
- * needs no extra code. Consumers that do not know the type can ignore it
- * safely.
+ * The review reply produced no usable verdict after the permitted repair, so
+ * the harness persisted the fail-safe `revise` verdict. Emitted immediately
+ * before that review envelope and persisted by the run sidecar. The existing
+ * `unstructured model reply for review` warning records the same degradation.
  */
 export interface ReviewDegradedEvent extends RuntimeEventMeta {
   type: "review_degraded";
   /** Discussion round the degraded review answered (0 on the first review). */
   round: number;
-  /** The sanitized verdict the degraded review ended up with (normally `accept`). */
-  verdict: string;
+  /** Always `revise`: a degraded review cannot authorize a decision. */
+  verdict: "revise";
 }
 
 /** The job raised; surfaced to the operator before run_end. */

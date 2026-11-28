@@ -77,7 +77,13 @@ export function sanitizePayload(
     data.artifacts = asList(data.artifacts);
     data.confidence = asConfidence(data.confidence);
   } else if (kind === "review") {
-    if (!["accept", "revise", "reject"].includes(String(data.verdict))) data.verdict = "accept";
+    if (
+      data.verdict !== "accept" &&
+      data.verdict !== "revise" &&
+      data.verdict !== "reject"
+    ) {
+      data.verdict = "revise";
+    }
     if (data.notes === undefined) data.notes = "";
     data.points = asList(data.points);
   } else if (kind === "decision") {
@@ -156,7 +162,7 @@ export class TwoBrothersHarness {
     // 3) Senior reviews.
     let payload = await this.ask(ctx, "senior", "review");
     messages.push(ctx.makeAndAppend("senior", "junior", "review", payload));
-    let verdict = String(payload.verdict ?? "accept");
+    let verdict = String(payload.verdict ?? "revise");
 
     // 4) Revise loop.
     while (verdict !== "accept" && rounds < this.cfg.maxRounds) {
@@ -165,7 +171,12 @@ export class TwoBrothersHarness {
       messages.push(ctx.makeAndAppend("junior", "senior", "proposal", proposal));
       payload = await this.ask(ctx, "senior", "review");
       messages.push(ctx.makeAndAppend("senior", "junior", "review", payload));
-      verdict = String(payload.verdict ?? "accept");
+      verdict = String(payload.verdict ?? "revise");
+    }
+    if (verdict !== "accept") {
+      throw new Error(
+        `review did not accept after revision budget exhausted (verdict: ${verdict})`,
+      );
     }
 
     // 5) Senior makes the final decision.

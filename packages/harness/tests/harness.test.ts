@@ -3,7 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { TwoBrothersHarness, sanitizePayload, fileSessionTailsSize } from "../src/harness.ts";
+import {
+  TwoBrothersHarness,
+  sanitizePayload,
+  fileSessionTailsSize,
+  type HarnessRunFailure,
+} from "../src/harness.ts";
 import { resolveConfig } from "../src/config.ts";
 import { MockProvider, type Provider } from "../src/provider.ts";
 import type { ChatMessage } from "../src/context.ts";
@@ -13,12 +18,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-class ReviseProvider {
-  async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+class ReviseProvider extends MockProvider {
+  override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
     if (responseKind === "review") {
+      await super.chat(messages, responseKind);
       return '{"verdict": "revise", "notes": "needs rework", "points": ["details"]}';
     }
-    return new MockProvider().chat(messages, responseKind);
+    return super.chat(messages, responseKind);
   }
 }
 
@@ -95,17 +101,35 @@ test("work mode delegates and delivers", async () => {
   assert.ok(result.decision.decision);
 });
 
-test("revise loop is bounded", async () => {
+test("revise loop fails when the revision budget is exhausted", async () => {
   const harness = new TwoBrothersHarness(
     resolveConfig({ provider: "mock", mode: "consult", maxRounds: 2 }),
   );
   harness.providers.senior = new ReviseProvider() as unknown as TwoBrothersHarness["providers"]["senior"];
-  const result = await harness.run("rework the decision");
-  const kinds = result.messages.map((m) => m.kind);
-  assert.equal(kinds.filter((k) => k === "review").length, 3);
-  assert.equal(result.rounds, 2);
-  assert.equal(kinds[kinds.length - 1], "decision");
-  assert.ok(result.decision.decision);
+  const ctx = new SharedContext();
+  await assert.rejects(
+    () => harness.run("rework the decision", ctx),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "review did not accept after revision budget exhausted (verdict: revise)",
+      );
+      assert.deepEqual((error as HarnessRunFailure).usage, {
+        model_calls: 7,
+        input_tokens: 70,
+        output_tokens: 35,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      });
+      return true;
+    },
+  );
+  const kinds = ctx.events.map((message) => message.kind);
+  assert.equal(kinds.filter((kind) => kind === "review").length, 3);
+  assert.equal(kinds.filter((kind) => kind === "proposal").length, 3);
+  assert.equal(kinds.at(-1), "review");
+  assert.ok(!kinds.includes("decision"));
 });
 
 test("sanitizePayload keeps protocol shape", () => {

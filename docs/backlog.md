@@ -261,9 +261,11 @@ Design anchors that already exist:
   reply as an assistant turn, repair instruction as a user turn) with the
   zod issue paths/messages clipped to ~500 chars. A still-bad reply falls
   back to sanitize + defaults + the one existing "unstructured model reply"
-  warning — the tolerant boundary never throws, and the repair never touches
-  `--max-rounds`. Each role's kind-specific prompt assembly also appends one
-  tiny, strict-valid fenced payload example per kind (wave 30 moved this block
+  warning — the tolerant payload boundary itself does not throw, and the repair
+  never touches `--max-rounds`. A degraded `review` is forced to `revise`, and
+  terminal `revise`/`reject` fails before a decision. Each role's kind-specific
+  prompt assembly also appends one tiny, strict-valid fenced payload example
+  per kind (wave 30 moved this block
   from the system prompt to the transcript user turn; the audit section names
   stay stable). Adjacent fix needed by the repair path:
   `toolLoop` now returns the model's final reply — it used to return the

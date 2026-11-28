@@ -67,12 +67,13 @@ class ToolRecordingMock extends MockProvider {
 }
 
 /** Mock provider whose review always revises (forces the revise loop). */
-class ReviseProvider implements Provider {
-  async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+class ReviseProvider extends MockProvider {
+  override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
     if (responseKind === "review") {
+      await super.chat(messages, responseKind);
       return '{"verdict": "revise", "notes": "needs rework", "points": ["details"]}';
     }
-    return new MockProvider().chat(messages, responseKind);
+    return super.chat(messages, responseKind);
   }
 }
 
@@ -625,17 +626,58 @@ test("senior plugin-style extra tools join the verify slice unfiltered", async (
 // revise loop / routing
 // ---------------------------------------------------------------------------
 
-test("revise verdict at max_rounds ends the loop (options.maxRounds)", async () => {
+test("revise verdict at max_rounds fails without a decision (options.maxRounds)", async () => {
   const harness = new TwoBrothersHarness(cfg({ mode: "consult" }), {
     senior: new ReviseProvider(),
     maxRounds: 2,
   });
-  const result = await harness.run("rework the decision");
-  const ks = kinds(result);
-  assert.equal(ks.filter((k) => k === "review").length, 3); // initial + 2 revisions
-  assert.equal(result.rounds, 2);
-  assert.equal(ks[ks.length - 1], "decision");
-  assert.ok(result.decision.decision);
+  const ctx = new SharedContext();
+  await assert.rejects(
+    () => harness.run("rework the decision", ctx),
+    /review did not accept after revision budget exhausted \(verdict: revise\)/,
+  );
+  const ks = kinds({ messages: ctx.events } as HarnessResult);
+  assert.equal(ks.filter((kind) => kind === "review").length, 3);
+  assert.equal(ks.filter((kind) => kind === "proposal").length, 3);
+  assert.equal(ks.at(-1), "review");
+  assert.ok(!ks.includes("decision"));
+});
+
+test("reject verdict with no revision budget fails without a decision", async () => {
+  class RejectProvider extends MockProvider {
+    override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+      if (responseKind === "review") {
+        await super.chat(messages, responseKind);
+        return '{"verdict": "reject", "notes": "unsafe", "points": []}';
+      }
+      return super.chat(messages, responseKind);
+    }
+  }
+  const harness = new TwoBrothersHarness(cfg({ mode: "consult" }), {
+    senior: new RejectProvider(),
+    maxRounds: 0,
+  });
+  const ctx = new SharedContext();
+  await assert.rejects(
+    () => harness.run("reject this plan", ctx),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "review did not accept after revision budget exhausted (verdict: reject)",
+      );
+      assert.deepEqual(runFailureUsage(error), {
+        model_calls: 3,
+        input_tokens: 30,
+        output_tokens: 15,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      });
+      return true;
+    },
+  );
+  const ks = kinds({ messages: ctx.events } as HarnessResult);
+  assert.deepEqual(ks, ["message", "consult", "proposal", "review"]);
 });
 
 // ---------------------------------------------------------------------------

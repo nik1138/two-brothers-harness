@@ -110,9 +110,34 @@ test("lists are coerced", () => {
   assert.deepEqual(out.asks, []);
 });
 
-test("bad review verdict becomes accept", () => {
-  const out = sanitizePayload("review", { verdict: "whatever" }, "t");
-  assert.equal(out.verdict, "accept");
+test("invalid or missing review verdict becomes revise", () => {
+  const payloads: Array<Record<string, unknown> | null | undefined> = [
+    undefined,
+    null,
+    {},
+    { verdict: "whatever" },
+    { verdict: "" },
+    { verdict: null },
+    { verdict: 42 },
+    { verdict: true },
+    { verdict: ["accept"] },
+    { verdict: { value: "accept" } },
+  ];
+  for (const payload of payloads) {
+    const out = sanitizePayload("review", payload, "t");
+    assert.equal(out.verdict, "revise");
+  }
+});
+
+test("valid review verdicts are preserved and unknown keys are dropped", () => {
+  for (const verdict of ["accept", "revise", "reject"]) {
+    const out = sanitizePayload(
+      "review",
+      { verdict, notes: "checked", points: "one point", bogus: true },
+      "t",
+    );
+    assert.deepEqual(out, { verdict, notes: "checked", points: ["one point"] });
+  }
 });
 
 test("unknown keys are dropped", () => {

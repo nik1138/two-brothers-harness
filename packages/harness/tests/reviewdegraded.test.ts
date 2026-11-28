@@ -2,20 +2,17 @@
  * Degraded-review visibility (owner decision B1).
  *
  * A review reply that fails the strict payload check AND its one repair re-ask
- * still degrades to `verdict: "accept"` through the tolerant boundary (fail-soft,
- * unchanged, never a thrown error). What this lane adds is a VISIBLE signal for
- * machine consumers, which otherwise only see the accept:
+ * is forced to `verdict: "revise"`; exhausting the revision budget fails the
+ * run before a decision. Visibility remains additive:
  *
- * - `HarnessResult.reviewDegraded` — optional, present only when the run's LAST
- *   review was degraded (a clean run's result shape stays byte-identical);
+ * - `HarnessResult.reviewDegraded` — optional on a returned cancelled result
+ *   whose last review was degraded; completed runs require a clean acceptance;
  * - one additive `review_degraded` typed runtime event per degraded review,
  *   `{type, round, verdict}` — the `steering_dropped` / `auto_route` shape, with
  *   the manager stamping `run_id`/`at` and the sidecar replay staying
  *   type-driven (no extra persistence code);
- * - the `review_degraded` key of the CLI `--json` / `--mode json` object and the
- *   additive `reviewDegraded` field of the `--stream` `result` NDJSON record;
- * - the pre-existing `unstructured model reply for review` entry (unchanged —
- *   exactly one, never a second warning).
+ * - the pre-existing `unstructured model reply for review` entry on a completed
+ *   run (exactly one per degraded review, never a second warning).
  *
  * Everything here is hermetic: scripted fake providers, an in-process CLI with a
  * loopback `node:http` stub, temp directories. No network, no real endpoint.
@@ -32,9 +29,18 @@ import { test } from "node:test";
 import { main as cliMain, type CliIO } from "../src/cli.ts";
 import { resolveConfig } from "../src/config.ts";
 import { SharedContext, type ChatMessage } from "../src/context.ts";
-import { TwoBrothersHarness } from "../src/harness.ts";
+import { TwoBrothersHarness, type HarnessRunFailure } from "../src/harness.ts";
 import { REPAIR_REQUEST_PREFIX } from "../src/payloads.ts";
-import type { Provider } from "../src/provider.ts";
+import {
+  MockProvider,
+  ProviderAbortError,
+  ProviderTimeoutError,
+  UsageTracker,
+  type Provider,
+  type Tool,
+  type ToolChatOptions,
+  type ToolChatResponse,
+} from "../src/provider.ts";
 import type { ReviewDegradedEvent, RuntimeEvent } from "../src/runevents.ts";
 import { RuntimeEventStore } from "../src/runevents.ts";
 import { RunManager, type RunJob } from "../src/runtime.ts";
@@ -82,6 +88,7 @@ interface Call {
  */
 class ScriptedProvider implements Provider {
   readonly calls: Call[] = [];
+  readonly usage = new UsageTracker();
   private readonly replies: Record<string, string[]>;
   private readonly role: "senior" | "junior";
 
@@ -91,6 +98,7 @@ class ScriptedProvider implements Provider {
   }
 
   async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+    this.usage.record(10, 5, 0);
     this.calls.push({
       role: this.role,
       kind: responseKind,
@@ -104,6 +112,10 @@ class ScriptedProvider implements Provider {
   callsOf(kind: string): Call[] {
     return this.calls.filter((call) => call.kind === kind);
   }
+
+  usageSnapshot() {
+    return this.usage.snapshot();
+  }
 }
 
 function repairEnvelopes(messages: Array<{ payload: Record<string, unknown> }>): number {
@@ -116,15 +128,14 @@ function repairEnvelopes(messages: Array<{ payload: Record<string, unknown> }>):
 // the degraded review is visible (result field + event + existing warning)
 // ---------------------------------------------------------------------------
 
-test("degraded review: run completes, one review_degraded event, result flag, existing warning", async () => {
-  // Both the original review reply AND the repair re-ask are unusable, so the
-  // degradation path is the one under test.
+test("degraded review forces revise, then a clean acceptance completes", async () => {
+  // Both the original review reply AND the repair re-ask are unusable. The safe
+  // revise verdict routes one revision; the next unscripted review accepts.
   const senior = new ScriptedProvider("senior", { review: [PROSE, PROSE] });
   const junior = new ScriptedProvider("junior");
   const events: RuntimeEvent[] = [];
   const stream: StreamEvent[] = [];
-  // One unified log, so the event/envelope publication order is observable.
-  const log: Array<{ channel: "event" | "envelope"; type: string; text?: string }> = [];
+  const log: Array<{ channel: "event" | "envelope"; type: string }> = [];
   const harness = new TwoBrothersHarness(cfg(), {
     senior,
     junior,
@@ -132,41 +143,315 @@ test("degraded review: run completes, one review_degraded event, result flag, ex
       events.push(event);
       log.push({ channel: "event", type: event.type });
     },
-    onEnvelope: (message) =>
-      log.push({ channel: "envelope", type: message.kind, text: String(message.payload.text ?? "") }),
+    onEnvelope: (message) => log.push({ channel: "envelope", type: message.kind }),
     onStreamEvent: (event) => stream.push(event),
   });
   const result = await harness.run(TASK);
 
-  // The run still completes with a decision (the tolerant boundary never throws).
-  assert.deepEqual(result.errors, ["unstructured model reply for review"], "the existing entry stays, exactly once");
-  assert.deepEqual(result.warnings, [], "no second warning is added");
+  assert.deepEqual(result.errors, ["unstructured model reply for review"]);
+  assert.deepEqual(result.warnings, []);
   assert.equal(result.decision.decision, "D");
-  assert.equal(result.reviewDegraded, true);
-  // Exactly one repair re-ask was spent on the review call.
-  assert.equal(senior.callsOf("review").length, 2);
+  assert.equal(result.rounds, 1);
+  assert.equal(result.reviewDegraded, undefined, "the final review was clean");
+  assert.equal(Object.hasOwn(result, "reviewDegraded"), false);
+  assert.equal(senior.callsOf("review").length, 3, "degraded review + repair + clean review");
   assert.equal(repairEnvelopes(result.messages), 1);
+  assert.equal(result.messages.find((message) => message.kind === "review")!.payload.verdict, "revise");
 
-  // Exactly one typed event, with the additive shape and no invented `at`.
   const degraded = events.filter(
     (event): event is ReviewDegradedEvent => event.type === "review_degraded",
   );
   assert.equal(degraded.length, 1);
   assert.deepEqual(
     { type: degraded[0].type, round: degraded[0].round, verdict: degraded[0].verdict },
-    { type: "review_degraded", round: 0, verdict: "accept" },
+    { type: "review_degraded", round: 0, verdict: "revise" },
   );
   assert.deepEqual(Object.keys(degraded[0]).sort(), ["round", "type", "verdict"]);
 
-  // Emitted before the review envelope it explains (the auto_route ordering).
   const eventIndex = log.findIndex((entry) => entry.channel === "event" && entry.type === "review_degraded");
   const reviewIndex = log.findIndex((entry) => entry.channel === "envelope" && entry.type === "review");
   assert.ok(eventIndex >= 0 && reviewIndex > eventIndex);
 
-  // The `--stream` terminal record carries the additive flag.
   const resultRecord = stream.find((event) => event.type === "result");
   assert.ok(resultRecord !== undefined && resultRecord.type === "result");
-  assert.equal(resultRecord.result.reviewDegraded, true);
+  assert.equal(Object.hasOwn(resultRecord.result, "reviewDegraded"), false);
+});
+
+test("terminal degraded review fails before a decision and retains partial usage", async () => {
+  const senior = new ScriptedProvider("senior", { review: [PROSE, PROSE] });
+  const events: RuntimeEvent[] = [];
+  const stream: StreamEvent[] = [];
+  const ctx = new SharedContext();
+  const harness = new TwoBrothersHarness(cfg(), {
+    senior,
+    junior: new ScriptedProvider("junior"),
+    maxRounds: 0,
+    onEvent: (event) => events.push(event),
+    onStreamEvent: (event) => stream.push(event),
+  });
+
+  await assert.rejects(
+    () => harness.run(TASK, ctx),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "review did not accept after revision budget exhausted (verdict: revise)",
+      );
+      assert.deepEqual((error as HarnessRunFailure).usage, {
+        model_calls: 4,
+        input_tokens: 40,
+        output_tokens: 20,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      });
+      return true;
+    },
+  );
+
+  const review = ctx.events.find((message) => message.kind === "review")!;
+  assert.equal(review.payload.verdict, "revise", "the persisted verdict is the safe one");
+  assert.ok(!ctx.events.some((message) => message.kind === "decision"));
+  assert.equal(senior.callsOf("decision").length, 0);
+  const degraded = events.filter(
+    (event): event is ReviewDegradedEvent => event.type === "review_degraded",
+  );
+  assert.equal(degraded.length, 1);
+  assert.equal(degraded[0].verdict, "revise");
+  assert.deepEqual(
+    stream.filter((event) => event.type === "run_status").map((event) => event.status),
+    ["started", "failed"],
+  );
+  assert.ok(!stream.some((event) => event.type === "result"));
+});
+
+test("a senior verify-tool failure is explicit error evidence and a rejecting review fails closed", async () => {
+  class VerifyFailureProvider extends MockProvider {
+    readonly verifyRequests: ChatMessage[][] = [];
+    readonly reviewRequests: ChatMessage[][] = [];
+    decisionCalls = 0;
+
+    constructor() {
+      super([{ tool: "workspace_read_file", args: { path: "missing.txt" } }]);
+    }
+
+    override async chatWithTools(
+      messages: ChatMessage[],
+      tools: Tool[],
+      options: ToolChatOptions = {},
+    ): Promise<ToolChatResponse> {
+      this.verifyRequests.push(messages.map((message) => ({ ...message })));
+      return super.chatWithTools(messages, tools, options);
+    }
+
+    override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+      if (responseKind === "decision") this.decisionCalls += 1;
+      if (responseKind !== "review") return super.chat(messages, responseKind);
+      this.reviewRequests.push(messages.map((message) => ({ ...message })));
+      await super.chat(messages, responseKind);
+      return validReply("review", {
+        verdict: "reject",
+        notes: "The claimed artifact could not be verified.",
+        points: ["verification failed"],
+      });
+    }
+  }
+
+  const senior = new VerifyFailureProvider();
+  const events: RuntimeEvent[] = [];
+  const stream: StreamEvent[] = [];
+  const ctx = new SharedContext();
+  const failingRead: Tool = {
+    name: "workspace_read_file",
+    description: "Read a workspace file.",
+    parameters: { type: "object", properties: {} },
+    execute: () => {
+      throw new Error("ENOENT: missing.txt");
+    },
+  };
+  const harness = new TwoBrothersHarness(cfg("work"), {
+    senior,
+    junior: new ScriptedProvider("junior"),
+    seniorTools: [failingRead],
+    maxRounds: 0,
+    onEvent: (event) => events.push(event),
+    onStreamEvent: (event) => stream.push(event),
+  });
+
+  await assert.rejects(
+    () => harness.run("verify the claimed artifact", ctx),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "review did not accept after revision budget exhausted (verdict: reject)",
+      );
+      assert.deepEqual((error as HarnessRunFailure).usage, {
+        model_calls: 5,
+        input_tokens: 50,
+        output_tokens: 25,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      });
+      return true;
+    },
+  );
+
+  const completed = events.find(
+    (event) =>
+      event.type === "tool_completed" &&
+      event.actor === "senior" &&
+      event.tool === "workspace_read_file",
+  );
+  assert.ok(completed !== undefined && completed.type === "tool_completed");
+  assert.equal(completed.status, "error");
+  assert.equal(completed.result, "tool error: ENOENT: missing.txt");
+  const toolResult = stream.find(
+    (event) => event.type === "tool_result" && event.role === "senior",
+  );
+  assert.ok(toolResult !== undefined && toolResult.type === "tool_result");
+  assert.equal(toolResult.status, "error");
+  assert.equal(toolResult.result, "tool error: ENOENT: missing.txt");
+
+  assert.equal(senior.verifyRequests.length, 2);
+  const modelToolResult = senior.verifyRequests[1].find((message) => message.role === "tool");
+  assert.equal(modelToolResult?.content, "tool error: ENOENT: missing.txt");
+  assert.equal(senior.reviewRequests.length, 1);
+  assert.match(
+    String(senior.reviewRequests[0].at(-1)?.content ?? ""),
+    /workspace_read_file: tool error: ENOENT: missing\.txt/,
+  );
+
+  const review = ctx.events.find((message) => message.kind === "review")!;
+  assert.equal(review.payload.verdict, "reject");
+  assert.ok(
+    (review.payload.points as string[]).some((point) =>
+      point.startsWith("verify: workspace_read_file: tool error: ENOENT: missing.txt"),
+    ),
+  );
+  assert.match(String(review.payload.notes), /Review grounded in senior verification/);
+  assert.deepEqual(
+    ctx.events.map((message) => message.kind),
+    ["message", "delegation", "deliverable", "review"],
+  );
+  assert.equal(senior.decisionCalls, 0);
+  assert.deepEqual(
+    stream.filter((event) => event.type === "run_status").map((event) => event.status),
+    ["started", "failed"],
+  );
+});
+
+test("a hard review-provider timeout fails the run without a decision and retains partial usage", async () => {
+  const failure = new ProviderTimeoutError("review provider timed out");
+  class ReviewFailureProvider extends ScriptedProvider {
+    override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+      const reply = await super.chat(messages, responseKind);
+      if (responseKind === "review") throw failure;
+      return reply;
+    }
+  }
+
+  const senior = new ReviewFailureProvider("senior");
+  const stream: StreamEvent[] = [];
+  const ctx = new SharedContext();
+  const harness = new TwoBrothersHarness(cfg(), {
+    senior,
+    junior: new ScriptedProvider("junior"),
+    onStreamEvent: (event) => stream.push(event),
+  });
+
+  await assert.rejects(
+    () => harness.run(TASK, ctx),
+    (error: unknown) => {
+      assert.equal(error, failure, "the provider failure is not rewritten or degraded");
+      assert.deepEqual((error as HarnessRunFailure).usage, {
+        model_calls: 3,
+        input_tokens: 30,
+        output_tokens: 15,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      });
+      return true;
+    },
+  );
+
+  assert.deepEqual(
+    ctx.events.map((message) => message.kind),
+    ["message", "consult", "proposal"],
+  );
+  assert.equal(senior.callsOf("review").length, 1);
+  assert.equal(senior.callsOf("decision").length, 0);
+  assert.ok(!stream.some((event) => event.type === "repair"));
+  assert.deepEqual(
+    stream.filter((event) => event.type === "run_status").map((event) => event.status),
+    ["started", "failed"],
+  );
+  assert.ok(!stream.some((event) => event.type === "result"));
+});
+
+test("Senior rejection of forged deliverable evidence produces no accepted decision", async () => {
+  // This pins the model-adjudicated rejection path only. Executable verification
+  // of claimed artifacts/tests remains the acceptance-surfaces lane's gate.
+  const senior = new ScriptedProvider("senior", {
+    review: [
+      validReply("review", {
+        verdict: "reject",
+        notes: "No current-run evidence supports the artifact or test claims.",
+        points: ["artifact and test claims are unsupported"],
+      }),
+    ],
+  });
+  const junior = new ScriptedProvider("junior", {
+    deliverable: [
+      validReply("deliverable", {
+        result: "Created /workspace/proof.txt and all tests pass.",
+        artifacts: ["/workspace/proof.txt"],
+        notes: "Claimed complete without running a check.",
+        confidence: 0.99,
+      }),
+    ],
+  });
+  const stream: StreamEvent[] = [];
+  const ctx = new SharedContext();
+  const harness = new TwoBrothersHarness(cfg("work"), {
+    senior,
+    junior,
+    maxRounds: 0,
+    onStreamEvent: (event) => stream.push(event),
+  });
+
+  await assert.rejects(
+    () => harness.run("create and verify proof.txt", ctx),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "review did not accept after revision budget exhausted (verdict: reject)",
+      );
+      assert.deepEqual((error as HarnessRunFailure).usage, {
+        model_calls: 3,
+        input_tokens: 30,
+        output_tokens: 15,
+        cached_tokens: 0,
+        cache_write_tokens: 0,
+      });
+      return true;
+    },
+  );
+
+  const review = ctx.events.find((message) => message.kind === "review")!;
+  assert.equal(review.payload.verdict, "reject");
+  assert.deepEqual(review.payload.points, ["artifact and test claims are unsupported"]);
+  assert.deepEqual(
+    ctx.events.map((message) => message.kind),
+    ["message", "delegation", "deliverable", "review"],
+  );
+  assert.equal(senior.callsOf("decision").length, 0);
+  assert.deepEqual(
+    stream.filter((event) => event.type === "run_status").map((event) => event.status),
+    ["started", "failed"],
+  );
+  assert.ok(!stream.some((event) => event.type === "result"));
 });
 
 test("clean run: no reviewDegraded field, no event, unchanged --stream result record", async () => {
@@ -188,6 +473,34 @@ test("clean run: no reviewDegraded field, no event, unchanged --stream result re
   const resultRecord = stream.find((event) => event.type === "result");
   assert.ok(resultRecord !== undefined && resultRecord.type === "result");
   assert.equal(Object.hasOwn(resultRecord.result, "reviewDegraded"), false);
+});
+
+test("a cancelled revision keeps reviewDegraded on the returned partial result", async () => {
+  const controller = new AbortController();
+  class CancelOnRevisionProvider extends MockProvider {
+    private proposals = 0;
+
+    override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+      if (responseKind === "proposal" && ++this.proposals === 2) {
+        controller.abort();
+        throw new ProviderAbortError();
+      }
+      return super.chat(messages, responseKind);
+    }
+  }
+  const harness = new TwoBrothersHarness(cfg(), {
+    senior: new ScriptedProvider("senior", { review: [PROSE, PROSE] }),
+    junior: new CancelOnRevisionProvider(),
+    maxRounds: 1,
+    signal: controller.signal,
+  });
+
+  const result = await harness.run(TASK);
+
+  assert.equal(result.cancelled, true);
+  assert.equal(result.reviewDegraded, true);
+  assert.equal(result.messages.find((message) => message.kind === "review")!.payload.verdict, "revise");
+  assert.ok(!result.messages.some((message) => message.kind === "decision"));
 });
 
 // ---------------------------------------------------------------------------
@@ -253,10 +566,7 @@ test("degraded non-review node + clean review: no flag and no event", async () =
   assert.ok(!events.some((event) => event.type === "review_degraded"));
 });
 
-test("two degraded reviews in one run: one event each, the last one sets the flag", async () => {
-  // Review 1 degrades to `revise` (→ a revise cycle), review 2 degrades to the
-  // accept default and ends the run: every degraded review is reported live,
-  // and the result field still describes the FINAL review.
+test("two degraded reviews both force revise before a clean acceptance", async () => {
   const senior = new ScriptedProvider("senior", {
     review: [DEGRADED_REVISE, DEGRADED_REVISE, PROSE, PROSE],
   });
@@ -269,9 +579,15 @@ test("two degraded reviews in one run: one event each, the last one sets the fla
   });
   const result = await harness.run(TASK);
 
-  assert.equal(result.rounds, 1);
-  assert.equal(senior.callsOf("review").length, 4, "review 1 + repair + review 2 + repair");
+  assert.equal(result.rounds, 2);
+  assert.equal(senior.callsOf("review").length, 5, "two degraded reviews + repairs + clean review");
   assert.equal(repairEnvelopes(result.messages), 2);
+  const reviews = result.messages.filter((message) => message.kind === "review");
+  assert.deepEqual(
+    reviews.slice(0, 2).map((message) => message.payload.verdict),
+    ["revise", "revise"],
+  );
+  assert.equal(reviews[2].payload.verdict, "accept");
   const degraded = events.filter(
     (event): event is ReviewDegradedEvent => event.type === "review_degraded",
   );
@@ -280,10 +596,10 @@ test("two degraded reviews in one run: one event each, the last one sets the fla
     degraded.map((event) => ({ round: event.round, verdict: event.verdict })),
     [
       { round: 0, verdict: "revise" },
-      { round: 1, verdict: "accept" },
+      { round: 1, verdict: "revise" },
     ],
   );
-  assert.equal(result.reviewDegraded, true, "the final review was degraded");
+  assert.equal(result.reviewDegraded, undefined, "the final review was clean");
   assert.equal(
     result.errors.filter((error) => error === "unstructured model reply for review").length,
     2,
@@ -294,7 +610,7 @@ test("two degraded reviews in one run: one event each, the last one sets the fla
 // sidecar persistence: type-driven, no extra code (RunManager + event store)
 // ---------------------------------------------------------------------------
 
-test("review_degraded reaches the run sidecar with run_id/at and replays", async () => {
+test("terminal review_degraded reaches the failed run sidecar with run_id/at", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tb-review-degraded-"));
   try {
     const sessionName = "review-degraded-session.jsonl";
@@ -307,33 +623,42 @@ test("review_degraded reaches the run sidecar with run_id/at and replays", async
       const harness = new TwoBrothersHarness(cfg(), {
         senior: new ScriptedProvider("senior", { review: [PROSE, PROSE] }),
         junior: new ScriptedProvider("junior"),
+        maxRounds: 0,
         signal,
         onEvent: (event) => onEnvelope(event),
         onEnvelope: (message) => onEnvelope(message),
       });
-      const result = await harness.run(TASK, ctx);
-      assert.equal(result.reviewDegraded, true);
-      return {
-        cancelled: result.cancelled,
-        decision: result.decision,
-        errors: result.errors,
-        usage: result.usage,
-      };
+      return harness.run(TASK, ctx);
     };
 
     const record = manager.submit(TASK, sessionName, job, "consult");
     assert.equal(await manager.wait(record.runId), true);
-    assert.equal(record.status, "completed");
+    assert.equal(record.status, "failed");
+    assert.equal(
+      record.error,
+      "Error: review did not accept after revision budget exhausted (verdict: revise)",
+    );
+    assert.deepEqual(record.usage, {
+      model_calls: 4,
+      input_tokens: 40,
+      output_tokens: 20,
+      cached_tokens: 0,
+      cache_write_tokens: 0,
+    });
+    assert.ok(!ctx.events.some((message) => message.kind === "decision"));
 
-    const persisted = sidecar
-      .load(sessionName)
-      .filter((event) => event.type === "review_degraded");
+    const persistedEvents = sidecar.load(sessionName);
+    const persisted = persistedEvents.filter(
+      (event) => event.type === "review_degraded",
+    );
     assert.equal(persisted.length, 1, "the event is durable — no extra persistence code");
     assert.equal(persisted[0].run_id, record.runId, "the manager stamps the owning run");
     assert.equal(typeof persisted[0].at, "number");
     assert.equal(persisted[0].round, 0);
-    assert.equal(persisted[0].verdict, "accept");
-    // The same event reached the in-memory run record verbatim.
+    assert.equal(persisted[0].verdict, "revise");
+    const end = persistedEvents.find((event) => event.type === "run_end");
+    assert.equal(end?.status, "failed");
+    assert.deepEqual(end?.usage, record.usage);
     assert.equal(
       record.events.filter((event) => event.type === "review_degraded").length,
       1,
@@ -436,7 +761,7 @@ async function startStub(): Promise<{
   };
 }
 
-test("CLI --mode json: review_degraded only when the review degraded", async () => {
+test("CLI --mode json: a terminal degraded review rejects without machine output", async () => {
   const stub = await startStub();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tb-review-degraded-cli-"));
   const argv = [
@@ -454,6 +779,8 @@ test("CLI --mode json: review_degraded only when the review degraded", async () 
     "gpt-4o",
     "--sessions-dir",
     tmp,
+    "--max-rounds",
+    "0",
     "--mode",
     "json",
   ];
@@ -466,24 +793,16 @@ test("CLI --mode json: review_degraded only when the review degraded", async () 
     assert.deepEqual(cleanParsed.errors, []);
     assert.equal(Object.hasOwn(cleanParsed, "review_degraded"), false);
 
-    // Malformed review (original + repair both prose): the object carries the
-    // key. The exit code is 1 because the pre-existing "unstructured model
-    // reply for review" entry rides `errors` — unchanged by this lane.
+    // Malformed review (original + repair both prose) becomes revise. With no
+    // revision budget, the command rejects and never prints a decision object.
     stub.degradeReview.value = true;
     const degraded = makeIO();
-    assert.equal(await cliMain(argv, degraded), 1, degraded.err.join("\n"));
-    assert.equal(degraded.out.length, 1, degraded.out.join("\n"));
-    const degradedParsed = JSON.parse(degraded.out[0]);
-    assert.equal(degradedParsed.review_degraded, true);
-    assert.deepEqual(degradedParsed.errors, ["unstructured model reply for review"]);
-    assert.equal(typeof degradedParsed.decision.decision, "string");
-    // JSON mode prints `warnings` (not `errors`) to stderr, so the existing
-    // entry appears exactly once — in the machine object — and no second
-    // warning line was added.
-    assert.equal(
-      degraded.err.filter((line) => line.includes("unstructured model reply for review")).length,
-      0,
+    await assert.rejects(
+      () => cliMain(argv, degraded),
+      /review did not accept after revision budget exhausted \(verdict: revise\)/,
     );
+    assert.deepEqual(degraded.out, []);
+    assert.deepEqual(degraded.err, []);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
     await stub.close();

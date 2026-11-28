@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { TwoBrothersHarness, sanitizePayload } from "../src/harness.ts";
 import { resolveConfig } from "../src/config.ts";
 import { MockProvider } from "../src/provider.ts";
-import type { ChatMessage } from "../src/context.ts";
+import { SharedContext, type ChatMessage } from "../src/context.ts";
 
 class ReviseProvider {
   async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
@@ -14,6 +14,20 @@ class ReviseProvider {
       return '{"verdict": "revise", "notes": "needs rework", "points": ["details"]}';
     }
     return new MockProvider().chat(messages, responseKind);
+  }
+}
+
+class MalformedVerdictProvider extends MockProvider {
+  private readonly verdict: unknown;
+
+  constructor(verdict: unknown) {
+    super();
+    this.verdict = verdict;
+  }
+
+  override async chat(messages: ChatMessage[], responseKind = "message"): Promise<string> {
+    if (responseKind === "review") return JSON.stringify({ verdict: this.verdict });
+    return super.chat(messages, responseKind);
   }
 }
 
@@ -70,17 +84,39 @@ test("work mode delegates and delivers", async () => {
   assert.ok(result.decision.decision);
 });
 
-test("revise loop is bounded", async () => {
+test("terminal revise fails before a decision", async () => {
   const harness = new TwoBrothersHarness(
     resolveConfig({ provider: "mock", mode: "consult", maxRounds: 2 }),
   );
   harness.providers.senior = new ReviseProvider() as unknown as TwoBrothersHarness["providers"]["senior"];
-  const result = await harness.run("rework the decision");
-  const kinds = result.messages.map((m) => m.kind);
-  assert.equal(kinds.filter((k) => k === "review").length, 3);
-  assert.equal(result.rounds, 2);
-  assert.equal(kinds[kinds.length - 1], "decision");
-  assert.ok(result.decision.decision);
+  const context = new SharedContext();
+  await assert.rejects(
+    () => harness.run("rework the decision", context),
+    /review did not accept after revision budget exhausted \(verdict: revise\)/,
+  );
+  const kinds = context.events.map((event) => event.kind);
+  assert.equal(kinds.filter((kind) => kind === "review").length, 3);
+  assert.equal(kinds.includes("decision"), false);
+});
+
+test("non-string review verdicts sanitize to revise", () => {
+  for (const verdict of [["accept"], { value: "accept" }, null, 42, true]) {
+    assert.equal(sanitizePayload("review", { verdict }, "text").verdict, "revise");
+  }
+});
+
+test("array and object review verdicts cannot reach a decision", async () => {
+  for (const verdict of [["accept"], { value: "accept" }]) {
+    const harness = new TwoBrothersHarness(
+      resolveConfig({ provider: "mock", mode: "consult", maxRounds: 0 }),
+    );
+    harness.providers.senior = new MalformedVerdictProvider(verdict);
+    const context = new SharedContext();
+    await assert.rejects(() => harness.run("reject malformed review", context), /verdict: revise/);
+    const reviews = context.events.filter((event) => event.kind === "review");
+    assert.equal(reviews.at(-1)?.payload.verdict, "revise");
+    assert.equal(context.events.some((event) => event.kind === "decision"), false);
+  }
 });
 
 test("sanitizePayload keeps protocol shape", () => {
