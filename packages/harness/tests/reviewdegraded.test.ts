@@ -265,6 +265,7 @@ test("a senior verify-tool failure is explicit error evidence and a rejecting re
     name: "workspace_read_file",
     description: "Read a workspace file.",
     parameters: { type: "object", properties: {} },
+    mutability: "none",
     execute: () => {
       throw new Error("ENOENT: missing.txt");
     },
