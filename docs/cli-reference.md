@@ -1297,7 +1297,9 @@ session clears its list. A shell request's pair key contains the full approved
 command string — the same level of detail the runtime sidecar already records —
 never an API key or prompt body.
 
-**Structured operator questions (`ask_user`).** The built-in `ask_user` tool
+### Structured operator questions (`ask_user`)
+
+The built-in `ask_user` tool
 is available to both brothers on `serve`/TUI runs and parks a structured
 question on the same approval broker — no new envelope kind. Pending questions
 surface through the identical surface with two additive fields: the
@@ -1471,7 +1473,7 @@ per-role connection without leaving the terminal.
 | `--max-tokens` | int | — | (TS package) output-token cap for both roles (env `TWO_BROTHERS_MAX_TOKENS`; per-role `TWO_BROTHERS_SENIOR_MAX_TOKENS` / `TWO_BROTHERS_JUNIOR_MAX_TOKENS` override it); Anthropic's default stays 4096, OpenAI/Gemini omit the cap when unset |
 | `--budget-max-tokens` | int ≥ 0 (safe integer) | — (unset) | (TS package, `run`/`chat`/`tui`/`serve`/`config`) whole-run token allowance shared by both roles, the compaction summarizer and every helper subagent; `0` is an active zero allowance. Flag > env `TWO_BROTHERS_BUDGET_MAX_TOKENS` > persisted `run_budget.max_tokens` (where the command reads settings) > absent |
 | `--budget-max-cost-nano-usd` | int ≥ 0 (safe integer) | — (unset) | (TS package, `run`/`chat`/`tui`/`serve`/`config`) whole-run cost allowance in nano-USD (1 USD = 1 000 000 000 nano-USD), shared like the token allowance; `0` is active and local weights may use zero prices. Flag > env `TWO_BROTHERS_BUDGET_MAX_COST_NANO_USD` > persisted `run_budget.max_cost_nano_usd` (where the command reads settings) > absent |
-| `--thinking-budget` | int | — | (TS package) Anthropic extended-thinking budget in tokens, run-level for both roles (min 1024; only Anthropic Messages roles use it, other providers ignore it; env `TWO_BROTHERS_THINKING_BUDGET`; never persisted). When an Anthropic provider's effective `--max-tokens` does not exceed the budget, that provider's request cap is raised to budget + 1024 with one honest warning per provider instance (up to two when both roles are Anthropic); `temperature` is omitted while thinking is enabled (see [Anthropic extended thinking](#anthropic-extended-thinking-ts-package)) |
+| `--thinking-budget` | int | — | (TS package) Anthropic extended-thinking budget in tokens applied per request to both roles, not a whole-run limit (min 1024; only Anthropic Messages roles use it, other providers ignore it; env `TWO_BROTHERS_THINKING_BUDGET`; never persisted). When an Anthropic provider's effective `--max-tokens` does not exceed the budget, that provider's request cap is raised to budget + 1024 with one honest warning per provider instance (up to two when both roles are Anthropic); `temperature` is omitted while thinking is enabled (see [Anthropic extended thinking](#features-beyond-the-original-prototype)) |
 | `--mode` | `consult`, `work`, `auto` | `consult` | cooperation mode |
 | `--mode` | `print`, `json` | — | (TS package, `run` and each `chat` REPL turn) non-interactive automation output — see [Automation output](#automation-output-ts-package); `--mode work --json-events` stays possible because `print`/`json` are output modes, not cooperation modes |
 | `--json-events` | flag | off | (TS package, `run` and each `chat` REPL turn) alias for `--mode json` |
@@ -1497,6 +1499,18 @@ per-role connection without leaving the terminal.
 | `--keys-file` | path | `~/.two-brothers/tui-keys.json` | (TS package, `tui` only) user-authored JSON with TUI chord overrides for the rebindable global commands (command palette, shortcut reference, draft stash); a missing file means the defaults, an invalid file prints one diagnostic and falls back to the defaults without touching the screen; env `TWO_BROTHERS_TUI_KEYS_FILE`; never persisted; read at startup and re-read by `/keys reload` (or by `--keys-watch`); the same file is written atomically by the in-TUI editor (`/keys edit`) through the same schema |
 | `--keys-watch` | flag | off | (TS package, `tui` only) keep polling the captured keys file and live-apply valid chord edits through the same validated reload path as `/keys reload`; a valid change swaps the active table and posts one bounded notice naming the new chords, an invalid file keeps the last good chords with one bounded warning per detected change, an absent/unreadable file keeps them with an informational notice. `fs.watchFile` polling (~twice a second, debounced/coalesced); captured at startup, never persisted; `/keys show` reports the watch state (`on`/`off`/`unavailable`); env `TWO_BROTHERS_TUI_KEYS_WATCH=1` |
 | `--approval-mode` | `ask`, `readonly`, `edits`, `allow-all` | `ask` | (TS package) operator [approval mode](#approval-modes) for workspace actions (env `TWO_BROTHERS_APPROVAL_MODE`). `serve` pins it for its web runs and `tui` for the TUI process (in-memory only, never persisted; the saved `approval_policy` setting applies without a pin); `run`/`chat` accept it but bind no workspace. An unknown value is a usage error (exit 2); `allow-all` prints one visible warning |
+
+### Request controls versus whole-run accounting
+
+`--max-tokens` caps each provider request's output, with per-role environment
+overrides; `--thinking-budget` sets the Anthropic thinking budget on each
+request to both roles. The `--compact*` and `--context-window` options size
+context and compaction work, and retries issue additional model requests.
+None of these per-request controls reserves a whole-run token/cost allowance.
+Use `--budget-max-tokens` and `--budget-max-cost-nano-usd` (or their environment,
+settings and API equivalents) for one ledger across both roles, retries,
+compaction and helper subagents; see
+[Whole-run budget](#whole-run-budget-ts-package).
 
 ## Environment variables
 
@@ -2232,10 +2246,11 @@ them):
   0–25% jitter reduction, and a context-overflow payload triggers
   compact-and-retry instead of burning the retry budget.
 - **Anthropic extended thinking** (TS package) — `--thinking-budget <n>`
-  (`TWO_BROTHERS_THINKING_BUDGET`, run-level for both roles) makes every
-  Anthropic Messages request carry
+  (`TWO_BROTHERS_THINKING_BUDGET`, per request for both roles, not a whole-run
+  spending limit) makes each normal Anthropic Messages request carry
   `thinking: {type:"enabled", budget_tokens:n}` (plain, streaming and
-  tool-loop calls). The API requires `n >= 1024` and `max_tokens > n`; when a
+  tool-loop calls). The explicit chat `/compact` summarizer currently omits
+  this setting. The API requires `n >= 1024` and `max_tokens > n`; when a
   provider's effective `--max-tokens` leaves no room, that provider raises its
   request cap to `n + 1024` and warns once (an explicit `--max-tokens` is
   otherwise sent untouched; with both roles on Anthropic there can be one
@@ -2247,7 +2262,7 @@ them):
   the protocol transcript, session JSONL or the other adapters, which ignore
   the option and keep byte-identical requests. Unset keeps every request
   byte-identical to before. See
-  [Anthropic extended thinking](#anthropic-extended-thinking-ts-package).
+  [Anthropic extended thinking](#features-beyond-the-original-prototype).
 - **Mid-run steering** — an operator can steer a cooperation cycle that is
   already working instead of only queueing the next task. A steer is appended
   to the shared context as an ordinary `user`→`senior` `message` envelope

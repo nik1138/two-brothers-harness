@@ -262,7 +262,7 @@ Design anchors that already exist:
   zod issue paths/messages clipped to ~500 chars. A still-bad reply falls
   back to sanitize + defaults + the one existing "unstructured model reply"
   warning — the tolerant payload boundary itself does not throw, and the repair
-  never touches `--max-rounds`. A degraded `review` is forced to `revise`, and
+  consumes no revise round. A degraded `review` is forced to `revise`, and
   terminal `revise`/`reject` fails before a decision. Each role's kind-specific
   prompt assembly also appends one tiny, strict-valid fenced payload example
   per kind (wave 30 moved this block

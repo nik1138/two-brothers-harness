@@ -8,7 +8,21 @@ consults the junior, may delegate work to it, reviews what comes back, and
 makes the final decision. Not subagents — **parallel models with explicit
 roles** advising each other as peers within a single context.
 
-TypeScript, Node ≥ 22.19, zero-dependency core with two curated runtime
+The useful configuration need not be two similar models: a frontier model can
+arbitrate while a smaller, local, or task-adapted model contributes domain
+evidence, retrieval, independent challenge, or bounded execution. The harness
+does not train models; you bring each role's endpoint and model. `auto` may
+choose `solo` when a second contribution is not justified. Whether cooperation
+improves verified decisions is an empirical question, not a promise—see the
+[distribution-readiness plan](../../docs/distribution-readiness.md).
+
+Both roles currently share one context. An external junior receives the task
+context and tool data in that shared log, while an external senior receives
+junior-retrieved or produced material. Treat that bidirectional visibility as a
+provider and data boundary before connecting either role to sensitive local
+data.
+
+TypeScript, Node ≥ 22.19, dependency-light with two curated runtime
 dependencies (`zod` for payload validation, `@earendil-works/pi-mcp` for
 MCP). MIT.
 
@@ -187,16 +201,21 @@ the original and its sidecar stay byte-identical.
 
 ## Features
 
-- **Cooperation loop**: consult → proposal → review → (revise)* → decision,
-  with delegation → deliverable in `work` mode; the junior's objections are
-  recorded explicitly (`decision.dissent`).
+- **Cooperation loop**: consult → proposal → review → (revise → review)* →
+  decision on acceptance, with delegation → deliverable in `work` mode; the
+  junior's objections are recorded explicitly (`decision.dissent`). Required
+  fail-safe contract: a terminal reject or max-rounds revise ends in failure,
+  not a forced decision. Executable-work artifact verification is committed in
+  `feat-acceptance-surfaces` and awaiting independent review before integration.
 - **Helper subagents**: the senior may hand a focused side task to a
   single-role helper with its own isolated conversation and provider — it never
-  sees the brothers' context, its usage never enters their numbers, and it is
-  not a second junior. A workspace-bound helper gets the seven workspace
-  built-ins, its mutations park as ordinary approvals on the parent run, its
-  bounded transcript persists under `<sessions>/subagents/`, and the web
-  workspace and the TUI (`Ctrl+Y` / `/agents`) show the live helpers.
+  sees the brothers' context and it is not a second junior. When a whole-run
+  budget is active, helper calls are charged to that parent ledger; their
+  separate events and roll-ups remain available. A workspace-bound helper gets
+  the seven workspace built-ins, its mutations park as ordinary approvals on
+  the parent run, its bounded transcript persists under
+  `<sessions>/subagents/`, and the web workspace and the TUI
+  (`Ctrl+Y` / `/agents`) show the live helpers.
 - **Tools for both brothers**: in consult mode the senior's opening, the
   junior's proposal/revision and the senior's review may call the consult
   belt before emitting the structured reply (bounded; the four workspace
@@ -279,10 +298,11 @@ the original and its sidecar stay byte-identical.
   `THINKING (replayed)` rows (the web transcript replays collapsed
   **Thinking · replayed** rows). No protocol or session-JSONL change.
 - **Anthropic extended thinking**: `--thinking-budget` /
-  `TWO_BROTHERS_THINKING_BUDGET` requests thinking for Anthropic Messages
-  roles and captures signed/redacted thinking blocks, echoing them verbatim
-  on tool-loop assistant turns; other adapters ignore it and unset requests
-  stay byte-identical.
+  `TWO_BROTHERS_THINKING_BUDGET` sets the thinking budget on each normal run
+  request for both Anthropic Messages roles, not as a whole-run spending limit,
+  and captures signed/redacted thinking blocks, echoing them verbatim on
+  tool-loop assistant turns; other adapters ignore it and unset requests stay
+  byte-identical.
 - **File-configured TUI key rebinding**: `tui --keys-file` /
   `TWO_BROTHERS_TUI_KEYS_FILE` reads a versioned JSON document that rebinds
   only the global palette/help/stash chords; the effective chords drive
@@ -301,6 +321,7 @@ the original and its sidecar stay byte-identical.
 - Protocol contract and design: [PROTOCOL.md](https://github.com/nik1138/two-brothers-harness/blob/main/PROTOCOL.md) · [DESIGN.md](https://github.com/nik1138/two-brothers-harness/blob/main/DESIGN.md)
 - CLI and API reference: [docs/cli-reference.md](https://github.com/nik1138/two-brothers-harness/blob/main/docs/cli-reference.md)
 - Documentation index: [docs/README.md](https://github.com/nik1138/two-brothers-harness/blob/main/docs/README.md)
+- Distribution readiness: [docs/distribution-readiness.md](../../docs/distribution-readiness.md)
 - Port history: [docs/history/ts-rewrite-plan.md](https://github.com/nik1138/two-brothers-harness/blob/main/docs/history/ts-rewrite-plan.md)
 
 ## License
