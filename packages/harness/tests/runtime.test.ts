@@ -974,6 +974,55 @@ test("RuntimeSettings hydrates from and writes through a SettingsStore", () => {
   }
 });
 
+test("RuntimeSettings treats whitespace-only API keys as unchanged", () => {
+  const { root, cleanup } = tmpdir();
+  try {
+    const file = path.join(root, "settings.json");
+    const box = new DefaultSecretBox({ dpapi: null });
+    const store = new SettingsStore(file, box);
+    const settings = new RuntimeSettings(store);
+    settings.update({
+      senior: { base_url: "http://runtime.test/v1", api_key: "secret-key" },
+    });
+
+    const hydrate = (): RuntimeSettings => new RuntimeSettings(new SettingsStore(file, box));
+    const assertSeniorKey = (runtime: RuntimeSettings, key: string, cleared: boolean): void => {
+      const senior = runtime.snapshot().senior;
+      assert.equal(senior.api_key, key);
+      assert.equal(senior.api_key_cleared, cleared);
+    };
+
+    for (const blank of ["   ", "\t\n"]) {
+      settings.update({ senior: { api_key: blank } });
+      assertSeniorKey(settings, "secret-key", false);
+      assertSeniorKey(hydrate(), "secret-key", false);
+
+      assert.throws(
+        () => settings.update({
+          senior: { base_url: "https://other.test/v1", api_key: blank },
+        }),
+        /existing credential is bound to its previous origin/,
+      );
+      assertSeniorKey(settings, "secret-key", false);
+      assertSeniorKey(hydrate(), "secret-key", false);
+    }
+
+    settings.update({ senior: { api_key: "replacement-key" } });
+    assertSeniorKey(settings, "replacement-key", false);
+    assertSeniorKey(hydrate(), "replacement-key", false);
+
+    settings.update({ senior: { clear_api_key: true } });
+    assertSeniorKey(settings, "", true);
+    assertSeniorKey(hydrate(), "", true);
+
+    settings.update({ senior: { api_key: " \t\n" } });
+    assertSeniorKey(settings, "", true);
+    assertSeniorKey(hydrate(), "", true);
+  } finally {
+    cleanup();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // auto_route: RunRecord.public() derives route/route_reason from the
 // persisted event (the steering_dropped pattern), additive and absent on
