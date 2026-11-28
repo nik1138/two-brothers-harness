@@ -208,9 +208,11 @@ two-brothers run "Inspect the migration evidence and challenge my rollback plan"
 >
 > This persists `api_key_cleared: true` for the role in
 > `<sessions-dir>/settings.json` without key material. A later non-empty
-> `api_key` replaces the clearance; changing a stored role's base URL requires
-> either a replacement key or explicit clearance. Remove relevant environment
-> pins first because they override saved settings. The TUI save layer calls
+> `api_key` replaces the clearance. Changing a keyed role's base URL requires a
+> replacement key or explicit clearance when the credential would move to a
+> different origin, or when its previous origin is unknown; same-origin and
+> keyless edits remain allowed. Remove relevant environment pins first because
+> they override saved settings. The TUI save layer calls
 > this action `clearApiKey` and translates it to `clear_api_key`, but neither
 > the web Settings nor the visible TUI `/provider` form currently exposes a
 > clear-key control. Use the settings API above instead of assuming that
