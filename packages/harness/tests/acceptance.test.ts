@@ -11,7 +11,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
+import { executeAcceptanceVerifier } from "../src/acceptance.ts";
 import { resolveConfig } from "../src/config.ts";
 import type { ChatMessage, ToolCall } from "../src/context.ts";
 import { SharedContext } from "../src/context.ts";
@@ -20,7 +23,10 @@ import {
   ACCEPTANCE_EVENT_MAX_CHECKS,
   ACCEPTANCE_EVIDENCE_MAX_CHARS,
   ACCEPTANCE_REVIEW_MAX_LINES,
+  ACCEPTANCE_STDIN_MAX_BYTES,
   acceptanceEvidenceLines,
+  acceptanceEventProjection,
+  createCommandAcceptanceVerifier,
   type AcceptanceReport,
   type AcceptanceVerifierInput,
 } from "../src/index.ts";
@@ -545,6 +551,252 @@ test("acceptance cancellation returns a cancelled result with an unverified repo
   assert.equal(acceptanceEvents(events)[0].status, "unverified");
   assert.deepEqual(result.decision, {});
 });
+
+// ---------------------------------------------------------------------------
+// executable verifier bounds and process-tree cleanup
+// ---------------------------------------------------------------------------
+
+test("command acceptance caps stdin at 1 MiB before spawning the verifier", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tb-acceptance-stdin-"));
+  const marker = path.join(tmp, "verifier-invoked");
+  try {
+    const verifier = createCommandAcceptanceVerifier([
+      process.execPath,
+      "-e",
+      "require('node:fs').writeFileSync(process.argv[1], 'invoked')",
+      marker,
+    ]);
+    const execution = await executeAcceptanceVerifier(
+      verifier,
+      {
+        task: "x".repeat(2 * 1024 * 1024),
+        criteria: ["done"],
+        delegation: { work: "bounded input" },
+        deliverable: { result: "ready" },
+        workspace: undefined,
+      },
+      1_000,
+    );
+    assert.equal(execution.cancelled, false);
+    assert.equal(execution.report.status, "unverified");
+    assert.equal(execution.report.cause, "input_too_large");
+    assert.equal(execution.report.checks.length, 1);
+    assert.equal(execution.report.checks[0]?.status, "unverified");
+    assert.match(execution.report.reason ?? "", new RegExp(`${ACCEPTANCE_STDIN_MAX_BYTES} bytes`));
+    assert.equal(fs.existsSync(marker), false, "oversized input must not invoke the verifier");
+    const event = acceptanceEventProjection(execution.report);
+    assert.equal(event.status, "unverified");
+    assert.equal(event.cause, "input_too_large");
+    assert.match(acceptanceEvidenceLines(execution.report)[0]!, /cause=input_too_large/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("command acceptance spawn failure fails closed", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tb-acceptance-spawn-"));
+  try {
+    const verifier = createCommandAcceptanceVerifier([path.join(tmp, "missing-verifier")]);
+    const execution = await executeAcceptanceVerifier(
+      verifier,
+      {
+        task: TASK,
+        criteria: ["done"],
+        delegation: {},
+        deliverable: {},
+        workspace: undefined,
+      },
+      1_000,
+    );
+    assert.equal(execution.report.status, "failed");
+    assert.match(execution.report.reason ?? "", /could not start/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+interface VerifierPids {
+  parent: number;
+  descendant: number;
+}
+
+function writeProcessTreeFixture(root: string): string {
+  const script = path.join(root, "acceptance-process-tree.mjs");
+  fs.writeFileSync(
+    script,
+    `import process from "node:process";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const mode = process.argv[2];
+process.on("SIGTERM", () => {});
+if (mode === "child") {
+  setInterval(() => {}, 1000);
+} else {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "child"], {
+    stdio: "ignore",
+  });
+  writeFileSync(process.argv[3], JSON.stringify({ parent: process.pid, descendant: child.pid }));
+  if (mode === "normal") {
+    process.stdout.write(JSON.stringify({
+      status: "passed",
+      checks: [{ criterionIndex: 0, status: "passed", evidence: "tree completed" }],
+    }), () => process.exit(0));
+  } else {
+    setInterval(() => {}, 1000);
+  }
+}
+`,
+    "utf-8",
+  );
+  return script;
+}
+
+async function readVerifierPids(file: string): Promise<VerifierPids> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try {
+      const value = JSON.parse(fs.readFileSync(file, "utf-8")) as Partial<VerifierPids>;
+      if (
+        typeof value.parent === "number" &&
+        Number.isInteger(value.parent) &&
+        typeof value.descendant === "number" &&
+        Number.isInteger(value.descendant)
+      ) {
+        return { parent: value.parent, descendant: value.descendant };
+      }
+    } catch {
+      // The fixture writes the small PID file before entering its wait loop.
+    }
+    if (Date.now() >= deadline) assert.fail(`verifier did not publish PIDs to ${file}`);
+    await delay(20);
+  }
+}
+
+function verifierPidRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf-8");
+      const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+      if (state === "Z") return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    }
+  }
+  return true;
+}
+
+async function waitForVerifierTreeGone(pids: VerifierPids): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    if (!verifierPidRunning(pids.parent) && !verifierPidRunning(pids.descendant)) return;
+    if (Date.now() >= deadline) {
+      assert.fail(`verifier process tree survived cleanup: ${JSON.stringify(pids)}`);
+    }
+    await delay(25);
+  }
+}
+
+function cleanupResourceCounts(): { childProcesses: number; timeouts: number } {
+  const resources = process.getActiveResourcesInfo();
+  return {
+    childProcesses: resources.filter((resource) => resource === "ChildProcess").length,
+    timeouts: resources.filter((resource) => resource === "Timeout").length,
+  };
+}
+
+async function exerciseProcessTreeCleanup(mode: "timeout" | "abort" | "normal"): Promise<void> {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tb-acceptance-tree-"));
+  const pidFile = path.join(tmp, "pids.json");
+  let pids: VerifierPids | undefined;
+  try {
+    const script = writeProcessTreeFixture(tmp);
+    const verifier = createCommandAcceptanceVerifier([
+      process.execPath,
+      script,
+      mode,
+      pidFile,
+    ]);
+    const controller = new AbortController();
+    const before = cleanupResourceCounts();
+    const pending = executeAcceptanceVerifier(
+      verifier,
+      {
+        task: TASK,
+        criteria: ["done"],
+        delegation: {},
+        deliverable: {},
+        workspace: undefined,
+      },
+      mode === "timeout" ? 2_000 : 10_000,
+      mode === "abort" ? controller.signal : undefined,
+    );
+    pids = await readVerifierPids(pidFile);
+    if (mode === "abort") controller.abort();
+    const execution = await pending;
+    if (mode === "normal") {
+      assert.equal(execution.report.status, "passed");
+    } else {
+      assert.equal(execution.report.status, "unverified");
+      assert.equal(execution.report.cause, mode === "timeout" ? "timeout" : "cancelled");
+    }
+    await waitForVerifierTreeGone(pids);
+
+    const deadline = Date.now() + 2_000;
+    for (;;) {
+      const after = cleanupResourceCounts();
+      if (
+        after.childProcesses <= before.childProcesses &&
+        after.timeouts <= before.timeouts
+      ) {
+        break;
+      }
+      if (Date.now() >= deadline) {
+        assert.fail(`verifier cleanup left timers or handles: ${JSON.stringify({ before, after })}`);
+      }
+      await delay(25);
+    }
+  } finally {
+    if (pids !== undefined) {
+      if (process.platform !== "win32") {
+        try {
+          process.kill(-pids.parent, "SIGKILL");
+        } catch {
+          // Best-effort test cleanup after an assertion failure.
+        }
+      }
+      for (const pid of [pids.parent, pids.descendant]) {
+        try {
+          if (verifierPidRunning(pid)) process.kill(pid, "SIGKILL");
+        } catch {
+          // Best-effort test cleanup after an assertion failure.
+        }
+      }
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+for (const mode of ["timeout", "abort", "normal"] as const) {
+  test(
+    `POSIX command acceptance ${mode} cleans up a SIGTERM-ignoring verifier and descendant`,
+    { skip: process.platform === "win32" ? "POSIX process-group regression" : false, timeout: 20_000 },
+    async () => exerciseProcessTreeCleanup(mode),
+  );
+}
+
+test(
+  "Windows command acceptance abort terminates the verifier process tree with taskkill",
+  { skip: process.platform === "win32" ? false : "Windows taskkill regression", timeout: 20_000 },
+  async () => exerciseProcessTreeCleanup("abort"),
+);
 
 // ---------------------------------------------------------------------------
 // bounded persistence + legacy compatibility

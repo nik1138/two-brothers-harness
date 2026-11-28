@@ -158,27 +158,61 @@ test("CLI acceptance env vars configure a passing run without being persisted", 
   }
 });
 
-test("CLI invalid acceptance command and timeout values are usage errors", async () => {
-  const cases: Array<{ flags: string[]; message: RegExp }> = [
+test("CLI invalid acceptance command, timeout and required values are usage errors", async () => {
+  const cases: Array<{
+    flags: string[];
+    env?: Partial<Record<(typeof CLI_ENV_KEYS)[number], string>>;
+    message: RegExp;
+  }> = [
     { flags: ["--accept-command", "not-json"], message: /JSON argv array/ },
+    { flags: ["--accept-command", "null"], message: /non-empty argv array/ },
     { flags: ["--accept-command", JSON.stringify("node")], message: /non-empty argv array/ },
     { flags: ["--accept-command", "[]"], message: /non-empty argv array/ },
     { flags: ["--accept-command", JSON.stringify(["node", 3])], message: /argument 1/ },
     { flags: ["--accept-command", JSON.stringify(["node", ""])], message: /argument 1/ },
-    { flags: ["--accept-command", ""], message: /JSON argv array/ },
+    { flags: ["--accept-command", ""], message: /non-empty JSON argv array/ },
     { flags: ["--accept-timeout-ms", "0"], message: /positive integer/ },
     { flags: ["--accept-timeout-ms", "1.5"], message: /positive integer/ },
     { flags: ["--accept-timeout-ms", ""], message: /positive integer/ },
+    { flags: [], env: { TWO_BROTHERS_ACCEPT_COMMAND: "" }, message: /non-empty JSON argv array/ },
+    { flags: [], env: { TWO_BROTHERS_ACCEPT_TIMEOUT_MS: "" }, message: /positive integer/ },
+    { flags: [], env: { TWO_BROTHERS_ACCEPT_REQUIRED: "" }, message: /must be a boolean/ },
+    { flags: [], env: { TWO_BROTHERS_ACCEPT_REQUIRED: "maybe" }, message: /must be a boolean/ },
   ];
   const dir = tmpdir();
   try {
     for (const entry of cases) {
-      const result = await runCli(dir.root, entry.flags);
-      assert.equal(result.code, 2, `${JSON.stringify(entry.flags)}: ${result.io.err.join("\n")}`);
+      const result = await runCli(dir.root, entry.flags, entry.env);
+      assert.equal(
+        result.code,
+        2,
+        `${JSON.stringify(entry.flags)} ${JSON.stringify(entry.env)}: ${result.io.err.join("\n")}`,
+      );
       assert.match(result.io.err.join("\n"), /invalid acceptance configuration/);
       assert.match(result.io.err.join("\n"), entry.message);
       assert.deepEqual(result.io.out, [], "invalid configuration must not start a run");
     }
+  } finally {
+    dir.cleanup();
+  }
+});
+
+test("CLI valid acceptance flags ignore invalid losing env values", async () => {
+  const dir = tmpdir();
+  try {
+    const result = await runCli(
+      dir.root,
+      ["--accept-command", command("pass"), "--accept-timeout-ms", "10000", "--accept-required", "--json"],
+      {
+        TWO_BROTHERS_ACCEPT_COMMAND: "not-json",
+        TWO_BROTHERS_ACCEPT_TIMEOUT_MS: "",
+        TWO_BROTHERS_ACCEPT_REQUIRED: "maybe",
+      },
+    );
+    assert.equal(result.code, 0, result.io.err.join("\n"));
+    const output = JSON.parse(result.io.out.join("\n")) as Record<string, any>;
+    assert.equal(output.acceptance.status, "passed");
+    assert.ok(output.decision.decision);
   } finally {
     dir.cleanup();
   }

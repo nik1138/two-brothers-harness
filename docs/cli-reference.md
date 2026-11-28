@@ -1763,17 +1763,24 @@ or forge a passing aggregate.
   most 4096 characters). Its cwd is the bound workspace root when present.
 - `--accept-timeout-ms <n>` / `TWO_BROTHERS_ACCEPT_TIMEOUT_MS`: one invocation's
   positive integer timeout, default 30000 ms, hard maximum 300000 ms (larger
-  values clamp). Timeout kills the child and records `unverified` with
-  `cause: "timeout"`; operator cancellation records `cause: "cancelled"`.
+  values clamp). Timeout terminates the verifier process tree and records
+  `unverified` with `cause: "timeout"`; operator cancellation terminates the
+  same tree and records `cause: "cancelled"`.
 - `--accept-required` / `TWO_BROTHERS_ACCEPT_REQUIRED`: fail closed when no
   command is configured. The result is `unverified` with
   `cause: "not_configured"`, not a silent pass. The env spelling accepts
-  `true`, `1`, `yes`, or `on`; the flag/env switch only enables the requirement.
+  `true`, `1`, `yes`, or `on` to enable the requirement and `false`, `0`, `no`,
+  or `off` as a no-op; the switch only enables the requirement. Empty or
+  unrecognized boolean values are usage errors.
 
 Resolution is per field. For `run`/`chat`/`tui`, an explicit flag beats its
 matching env var, which beats the saved `acceptance` section in
-`<sessions-dir>/settings.json`. `serve` turns its flag/env choices into a
-process-local `ServerOptions.acceptance` overlay. For API runs the order is:
+`<sessions-dir>/settings.json`. A valid explicit flag is not affected by an
+invalid losing env value. Explicitly empty command/timeout env values are
+usage errors (exit 2), and `--accept-command null` is rejected: `null` clearing
+belongs only to the request/settings/`ServerOptions` patch layers below.
+`serve` turns its flag/env choices into a process-local
+`ServerOptions.acceptance` overlay. For API runs the order is:
 
 ```text
 POST /api/runs acceptance  >  ServerOptions.acceptance  >  persisted settings
@@ -1802,6 +1809,10 @@ The child receives one JSON object on stdin (no shell interpolation):
 }
 ```
 
+The complete serialized object is capped at 1 MiB (1 048 576 UTF-8 bytes).
+The size is checked before spawn; oversized input returns `unverified` with
+`cause: "input_too_large"` and never invokes the verifier.
+
 It must exit 0 and write one JSON report to stdout. The tolerant structured
 parser also accepts the usual fenced/prose-wrapped JSON forms:
 
@@ -1820,10 +1831,17 @@ a three-state `status`, and non-empty `evidence`. A `passed` aggregate requires
 every check to pass. Missing, duplicate, malformed, unknown, or out-of-range
 checks fail the whole report closed, even if the aggregate says `passed`.
 Optional `reason` explains failed/unverified results; `unverified` also carries
-`cause` (`not_configured`, `timeout`, `cancelled`, `incomplete`, or
-`verifier_unverified`). Nonzero exit, spawn failure, malformed JSON, or an
-invalid report is `failed`; stdout is bounded at 1 MiB and retained stderr at
-64 KiB.
+`cause` (`not_configured`, `timeout`, `cancelled`, `incomplete`,
+`input_too_large`, or `verifier_unverified`). Nonzero exit, spawn failure,
+malformed JSON, or an invalid report is `failed`; stdout is bounded at 1 MiB
+and retained stderr at 64 KiB.
+
+Timeout, abort, spawn/output failure and normal completion share one
+idempotent cleanup path. On POSIX the verifier is detached into its own process
+group: cleanup sends SIGTERM, then SIGKILL after a 500 ms grace. On Windows an
+active tree is terminated with `taskkill /PID <numeric-pid> /T /F` (argv,
+`shell: false`) under a 5 s helper bound. Stdin is destroyed, stdout/stderr
+draining is bounded at 1 s, and all cleanup timers are cleared.
 
 ### Outcomes
 

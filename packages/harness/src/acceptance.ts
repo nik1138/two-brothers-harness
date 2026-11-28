@@ -7,7 +7,7 @@
  * behavior. The cooperation state machine decides when a deliverable revision
  * is ready for verification.
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 import { sanitizeOutput } from "./output.ts";
 import { parseModelOutput } from "./protocol.ts";
@@ -19,6 +19,7 @@ export type AcceptanceUnverifiedCause =
   | "timeout"
   | "cancelled"
   | "incomplete"
+  | "input_too_large"
   | "verifier_unverified";
 
 export interface AcceptanceCheck {
@@ -100,10 +101,18 @@ export const ACCEPTANCE_REVIEW_MAX_LINES = 12;
 export const ACCEPTANCE_COMMAND_MAX_ARGS = 32;
 /** Maximum UTF-16 code units in one argv entry. */
 export const ACCEPTANCE_COMMAND_MAX_ARG_CHARS = 4096;
+/** Maximum total UTF-8 bytes serialized to verifier stdin. */
+export const ACCEPTANCE_STDIN_MAX_BYTES = 1024 * 1024;
 /** Maximum verifier stdout buffered before the child is killed. */
 export const ACCEPTANCE_STDOUT_MAX_BYTES = 1024 * 1024;
 /** Maximum verifier stderr retained in a failure reason. */
 export const ACCEPTANCE_STDERR_MAX_BYTES = 64 * 1024;
+/** Grace period before a POSIX verifier process group is force-killed. */
+const ACCEPTANCE_KILL_GRACE_MS = 500;
+/** Maximum wait for verifier pipes to close after cleanup starts. */
+const ACCEPTANCE_DRAIN_TIMEOUT_MS = 1_000;
+/** Maximum wait for the Windows taskkill tree-termination helper. */
+const ACCEPTANCE_TASKKILL_TIMEOUT_MS = 5_000;
 
 const STATUSES: ReadonlySet<string> = new Set(["passed", "failed", "unverified"]);
 const UNVERIFIED_CAUSES: ReadonlySet<string> = new Set([
@@ -111,6 +120,7 @@ const UNVERIFIED_CAUSES: ReadonlySet<string> = new Set([
   "timeout",
   "cancelled",
   "incomplete",
+  "input_too_large",
   "verifier_unverified",
 ]);
 
@@ -562,47 +572,157 @@ export function acceptanceConfigFromPersisted(value: unknown): AcceptanceConfig 
 
 /**
  * Spawn one operator-configured verifier directly (shell: false). stdin receives
- * JSON; stdout is parsed as one tolerant structured report. Output is bounded,
- * nonzero exits fail closed, and the composed abort signal kills the child.
+ * bounded JSON; stdout is parsed as one tolerant structured report. Every exit
+ * path shares one idempotent cleanup routine so timeout/abort cannot leave a
+ * verifier descendant, pipe, or escalation timer behind.
  */
 export function createCommandAcceptanceVerifier(
   commandValue: unknown,
 ): AcceptanceVerifier {
   const command = normalizeAcceptanceCommand(commandValue);
-  return (input: AcceptanceVerifierInput): Promise<AcceptanceReport> =>
-    new Promise<AcceptanceReport>((resolve, reject) => {
-      if (input.signal.aborted) {
-        reject(new Error("acceptance verification cancelled"));
-        return;
-      }
-      const child = spawn(command[0]!, command.slice(1), {
-        cwd: input.workspace?.root,
-        env: process.env,
-        shell: false,
-        windowsHide: true,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+  return async (input: AcceptanceVerifierInput): Promise<AcceptanceReport> => {
+    if (input.signal.aborted) {
+      throw new Error("acceptance verification cancelled");
+    }
+    const serialized = JSON.stringify({
+      task: input.task,
+      criteria: input.criteria,
+      delegation: input.delegation,
+      deliverable: input.deliverable,
+      workspace: input.workspace?.root ?? null,
+    });
+    if (Buffer.byteLength(serialized, "utf8") > ACCEPTANCE_STDIN_MAX_BYTES) {
+      return reportForCriteria(
+        input.criteria,
+        "unverified",
+        `acceptance verifier input exceeded ${ACCEPTANCE_STDIN_MAX_BYTES} bytes`,
+        "input_too_large",
+      );
+    }
+
+    return new Promise<AcceptanceReport>((resolve, reject) => {
+      let child: ChildProcess | undefined;
       let stdout = "";
       let stderr = "";
       let stdoutBytes = 0;
       let settled = false;
+      let cleanupStarted = false;
+      let killGraceTimer: NodeJS.Timeout | undefined;
+      let drainTimer: NodeJS.Timeout | undefined;
+      let taskkillTimer: NodeJS.Timeout | undefined;
+      let taskkillStarted = false;
+
+      const signalProcessGroup = (signal: NodeJS.Signals): boolean => {
+        if (child?.pid === undefined) return false;
+        try {
+          process.kill(-child.pid, signal);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const processGroupExists = (): boolean => {
+        if (child?.pid === undefined) return false;
+        try {
+          process.kill(-child.pid, 0);
+          return true;
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code === "EPERM";
+        }
+      };
+      const killDirectChild = (signal: NodeJS.Signals): void => {
+        if (child?.exitCode === null && child.signalCode === null) child.kill(signal);
+      };
+      const terminateWindowsTree = (): void => {
+        const pid = child?.pid;
+        if (pid === undefined || taskkillStarted) return;
+        taskkillStarted = true;
+        let killer: ChildProcess | undefined;
+        let fallbackTried = false;
+        const fallback = (): void => {
+          if (fallbackTried) return;
+          fallbackTried = true;
+          killDirectChild("SIGKILL");
+        };
+        try {
+          killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+            shell: false,
+            windowsHide: true,
+            stdio: "ignore",
+          });
+        } catch {
+          fallback();
+          return;
+        }
+        taskkillTimer = setTimeout(() => {
+          taskkillTimer = undefined;
+          killer?.kill();
+          fallback();
+        }, ACCEPTANCE_TASKKILL_TIMEOUT_MS);
+        killer.once("error", () => {
+          if (taskkillTimer !== undefined) clearTimeout(taskkillTimer);
+          taskkillTimer = undefined;
+          fallback();
+        });
+        killer.once("close", (code) => {
+          if (taskkillTimer !== undefined) clearTimeout(taskkillTimer);
+          taskkillTimer = undefined;
+          if (code !== 0) fallback();
+        });
+      };
       const cleanup = (): void => {
+        if (cleanupStarted) return;
+        cleanupStarted = true;
         input.signal.removeEventListener("abort", onAbort);
+        child?.stdin?.destroy();
+        if (child?.pid === undefined) {
+          child?.stdout?.destroy();
+          child?.stderr?.destroy();
+          return;
+        }
+        if (process.platform === "win32") {
+          if (child.exitCode === null && child.signalCode === null) terminateWindowsTree();
+        } else {
+          if (!signalProcessGroup("SIGTERM")) killDirectChild("SIGTERM");
+          killGraceTimer = setTimeout(() => {
+            killGraceTimer = undefined;
+            if (!signalProcessGroup("SIGKILL")) killDirectChild("SIGKILL");
+          }, ACCEPTANCE_KILL_GRACE_MS);
+        }
+        drainTimer = setTimeout(() => {
+          drainTimer = undefined;
+          child?.stdin?.destroy();
+          child?.stdout?.destroy();
+          child?.stderr?.destroy();
+        }, ACCEPTANCE_DRAIN_TIMEOUT_MS);
       };
       const fail = (error: Error): void => {
         if (settled) return;
         settled = true;
         cleanup();
-        child.kill();
-        child.stdin.destroy();
         reject(error);
       };
       const onAbort = (): void => fail(new Error("acceptance verification cancelled"));
+
+      try {
+        child = spawn(command[0]!, command.slice(1), {
+          cwd: input.workspace?.root,
+          env: process.env,
+          shell: false,
+          windowsHide: true,
+          detached: process.platform !== "win32",
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        fail(new Error(`acceptance verifier could not start: ${detail}`));
+        return;
+      }
       input.signal.addEventListener("abort", onAbort, { once: true });
       child.on("error", (error) => {
         fail(new Error(`acceptance verifier could not start: ${error.message}`));
       });
-      child.stdout.on("data", (chunk: Buffer | string) => {
+      child.stdout?.on("data", (chunk: Buffer | string) => {
         if (settled) return;
         stdoutBytes += Buffer.byteLength(chunk);
         if (stdoutBytes > ACCEPTANCE_STDOUT_MAX_BYTES) {
@@ -615,20 +735,35 @@ export function createCommandAcceptanceVerifier(
         }
         stdout += chunk.toString();
       });
-      child.stderr.on("data", (chunk: Buffer | string) => {
+      child.stdout?.on("error", (error) => fail(error));
+      child.stderr?.on("data", (chunk: Buffer | string) => {
         if (settled) return;
         const text = chunk.toString();
         stderr = (stderr + text).slice(0, ACCEPTANCE_STDERR_MAX_BYTES);
       });
+      child.stderr?.on("error", (error) => fail(error));
       // EPIPE is common when a verifier exits before consuming stdin; its close
       // event carries the authoritative exit status. Other stream errors fail.
-      child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
         if (error.code !== "EPIPE") fail(error);
       });
+      // The leader exiting does not prove its descendants exited. Start cleanup
+      // on exit, then keep draining stdout/stderr until close or the hard bound.
+      child.on("exit", () => cleanup());
       child.on("close", (code, signal) => {
+        cleanup();
+        if (drainTimer !== undefined) clearTimeout(drainTimer);
+        drainTimer = undefined;
+        if (
+          process.platform !== "win32" &&
+          killGraceTimer !== undefined &&
+          !processGroupExists()
+        ) {
+          clearTimeout(killGraceTimer);
+          killGraceTimer = undefined;
+        }
         if (settled) return;
         settled = true;
-        cleanup();
         if (code !== 0) {
           const detail = stderr.trim() === "" ? "" : `: ${stderr.trim()}`;
           reject(
@@ -647,16 +782,13 @@ export function createCommandAcceptanceVerifier(
         // performs the fail-closed report normalization immediately after this.
         resolve(parsed.payload as unknown as AcceptanceReport);
       });
-      child.stdin.end(
-        JSON.stringify({
-          task: input.task,
-          criteria: input.criteria,
-          delegation: input.delegation,
-          deliverable: input.deliverable,
-          workspace: input.workspace?.root ?? null,
-        }),
-      );
+      if (child.stdin === null) {
+        fail(new Error("acceptance verifier stdin pipe was not available"));
+        return;
+      }
+      child.stdin.end(serialized);
     });
+  };
 }
 
 /** Convert validated public configuration into the existing harness options. */

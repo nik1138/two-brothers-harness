@@ -139,10 +139,14 @@ Design anchors that already exist:
   report, appends bounded evidence to `review.points`, and withholds the decision
   on every non-passed result. CLI flags/env, persisted settings, per-run API
   overrides, `ServerOptions`, run records, SSE/sidecars, and TUI summaries expose
-  the gate; `tests/acceptance*.test.ts` cover the core and surfaces. Dedicated web
-  settings controls/browser coverage remain a separate follow-up (the API and
-  run record already configure and observe the gate); no protocol change or new
-  runtime dependency.
+  the gate; `tests/acceptance*.test.ts` cover the core and surfaces. Independent review
+  hardening adds a pre-spawn 1 MiB stdin cap with
+  `cause: "input_too_large"`, fail-closed CLI/env validation with per-field
+  flag precedence, and bounded POSIX process-group / Windows taskkill tree
+  cleanup (including a direct-child spawn-error path). Dedicated web settings
+  controls/browser coverage remain a separate follow-up (the API and run record
+  already configure and observe the gate); no protocol change or new runtime
+  dependency.
 - **Print/JSON automation mode** — pi's `print-mode.ts` pattern (~170
   LOC): non-interactive `run --json` event stream for scripting/CI
   (research/harnesses/pi-product-shell.md).

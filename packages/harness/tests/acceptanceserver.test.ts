@@ -199,6 +199,33 @@ test("server per-run acceptance overrides ServerOptions and a passing run comple
   }
 });
 
+test("run API command null still clears an inherited verifier and fails closed", async () => {
+  const dir = tmpdir();
+  seedAcceptance(dir.root, FAIL_COMMAND);
+  const srv = await startServer(dir.root);
+  try {
+    const started = await api<{ run_id: string }>(srv.base, "POST", "/api/runs", {
+      task: "Clear the inherited acceptance command",
+      mode: "work",
+      session: "acceptance-cleared.jsonl",
+      acceptance: { command: null },
+    });
+    assert.equal(started.status, 202, JSON.stringify(started.body));
+    const record = await waitTerminal(srv.base, started.body.run_id);
+    assert.equal(record.status, "failed");
+    assert.equal(record.acceptance.status, "unverified");
+    assert.equal(record.acceptance.cause, "not_configured");
+    assert.equal(record.decision, undefined);
+    const events = await readSse(srv.base, started.body.run_id);
+    const completed = events.filter((event) => event.type === "acceptance_completed");
+    assert.equal(completed.length, 1);
+    assert.equal(completed[0].cause, "not_configured");
+  } finally {
+    await srv.close();
+    dir.cleanup();
+  }
+});
+
 test("settings acceptance defaults, PUT/GET round-trip, restart and non-persisted ServerOptions overlay", async () => {
   const dir = tmpdir();
   let srv = await startServer(dir.root);

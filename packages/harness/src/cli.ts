@@ -29,6 +29,7 @@ import {
   acceptanceSummaryLine,
   harnessAcceptanceOptions,
   mergeAcceptanceConfig,
+  normalizeAcceptanceCommand,
   normalizeAcceptanceConfigPatch,
   type AcceptanceConfig,
   type AcceptanceConfigPatch,
@@ -413,32 +414,50 @@ function acceptancePatchForCli(values: Record<string, any>): AcceptanceConfigPat
   const raw: Record<string, unknown> = {};
   const commandFlag = values["accept-command"];
   const hasCommandFlag = typeof commandFlag === "string";
-  const rawCommand = hasCommandFlag
-    ? commandFlag
-    : (process.env.TWO_BROTHERS_ACCEPT_COMMAND ?? "").trim();
-  if (hasCommandFlag || rawCommand !== "") {
+  const commandEnv = process.env.TWO_BROTHERS_ACCEPT_COMMAND;
+  const rawCommand = hasCommandFlag ? commandFlag : (commandEnv ?? "").trim();
+  if (hasCommandFlag || commandEnv !== undefined) {
+    if (rawCommand === "") {
+      throw new TypeError(
+        "--accept-command / TWO_BROTHERS_ACCEPT_COMMAND must be a non-empty JSON argv array",
+      );
+    }
+    let parsed: unknown;
     try {
-      raw.command = JSON.parse(rawCommand) as unknown;
+      parsed = JSON.parse(rawCommand) as unknown;
     } catch {
       throw new TypeError("--accept-command / TWO_BROTHERS_ACCEPT_COMMAND must be a JSON argv array");
     }
+    // Unlike request/settings patches, the CLI cannot use null to clear an
+    // inherited command: its contract is an explicit non-empty argv array.
+    raw.command = normalizeAcceptanceCommand(parsed);
   }
   const timeoutFlag = values["accept-timeout-ms"];
   const hasTimeoutFlag = typeof timeoutFlag === "string";
-  const rawTimeout = hasTimeoutFlag
-    ? timeoutFlag.trim()
-    : (process.env.TWO_BROTHERS_ACCEPT_TIMEOUT_MS ?? "").trim();
-  if (hasTimeoutFlag || rawTimeout !== "") {
+  const timeoutEnv = process.env.TWO_BROTHERS_ACCEPT_TIMEOUT_MS;
+  const rawTimeout = hasTimeoutFlag ? timeoutFlag.trim() : (timeoutEnv ?? "").trim();
+  if (hasTimeoutFlag || timeoutEnv !== undefined) {
     if (!/^[1-9]\d*$/.test(rawTimeout)) {
       throw new TypeError("--accept-timeout-ms / TWO_BROTHERS_ACCEPT_TIMEOUT_MS must be a positive integer");
     }
     raw.timeout_ms = Number(rawTimeout);
   }
-  if (
-    values["accept-required"] === true ||
-    envFlag(process.env, "TWO_BROTHERS_ACCEPT_REQUIRED")
-  ) {
+  if (values["accept-required"] === true) {
     raw.required = true;
+  } else {
+    const requiredEnv = process.env.TWO_BROTHERS_ACCEPT_REQUIRED;
+    if (requiredEnv !== undefined) {
+      const normalized = requiredEnv.trim().toLowerCase();
+      if (!["true", "1", "yes", "on", "false", "0", "no", "off"].includes(normalized)) {
+        throw new TypeError(
+          "--accept-required / TWO_BROTHERS_ACCEPT_REQUIRED must be a boolean " +
+            "(true/1/yes/on or false/0/no/off)",
+        );
+      }
+      // This switch only enables the requirement; false leaves saved settings
+      // unchanged, matching the existing flag/env contract.
+      if (envFlag(process.env, "TWO_BROTHERS_ACCEPT_REQUIRED")) raw.required = true;
+    }
   }
   return normalizeAcceptanceConfigPatch(raw);
 }
