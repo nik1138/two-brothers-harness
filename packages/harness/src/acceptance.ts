@@ -11,6 +11,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 import { sanitizeOutput } from "./output.ts";
 import { parseModelOutput } from "./protocol.ts";
+import { resolveTaskkillPath } from "./shell.ts";
 import type { Workspace } from "./workspace.ts";
 
 export type AcceptanceStatus = "passed" | "failed" | "unverified";
@@ -570,6 +571,17 @@ export function acceptanceConfigFromPersisted(value: unknown): AcceptanceConfig 
   return config;
 }
 
+/** Build the absolute System32 taskkill command used by Windows cleanup. */
+export function acceptanceTaskkillCommand(
+  pid: number,
+  env: NodeJS.ProcessEnv = process.env,
+): { file: string; args: string[] } {
+  return {
+    file: resolveTaskkillPath(env),
+    args: ["/PID", String(pid), "/T", "/F"],
+  };
+}
+
 /**
  * Spawn one operator-configured verifier directly (shell: false). stdin receives
  * bounded JSON; stdout is parsed as one tolerant structured report. Every exit
@@ -645,7 +657,8 @@ export function createCommandAcceptanceVerifier(
           killDirectChild("SIGKILL");
         };
         try {
-          killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          const { file, args } = acceptanceTaskkillCommand(pid);
+          killer = spawn(file, args, {
             shell: false,
             windowsHide: true,
             stdio: "ignore",
