@@ -1472,6 +1472,9 @@ per-role connection without leaving the terminal.
 | `--thinking-budget` | int | — | (TS package) Anthropic extended-thinking budget in tokens, run-level for both roles (min 1024; only Anthropic Messages roles use it, other providers ignore it; env `TWO_BROTHERS_THINKING_BUDGET`; never persisted). When an Anthropic provider's effective `--max-tokens` does not exceed the budget, that provider's request cap is raised to budget + 1024 with one honest warning per provider instance (up to two when both roles are Anthropic); `temperature` is omitted while thinking is enabled (see [Anthropic extended thinking](#anthropic-extended-thinking-ts-package)) |
 | `--mode` | `consult`, `work`, `auto` | `consult` | cooperation mode |
 | `--mode` | `print`, `json` | — | (TS package, `run` and each `chat` REPL turn) non-interactive automation output — see [Automation output](#automation-output-ts-package); `--mode work --json-events` stays possible because `print`/`json` are output modes, not cooperation modes |
+| `--accept-command` | JSON argv array | — | (TS package, `run`/`chat`/`tui`/`serve`) literal executable acceptance verifier, spawned directly with `shell: false` (env `TWO_BROTHERS_ACCEPT_COMMAND`); see [Executable work acceptance](#executable-work-acceptance-ts-package) |
+| `--accept-timeout-ms` | positive integer (ms) | `30000` | (TS package) bound one verifier invocation (hard max `300000`, oversized values clamp); env `TWO_BROTHERS_ACCEPT_TIMEOUT_MS` |
+| `--accept-required` | flag | off | (TS package) fail closed with `unverified` when no verifier is configured; env `TWO_BROTHERS_ACCEPT_REQUIRED` (`true`/`1`/`yes`/`on`) |
 | `--json-events` | flag | off | (TS package, `run` and each `chat` REPL turn) alias for `--mode json` |
 | `--stream` | flag | off | (TS package, `run` and each `chat` REPL turn) NDJSON run events on stdout as they happen: one JSON object per line from `run_status`, `envelope`, `repair`, `tool_call`, `tool_result`, `usage` (one live snapshot per cooperation node, carrying the normalized prompt/cache counters), `result`. Its own output mode — on `run` it cannot combine with `--json`/`--json-events`/`--mode print|json` (usage error, exit 2); the human summary and cost line are suppressed |
 | `--live` | flag | off (on for a TTY) | (TS package, `run`/`chat` only) stream the human transcript live on an interactive stdout: one envelope block as produced, dim `· …` activity rows between blocks, the decision rule and compact footer still once at the end. Never applies to a pipe, a machine output mode, or a sink without a TTY signal |
@@ -1519,6 +1522,9 @@ per-role connection without leaving the terminal.
 | `TWO_BROTHERS_TIMEOUT` | `--timeout` |
 | `TWO_BROTHERS_RETRIES` | `--retries` |
 | `TWO_BROTHERS_MODE` | `--mode` (also accepts the TS-package output values `print`/`json`) |
+| `TWO_BROTHERS_ACCEPT_COMMAND` | `--accept-command` (JSON argv array; TS package; runtime-only, never persisted) |
+| `TWO_BROTHERS_ACCEPT_TIMEOUT_MS` | `--accept-timeout-ms` (positive integer milliseconds; TS package; runtime-only, never persisted) |
+| `TWO_BROTHERS_ACCEPT_REQUIRED` | `--accept-required` (`true`/`1`/`yes`/`on`; TS package; runtime-only, never persisted) |
 | `TWO_BROTHERS_VERBOSE` | `--verbose` (`true`/`1`) |
 | `TWO_BROTHERS_JSON` | `--json` (`true`/`1`) — equivalent to a bare `--json`: the machine-readable output object (explicit output flags/modes win over it), not the legacy decision-on-the-last-line output |
 | `TWO_BROTHERS_SESSION_FILE` | `--session-file` |
@@ -1734,6 +1740,108 @@ before the run starts (a `chat` turn in `work` mode warns the same way). stdout,
 the exit code and `--json` output are byte-identical to a run without the
 warning. Use `serve` (workspace-bound web runs) or `consult` mode when the
 junior must touch the workspace.
+
+## Executable work acceptance (TS package)
+
+An opt-in executable gate checks every actual `work` deliverable revision
+before senior verification/review. The verifier runs exactly once per revision;
+`consult` runs and work runs without a configured gate keep their existing
+behavior. A report has exactly three states: `passed`, `failed`, or
+`unverified`. Only `passed` for the latest revision permits a final decision.
+A non-passed gate forces `revise`; when no revision remains it withholds the
+decision and fails the run. Model review cannot overrule the normalized report
+or forge a passing aggregate.
+
+### Configuration and precedence
+
+`run`, `chat`, `tui`, and `serve` accept:
+
+- `--accept-command '<json-argv>'` / `TWO_BROTHERS_ACCEPT_COMMAND`: a non-empty
+  JSON array such as `["node","verify.mjs","check"]`. It is an executable plus
+  literal argv, never a shell command string. The process is spawned directly
+  with `shell: false` (at most 32 arguments, each non-empty, NUL-free, and at
+  most 4096 characters). Its cwd is the bound workspace root when present.
+- `--accept-timeout-ms <n>` / `TWO_BROTHERS_ACCEPT_TIMEOUT_MS`: one invocation's
+  positive integer timeout, default 30000 ms, hard maximum 300000 ms (larger
+  values clamp). Timeout kills the child and records `unverified` with
+  `cause: "timeout"`; operator cancellation records `cause: "cancelled"`.
+- `--accept-required` / `TWO_BROTHERS_ACCEPT_REQUIRED`: fail closed when no
+  command is configured. The result is `unverified` with
+  `cause: "not_configured"`, not a silent pass. The env spelling accepts
+  `true`, `1`, `yes`, or `on`; the flag/env switch only enables the requirement.
+
+Resolution is per field. For `run`/`chat`/`tui`, an explicit flag beats its
+matching env var, which beats the saved `acceptance` section in
+`<sessions-dir>/settings.json`. `serve` turns its flag/env choices into a
+process-local `ServerOptions.acceptance` overlay. For API runs the order is:
+
+```text
+POST /api/runs acceptance  >  ServerOptions.acceptance  >  persisted settings
+```
+
+Request/settings JSON uses `command`, `timeout_ms`, and `required`;
+`ServerOptions` uses `command`, `timeoutMs`, and `required`. A request or
+overlay may set `command: null` to clear an inherited command. CLI/env and
+`ServerOptions` values are never persisted. `GET /api/settings` reports the
+effective `acceptance` object plus `pinned: true` while an overlay is active;
+`PUT /api/settings` validates and replaces the stored section, but the running
+overlay still wins until a per-run request overrides it or the server restarts
+without it.
+
+### Verifier contract
+
+The child receives one JSON object on stdin (no shell interpolation):
+
+```json
+{
+  "task": "operator task",
+  "criteria": ["criterion 0", "criterion 1"],
+  "delegation": {"work": "..."},
+  "deliverable": {"result": "..."},
+  "workspace": "/absolute/workspace-or-null"
+}
+```
+
+It must exit 0 and write one JSON report to stdout. The tolerant structured
+parser also accepts the usual fenced/prose-wrapped JSON forms:
+
+```json
+{
+  "status": "passed",
+  "checks": [
+    {"criterionIndex": 0, "status": "passed", "evidence": "observed file"},
+    {"criterionIndex": 1, "status": "passed", "evidence": "test exited 0"}
+  ]
+}
+```
+
+Every criterion needs exactly one check with its zero-based `criterionIndex`,
+a three-state `status`, and non-empty `evidence`. A `passed` aggregate requires
+every check to pass. Missing, duplicate, malformed, unknown, or out-of-range
+checks fail the whole report closed, even if the aggregate says `passed`.
+Optional `reason` explains failed/unverified results; `unverified` also carries
+`cause` (`not_configured`, `timeout`, `cancelled`, `incomplete`, or
+`verifier_unverified`). Nonzero exit, spawn failure, malformed JSON, or an
+invalid report is `failed`; stdout is bounded at 1 MiB and retained stderr at
+64 KiB.
+
+### Outcomes
+
+- CLI human output and the TUI summary show `acceptance: <status> …`; a failed
+  gate exits 1. `--json` adds the full `acceptance` report and the stable
+  `work acceptance not passed (...); decision withheld...` error.
+- The normalized, bounded evidence is appended to the existing
+  `review.points` string array in session JSONL; no protocol envelope shape is
+  added. Review output carries at most 12 deterministic acceptance lines.
+- Runtime events/SSE and the per-session sidecar carry `acceptance_completed`
+  (`status`, `criteria_count`, bounded `checks`, optional `checks_truncated`,
+  `cause`, `reason`, plus revision/round metadata). At most 50 checks are
+  persisted; each evidence/reason string is bounded to 500 characters.
+- `GET /api/runs/{id}` carries the same bounded outcome as `acceptance`. A
+  non-passed run that was not cancelled has `status: "failed"`, a non-empty
+  `error`, a `run_error` SSE/sidecar event, and `acceptance` on `run_end`; no
+  decision is exposed. A passed run completes normally; an operator-cancelled
+  run remains `cancelled`.
 
 ## Approval modes
 

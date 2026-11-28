@@ -7,6 +7,9 @@
 import "./protocol.test.ts";
 import "./config.test.ts";
 import "./harness.test.ts";
+import "./acceptance.test.ts";
+import "./acceptancecli.test.ts";
+import "./acceptanceserver.test.ts";
 import "./payloadrepair.test.ts";
 import "./relaxedparse.test.ts";
 import "./graph.test.ts";

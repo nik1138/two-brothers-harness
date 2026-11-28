@@ -39,6 +39,12 @@
  */
 import { randomUUID } from "node:crypto";
 
+import {
+  acceptanceEventProjection,
+  acceptanceFailureError,
+  type AcceptanceEventProjection,
+  type AcceptanceReport,
+} from "./acceptance.ts";
 import type { Config } from "./config.ts";
 import { normalizeEffortValue, type EffortValue } from "./effort.ts";
 import { runFailureUsage } from "./harness.ts";
@@ -136,6 +142,8 @@ export interface RunJobResult {
   cancelled?: boolean;
   decision?: Record<string, unknown>;
   errors?: string[];
+  /** Latest executable gate report; absent when the gate was not active. */
+  acceptance?: AcceptanceReport;
   usage?: UsageTotals;
   /**
    * Additive per-role split of `usage` (`HarnessResult.usageByRole`). Absent
@@ -800,6 +808,8 @@ export class RunRecord {
   finished = 0;
   error = "";
   decision: Record<string, unknown> | null = null;
+  /** Bounded executable-gate outcome; null when the gate was not active. */
+  acceptance: AcceptanceEventProjection | null = null;
   usage: UsageTotals = emptyUsage();
   /**
    * Additive per-role split of `usage`, accumulated from this run's
@@ -985,6 +995,12 @@ export class RunRecord {
     };
     if (this.error) out.error = this.error;
     if (this.decision !== null) out.decision = this.decision;
+    if (this.acceptance !== null) {
+      out.acceptance = {
+        ...this.acceptance,
+        checks: this.acceptance.checks.map((check) => ({ ...check })),
+      };
+    }
     out.usage = { ...this.usage };
     // Additive per-role split (feat/usage-surfaces): present only when a
     // measured call exists, so a pre-feature or untracked run keeps the
@@ -1441,8 +1457,19 @@ export class RunManager {
     }
 
     record.finished = nowSeconds();
+    if (result.acceptance !== undefined) {
+      record.acceptance = acceptanceEventProjection(result.acceptance);
+    }
+    const acceptanceFailed =
+      result.acceptance !== undefined && result.acceptance.status !== "passed";
     if (result.cancelled || record.signal.aborted) {
       record.status = "cancelled";
+    } else if (acceptanceFailed) {
+      record.status = "failed";
+      record.error = acceptanceFailureError(result.acceptance!);
+      // A returned result is not necessarily a successful run: the executable
+      // gate withholds the decision and surfaces a real terminal failure.
+      this._emit(record, { type: "run_error", message: record.error });
     } else {
       record.status = "completed";
       record.decision = result.decision ?? {};
@@ -1486,6 +1513,12 @@ export class RunManager {
       end.usage_by_role = {
         senior: { ...record.usageByRole.senior },
         junior: { ...record.usageByRole.junior },
+      };
+    }
+    if (record.acceptance !== null) {
+      end.acceptance = {
+        ...record.acceptance,
+        checks: record.acceptance.checks.map((check) => ({ ...check })),
       };
     }
     return end;

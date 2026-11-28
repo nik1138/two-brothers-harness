@@ -26,6 +26,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 
 import {
+  acceptanceSummaryLine,
+  harnessAcceptanceOptions,
+  mergeAcceptanceConfig,
+  normalizeAcceptanceConfigPatch,
+  type AcceptanceConfig,
+  type AcceptanceConfigPatch,
+} from "./acceptance.ts";
+import {
   compactionSettingsFromConfig,
   resolveConfig,
   maxTokensForRole,
@@ -221,6 +229,9 @@ export const OPTIONS = {
   timeout: { type: "string" as const },
   retries: { type: "string" as const },
   mode: { type: "string" as const },
+  "accept-command": { type: "string" as const },
+  "accept-timeout-ms": { type: "string" as const },
+  "accept-required": { type: "boolean" as const, default: false },
   verbose: { type: "boolean" as const, default: false },
   json: { type: "boolean" as const, default: false },
   "json-events": { type: "boolean" as const, default: false },
@@ -392,6 +403,57 @@ function thinkingBudgetProblem(values: Record<string, any>): string | null {
 /** One usage-error block for a bad `--thinking-budget`; returns exit code 2. */
 function reportThinkingBudgetProblem(command: string, problem: string, io: CliIO): number {
   io.error(`[error] ${problem}`);
+  io.error(`Usage: ${commandUsage(command)}`);
+  io.error(`Run 'two-brothers ${command} --help'.`);
+  return 2;
+}
+
+/** Validated CLI/env acceptance patch (flag wins; env is never persisted). */
+function acceptancePatchForCli(values: Record<string, any>): AcceptanceConfigPatch {
+  const raw: Record<string, unknown> = {};
+  const commandFlag = values["accept-command"];
+  const hasCommandFlag = typeof commandFlag === "string";
+  const rawCommand = hasCommandFlag
+    ? commandFlag
+    : (process.env.TWO_BROTHERS_ACCEPT_COMMAND ?? "").trim();
+  if (hasCommandFlag || rawCommand !== "") {
+    try {
+      raw.command = JSON.parse(rawCommand) as unknown;
+    } catch {
+      throw new TypeError("--accept-command / TWO_BROTHERS_ACCEPT_COMMAND must be a JSON argv array");
+    }
+  }
+  const timeoutFlag = values["accept-timeout-ms"];
+  const hasTimeoutFlag = typeof timeoutFlag === "string";
+  const rawTimeout = hasTimeoutFlag
+    ? timeoutFlag.trim()
+    : (process.env.TWO_BROTHERS_ACCEPT_TIMEOUT_MS ?? "").trim();
+  if (hasTimeoutFlag || rawTimeout !== "") {
+    if (!/^[1-9]\d*$/.test(rawTimeout)) {
+      throw new TypeError("--accept-timeout-ms / TWO_BROTHERS_ACCEPT_TIMEOUT_MS must be a positive integer");
+    }
+    raw.timeout_ms = Number(rawTimeout);
+  }
+  if (
+    values["accept-required"] === true ||
+    envFlag(process.env, "TWO_BROTHERS_ACCEPT_REQUIRED")
+  ) {
+    raw.required = true;
+  }
+  return normalizeAcceptanceConfigPatch(raw);
+}
+
+/** CLI runs/chat/TUI overlay their flag/env patch on the saved settings. */
+function acceptanceConfigForCli(
+  values: Record<string, any>,
+  sessionsDir: string,
+): AcceptanceConfig {
+  const saved = new SettingsStore(path.join(sessionsDir, "settings.json")).readAcceptance();
+  return mergeAcceptanceConfig(saved, acceptancePatchForCli(values));
+}
+
+function reportAcceptanceConfigProblem(command: string, problem: unknown, io: CliIO): number {
+  io.error(`[error] invalid acceptance configuration: ${problem instanceof Error ? problem.message : String(problem)}`);
   io.error(`Usage: ${commandUsage(command)}`);
   io.error(`Run 'two-brothers ${command} --help'.`);
   return 2;
@@ -1310,6 +1372,8 @@ export interface RunOnceOptions {
   streamTokens?: boolean;
   /** Per-turn cooperation mode; a command's frontmatter `mode` overrides it. */
   mode?: Config["mode"];
+  /** Validated executable acceptance gate configuration for this turn. */
+  acceptance?: AcceptanceConfig;
   /**
    * Bare `--json` in `--mode print`: print the decision object as JSON on the
    * last stdout line. This is keyed on the FLAG, not on `Config.jsonOut`:
@@ -1508,6 +1572,7 @@ async function runOnce(
       ...(endpoints ? { endpoints } : {}),
       ...native,
       ...(compaction ? { compaction } : {}),
+      ...harnessAcceptanceOptions(options.acceptance),
       ...(repeatToolGuard !== undefined ? { repeatToolGuard } : {}),
       ...(options.dedupeInitialTask === true ? { dedupeInitialTask: true } : {}),
       ...(spillRoot ? { spill: { root: spillRoot } } : {}),
@@ -1600,11 +1665,15 @@ async function runOnce(
           // fell back to sanitize + defaults instead of a usable verdict;
           // clean-run machine objects stay byte-identical.
           ...(result.reviewDegraded === true ? { review_degraded: true } : {}),
+          ...(result.acceptance !== undefined ? { acceptance: result.acceptance } : {}),
         }),
       );
       return failed ? 1 : 0;
     }
     if (outputMode === "print") {
+      if (result.acceptance !== undefined) {
+        io.error(acceptanceSummaryLine(result.acceptance));
+      }
       for (const err of result.errors) {
         io.error(paintWarningPrefix(textStyle, `[warn] ${err}`));
       }
@@ -1643,6 +1712,9 @@ async function runOnce(
     }
     // Live mode already printed every envelope block (and activity rows) as
     // the harness produced them; nothing is re-rendered here.
+    if (result.acceptance !== undefined) {
+      io.log(acceptanceSummaryLine(result.acceptance));
+    }
     if (cfg.verbose) {
       const audits = renderPromptAudits(result.promptAudits, textStyle);
       if (audits) io.log(audits);
@@ -2068,6 +2140,12 @@ async function doRun(
   if (approvalProblem !== null) return reportApprovalModeProblem("run", approvalProblem, io);
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("run", thinkingProblem, io);
+  let acceptance: AcceptanceConfig;
+  try {
+    acceptance = acceptanceConfigForCli(values, values["sessions-dir"] ?? "sessions");
+  } catch (exc) {
+    return reportAcceptanceConfigProblem("run", exc, io);
+  }
   const cfg = resolveConfig(argsToConfigArgs(values));
   if (
     values.stream === true &&
@@ -2122,6 +2200,7 @@ async function doRun(
       jsonDecision: values.json === true,
       resources,
       streamTokens,
+      acceptance,
       style,
       live: liveFlag(values),
       ...(resumed ? { dedupeInitialTask: true } : {}),
@@ -2255,6 +2334,12 @@ async function doChat(
   if (approvalProblem !== null) return reportApprovalModeProblem("chat", approvalProblem, io);
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("chat", thinkingProblem, io);
+  let acceptance: AcceptanceConfig;
+  try {
+    acceptance = acceptanceConfigForCli(values, values["sessions-dir"] ?? "sessions");
+  } catch (exc) {
+    return reportAcceptanceConfigProblem("chat", exc, io);
+  }
   const cfg = resolveConfig(argsToConfigArgs(values));
   // `--stream-tokens` is a `run --stream` option; a REPL turn prints the
   // human transcript, so there is no stream sink to carry token records.
@@ -2562,6 +2647,7 @@ async function doChat(
           outputMode: turnOutputMode,
           jsonDecision: turnJsonDecision,
           resources,
+          acceptance,
           style,
           live,
           cancelEmitter: rl,
@@ -2597,6 +2683,7 @@ async function doChat(
               outputMode: turnOutputMode,
               jsonDecision: turnJsonDecision,
               resources,
+              acceptance,
               style,
               live,
               cancelEmitter: rl,
@@ -2620,6 +2707,7 @@ async function doChat(
       outputMode: turnOutputMode,
       jsonDecision: turnJsonDecision,
       resources,
+      acceptance,
       style,
       live,
       cancelEmitter: rl,
@@ -2728,6 +2816,15 @@ async function doTui(
   // TUI process (the store whose single-writer lock the TUI holds).
   const sessionsDir =
     typeof values["sessions-dir"] === "string" ? values["sessions-dir"].trim() : "";
+  let acceptance: AcceptanceConfig;
+  try {
+    acceptance = acceptanceConfigForCli(
+      values,
+      sessionsDir !== "" ? sessionsDir : path.join(process.cwd(), "sessions"),
+    );
+  } catch (exc) {
+    return reportAcceptanceConfigProblem("tui", exc, io);
+  }
   // A `--approval-mode`/env value pins the policy for THIS TUI process only
   // (never persisted): without one the saved `approval_policy` setting is read
   // per turn and `/permission` writes it. The pin is reported honestly in the
@@ -2760,6 +2857,7 @@ async function doTui(
     ...(sessionsDir !== "" ? { sessionsDir } : {}),
     ...(pinnedApprovalMode !== undefined ? { approvalMode: pinnedApprovalMode } : {}),
     ...(mcpConfig !== undefined ? { mcpConfig } : {}),
+    acceptance,
     ...(streamTokensForCli(values) ? { streamTokens: true } : {}),
     ...(initialTask ? { initialTask } : {}),
   });
@@ -4588,6 +4686,12 @@ async function doServe(
   }
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("serve", thinkingProblem, io);
+  let acceptancePatch: AcceptanceConfigPatch;
+  try {
+    acceptancePatch = acceptancePatchForCli(values);
+  } catch (exc) {
+    return reportAcceptanceConfigProblem("serve", exc, io);
+  }
   // Explicit --plugins-dir (or TWO_BROTHERS_PLUGINS_DIR) wins; otherwise the
   // server keeps its module-relative default (`<repo>/plugins`), which is what
   // existing checkouts and tests rely on. Skill roots follow the same
@@ -4608,6 +4712,7 @@ async function doServe(
     commandsDirs: commandsRootsForCli(values),
     ...(mcpConfig !== undefined ? { mcpConfig } : {}),
     ...(approvalPolicy !== undefined ? { approvalPolicy } : {}),
+    acceptance: acceptancePatch,
     ...(spillRetentionDays !== undefined ? { spillRetentionDays } : {}),
   });
   const server = await app.listen(host, port);
