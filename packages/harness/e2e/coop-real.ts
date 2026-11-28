@@ -549,6 +549,7 @@ function localEvidenceTool(task: RealBenchmarkTask, onFailure: () => void): Tool
     name: evidence.tool,
     description: "Read task-local evidence. This tool is available only to the junior.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
+    mutability: "none",
     execute() {
       if (evidence.fail === true) {
         onFailure();
@@ -691,7 +692,7 @@ export async function executeBenchmarkRun(
     }
   } catch (error) {
     caught = error;
-    boundedExhaustion = error instanceof Error && /max_rounds|iteration limit exhausted/i.test(error.message);
+    boundedExhaustion = error instanceof Error && /revision budget exhausted|max_rounds|iteration limit exhausted/i.test(error.message);
   }
   const observedLatencyMs = Math.max(0, Math.round(performance.now() - startedClock));
   const finishedAt = new Date().toISOString();

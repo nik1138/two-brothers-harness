@@ -195,6 +195,7 @@ function localEvidenceTool(task: BenchmarkTask, onFailure: () => void): Tool | u
     name: task.localEvidence.tool,
     description: "Read task-local evidence. This tool is available only to the junior.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
+    mutability: "none",
     execute() {
       if (task.localEvidence!.fail === true) {
         onFailure();
@@ -313,7 +314,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
           failureLimit = caught.limit === "tokens" || caught.limit === "cost" ? caught.limit : undefined;
         }
         failure = error instanceof Error ? error.message : String(error);
-        boundedExhaustion = /max_rounds|iteration limit exhausted/i.test(failure);
+        boundedExhaustion = /revision budget exhausted|max_rounds|iteration limit exhausted/i.test(failure);
       }
     }
     const artifactChecks = evaluateArtifactAssertions(root, task.oracle.fileAssertions);
