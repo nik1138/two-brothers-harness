@@ -206,7 +206,8 @@ the original and its sidecar stay byte-identical.
   junior's objections are recorded explicitly (`decision.dissent`). Required
   fail-safe contract: a terminal reject or max-rounds revise ends in failure,
   not a forced decision. Executable-work artifact verification is committed in
-  `feat-acceptance-surfaces` and awaiting independent review before integration.
+  `feat-acceptance-surfaces`; independent review found three blockers and
+  remediation is in progress before integration.
 - **Helper subagents**: the senior may hand a focused side task to a
   single-role helper with its own isolated conversation and provider — it never
   sees the brothers' context and it is not a second junior. When a whole-run
