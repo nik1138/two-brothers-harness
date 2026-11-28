@@ -14,7 +14,10 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { executeAcceptanceVerifier } from "../src/acceptance.ts";
+import {
+  acceptanceTaskkillCommand,
+  executeAcceptanceVerifier,
+} from "../src/acceptance.ts";
 import { resolveConfig } from "../src/config.ts";
 import type { ChatMessage, ToolCall } from "../src/context.ts";
 import { SharedContext } from "../src/context.ts";
@@ -615,6 +618,48 @@ test("command acceptance spawn failure fails closed", async () => {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("acceptance taskkill command prefers an absolute SystemRoot", () => {
+  const command = acceptanceTaskkillCommand(4321, {
+    SystemRoot: "D:\\Windows",
+    WINDIR: "E:\\Other",
+  });
+  assert.deepEqual(command, {
+    file: "D:\\Windows\\System32\\taskkill.exe",
+    args: ["/PID", "4321", "/T", "/F"],
+  });
+  assert.equal(path.win32.isAbsolute(command.file), true);
+});
+
+test("acceptance taskkill command uses an absolute WINDIR when SystemRoot is untrusted", () => {
+  const command = acceptanceTaskkillCommand(4322, {
+    SystemRoot: ".\\workspace",
+    WINDIR: "E:\\Windows",
+  });
+  assert.equal(command.file, "E:\\Windows\\System32\\taskkill.exe");
+  assert.equal(path.win32.isAbsolute(command.file), true);
+});
+
+test("acceptance taskkill command ignores relative roots and uses the safe fallback", () => {
+  for (const env of [
+    {},
+    { SystemRoot: ".\\workspace", WINDIR: "relative-root", windir: "..\\elsewhere" },
+    { SystemRoot: "C:relative-root" },
+  ]) {
+    const command = acceptanceTaskkillCommand(4323, env);
+    assert.equal(command.file, "C:\\Windows\\System32\\taskkill.exe");
+    assert.equal(path.win32.isAbsolute(command.file), true);
+  }
+});
+
+test("acceptance taskkill command preserves exact argv", () => {
+  assert.deepEqual(acceptanceTaskkillCommand(987654321, {}).args, [
+    "/PID",
+    "987654321",
+    "/T",
+    "/F",
+  ]);
 });
 
 interface VerifierPids {
