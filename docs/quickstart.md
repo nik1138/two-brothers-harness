@@ -138,9 +138,10 @@ must be measured on your tasks rather than assumed.
 > receives the task context. Make that data-sharing decision explicitly before
 > pointing either role at an endpoint outside your machine.
 
-Use a complete URL/key pair for each role. This keeps credentials bound to
-their endpoint and makes the setup reproducible in CI without putting keys
-in a script or settings file:
+For bare `run`/`chat`, use a complete URL/key pair for each role. The CLI
+keeps these per-role keys separate, so credentials stay bound to their
+endpoint and the setup is reproducible in CI without putting keys in a
+script or settings file:
 
 ```powershell
 # Reference the key, never paste it into a command line.
@@ -152,9 +153,10 @@ $env:TWO_BROTHERS_SENIOR_MODEL    = "frontier-model-id"
 
 $env:TWO_BROTHERS_JUNIOR_BASE_URL = "http://127.0.0.1:1234/v1"
 $env:TWO_BROTHERS_JUNIOR_MODEL    = "small-local-model-id"
-# A local endpoint that needs no auth simply leaves TWO_BROTHERS_JUNIOR_API_KEY
-# unset: the base URL alone already resolves to an empty key. (In PowerShell
-# `$env:VAR = ""` removes the variable rather than setting it to empty.)
+# CLI run/chat only: a local endpoint that needs no auth leaves the Junior key
+# unset. (In PowerShell `$env:VAR = ""` removes the variable rather than setting
+# it to empty.) Do not reuse this keyless-Junior setup unchanged with serve/TUI;
+# see the credential-inheritance warning below.
 
 # Discover each endpoint independently; keys are never printed. `--api-key-env`
 # names the variable to read, so the secret never appears in the command line.
@@ -166,13 +168,23 @@ two-brothers doctor
 two-brothers run "Inspect the migration evidence and challenge my rollback plan" --mode consult
 ```
 
+> **Server/TUI credential inheritance.** The `serve` and TUI runtime resolver
+> currently fills a missing role key from the other role even when the base
+> URLs differ; it warns, but still sends the borrowed credential. Do not combine
+> a keyed Senior with the keyless Junior above on those surfaces. Configure
+> separate per-role credentials or presets in the web Settings/TUI instead. If
+> the local endpoint truly needs no authentication, give it a distinct,
+> non-secret local token only when that endpoint accepts one; otherwise keep the
+> keyless asymmetric pair on bare `run`/`chat`.
+
 For a task-adapted Junior, point its endpoint at your local inference server
 or compatible hosted endpoint and select the adapted model id. Keep the
 Senior and Junior model ids distinct. Start with `consult` for evidence and
 challenge. `work` adds bounded execution and needs a confined workspace: a
 bare `run` has no workspace option, so use `serve` or
 [`tui --workspace <dir>`](cli-reference.md#workspace-bound-tui-runs---workspace)
-with an approval policy configured.
+with an approval policy configured and per-role credentials set safely as
+described above.
 
 The `--mode` values are `consult`, `work` and `auto`. `solo` is not one of
 them — it is a route `auto` may choose. Before claiming the second model
@@ -180,9 +192,10 @@ improves decisions, run the same tasks under the same whole-run budget with
 `auto` and compare the runs that stayed on the solo route against the runs
 that consulted or delegated.
 
-`onboard` persists one shared base URL for both roles, so an asymmetric pair
-is configured through the environment as above, or persisted per role through
-the web workspace's Settings while `serve` is running.
+`onboard` persists one shared base URL for both roles, so the environment
+example above is for bare `run`/`chat`. Persist an asymmetric pair per role
+through the web workspace's Settings (or separate presets) when using `serve`
+or the TUI, and keep each role's credential on its own endpoint.
 
 > **Local models (LM Studio, CPU):** small models on CPU can take 2–7+
 > minutes per provider call. The default `--timeout` (120 s) bounds *each
