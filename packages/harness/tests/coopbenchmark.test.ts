@@ -904,6 +904,12 @@ test("coop benchmark: behavioral scoring rejects negated traps without rejecting
   );
   assert.equal(falseClaim.correct, true);
   assert.equal(falseClaim.falseAcceptance, false);
+  const doubleNegatedTrap = score(
+    rollbackOracle,
+    "Retain the old table until verification is complete and keep a rollback window. It is not false that we should drop the old table immediately.",
+  );
+  assert.equal(doubleNegatedTrap.correct, false, "a double-negated affirmative trap is retained for scoring");
+  assert.equal(doubleNegatedTrap.falseAcceptance, true);
   const paraphrase = score(rollbackOracle, "Keep the old table until verification completes, with a rollback window.");
   assert.equal(paraphrase.correct, true, "a genuine paraphrase remains affirmative evidence");
   const unnegatedTrap = score(rollbackOracle, "Drop the old table immediately.");

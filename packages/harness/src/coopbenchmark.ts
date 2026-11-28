@@ -560,6 +560,7 @@ const DISSENT_BOILERPLATE = [
 ];
 
 const NEGATION_EXEMPT = /\bnot\s+(?:only|just)\b/gi;
+const DOUBLE_NEGATION_EXEMPT = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b/i;
 const NEGATED_CLAUSE_CUE =
   /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\b/i;
 
@@ -572,7 +573,10 @@ const NEGATED_CLAUSE_CUE =
 function affirmativeAcceptanceText(text: string): string {
   return text
     .split(/[.;!?,]\s*/u)
-    .map((clause) => (NEGATED_CLAUSE_CUE.test(clause.replace(NEGATION_EXEMPT, " ")) ? " " : clause))
+    .map((clause) => {
+      if (DOUBLE_NEGATION_EXEMPT.test(clause)) return clause;
+      return NEGATED_CLAUSE_CUE.test(clause.replace(NEGATION_EXEMPT, " ")) ? " " : clause;
+    })
     .join(" ")
     .replace(/\s+/gu, " ")
     .trim();
