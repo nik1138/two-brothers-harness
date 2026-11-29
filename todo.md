@@ -55,8 +55,9 @@ Last updated: **2026-11-29**. **Reviewed integration base: `e940c17`**.
   web-only, or stop. If resumed, land it incrementally rather than reviving the
   whole 370 KB patch at once. **Accept:** CLI/TUI/serve reject unbound work
   before network I/O with actionable errors; non-work behavior stays compatible;
-  server/CLI/TUI E2E covers the ripple. Local artifact:
-  `.tmp/workspace-enforcement-wip.patch`. Refs: `packages/harness/src/cli.ts`,
+  server/CLI/TUI E2E covers the ripple. Local-only artifact in the original
+  checkout: `C:\code\two-brothers-harness\.tmp\workspace-enforcement-wip.patch`.
+  Refs: `packages/harness/src/cli.ts`,
   `packages/harness/src/server.ts`, `packages/harness/src/tui/app.ts`.
 
 - [ ] **P1-2 — Add explicit saved-key clearance to the TUI `/provider` form.**
@@ -127,6 +128,24 @@ Last updated: **2026-11-29**. **Reviewed integration base: `e940c17`**.
   restore drill. **Accept:** documented location/schedule, successful restored
   session/settings/undo data, and no secret exposure. Refs: `AGENTS.md`,
   `docs/session-storage.md`.
+
+- [ ] **P1-11 — Design multiple clarification/revision rounds within one run.**
+  `--max-rounds` limits revise cycles, but the senior cannot ask several
+  questions in a row or clarify details without starting a new cycle.
+  **Owner:** decide whether this limitation is acceptable or commission a
+  bounded dialogue design. **Accept:** state-machine tests for multi-question
+  clarification, revision-budget exhaustion, whole-run budget accounting, and
+  termination; no unbounded Senior/Junior loop. Refs: `docs/design-review.md`,
+  `packages/harness/src/harness.ts`.
+
+- [ ] **P1-12 — Bind web rewind confirmation to a session revision.** The web
+  preview is client-side and sends only `{turns}`; backend CAS protects the
+  request read/rewrite window but cannot detect a change between preview and
+  confirmation. **Next:** design a revision/signature token or refreshed preview
+  before destructive confirmation. **Accept:** stale-preview refusal with no
+  rewrite, an actionable refresh prompt, and API/browser tests for concurrent
+  session changes. Refs: `web/src/sessionRewind.ts`, `web/src/api.ts`,
+  `packages/harness/src/server.ts`.
 
 ## P2 — hardening, refactors, and quality shelf
 
@@ -199,30 +218,43 @@ priority. No architectural refactor is currently justified.
   dense `seq`, and no duplicate execution. Refs: `packages/harness/src/runtime.ts`,
   `docs/testing.md`.
 
-- [ ] **P2-10 — Keep the design/refactor shelf owner-gated.** Local artifacts:
-  `.tmp/web-wiring-consolidation-design.md`, `.tmp/keybinding-surfaces-design.md`,
-  `.tmp/test-audit-report.md`, `.tmp/backlog-triage.md`. Structural candidates
+- [ ] **P2-10 — Keep the design/refactor shelf owner-gated.** Local-only
+  artifacts in the original checkout:
+  `C:\code\two-brothers-harness\.tmp\web-wiring-consolidation-design.md`,
+  `C:\code\two-brothers-harness\.tmp\keybinding-surfaces-design.md`,
+  `C:\code\two-brothers-harness\.tmp\test-audit-report.md`, and
+  `C:\code\two-brothers-harness\.tmp\backlog-triage.md`. Structural candidates
   TUI-R1–R5/R7, CHAT-R1–R4, SET-S1/S2/S4/S5, BE-R1–R5 and unconfirmed hypotheses
   remain parked. **Accept:** approved design or benchmark, updated goldens where
   bytes change, width tests, and focused regressions.
 
-- [ ] **P2-11 — Reconcile docs and release-page hygiene.** Remove the stale
-  backlog claim that the models.dev browser scenario is unfinished; refresh
-  old baselines in `docs/testing.md`/`docs/release.md` during P0-2; verify the
-  `v0.0.2` GitHub Release page. **Accept:** current docs match the registry and
-  final SHA, and the release URL is confirmed. Refs: `docs/backlog.md`,
-  `e2e/scenario-registry.mjs`, `docs/testing.md`, `docs/release.md`.
+- [ ] **P2-11 — Reconcile docs and release-page hygiene.** The models.dev
+  browser scenario is complete; only remove its stale backlog wording and do not
+  reimplement it. Refresh old baselines in `docs/testing.md`/`docs/release.md`
+  during P0-2; verify the `v0.0.2` GitHub Release page. **Accept:** current docs
+  match the registry and final SHA, and the release URL is confirmed. Refs:
+  `docs/backlog.md`, `e2e/scenario-registry.mjs`, `docs/testing.md`,
+  `docs/release.md`.
 
 - [ ] **P2-12 — Decide worktree and local-artifact hygiene (D1).** Five older
-  unmerged worktrees still need merge/abandon/keep decisions:
-  `.tmp/worktrees/release-doc-count` (`8dfcab5`),
-  `.tmp/worktrees/stream-follow-touch` (`638f8a4`),
-  `.tmp/worktrees/stream-scroll-test` (`ec6c998`),
-  `.tmp/worktrees/user-message-nav-acceptance` (`9a96b9d`), and
-  `C:/code/tb-lane-touch` (`dbf0c2f`). Many newer lane/acceptance worktrees also
-  remain. **Owner:** record keep/merge/abandon calls. **Accept:** approved
-  inventory, reparse-point enumeration before removal, updated
-  `git worktree list`, and no opencode-owned or unknown worktree touched.
+  unmerged worktrees in the original checkout still need merge/abandon/keep
+  decisions: `C:\code\two-brothers-harness\.tmp\worktrees\release-doc-count`
+  (`8dfcab5`),
+  `C:\code\two-brothers-harness\.tmp\worktrees\stream-follow-touch` (`638f8a4`),
+  `C:\code\two-brothers-harness\.tmp\worktrees\stream-scroll-test` (`ec6c998`),
+  `C:\code\two-brothers-harness\.tmp\worktrees\user-message-nav-acceptance`
+  (`9a96b9d`), and `C:/code/tb-lane-touch` (`dbf0c2f`). Many newer
+  lane/acceptance worktrees also remain. **Owner:** record keep/merge/abandon
+  calls. **Accept:** approved inventory, reparse-point enumeration before
+  removal, updated `git worktree list`, and no opencode-owned or unknown
+  worktree touched.
+
+- [ ] **P2-13 — Map successful non-JSON API responses to bounded errors.**
+  `web/src/api.ts` currently lets `res.json()` throw a raw `SyntaxError` after a
+  successful HTTP status. **Next:** convert malformed success bodies into a
+  bounded `ApiError` with endpoint/status context and no response-body leak.
+  **Accept:** unit tests for empty, HTML, truncated JSON, and wrong-shape bodies,
+  plus one UI error-path regression. Refs: `web/src/api.ts`.
 
 ## Recorded residuals — not open work without a new decision
 

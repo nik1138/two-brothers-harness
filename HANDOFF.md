@@ -92,8 +92,9 @@ the current engineering completion into a product-value or publish claim.
 - `main` is untouched and clean.
 - `integrate-reviewed-lanes` holds the accepted engineering and web-controls
   work; it is not merged to `main`.
-- This docs-only lane is the only active change. It must be independently
-  reviewed before local integration.
+- This docs-only lane is the only active lane in this program. Other registered
+  worktrees may contain uncommitted leftovers; inventory them before any cleanup.
+  This lane must be independently reviewed before local integration.
 - No release work is in flight.
 
 ## Next moves
