@@ -251,6 +251,7 @@ const TS_CLI = process.env.TWO_BROTHERS_E2E_CLI
   ? path.resolve(process.env.TWO_BROTHERS_E2E_CLI)
   : path.join(ROOT, 'packages', 'harness', 'dist', 'cli.js')
 const NODE_SCRIPTED = path.join(HERE, 'fixtures', 'scripted-server.mjs')
+const ACCEPTANCE_FIXTURE = path.resolve(HERE, 'fixtures', 'acceptance-pass.mjs')
 const WEB_DIST_INDEX = path.join(ROOT, 'web', 'dist', 'index.html')
 const WEB_DIST_DIR = path.join(ROOT, 'web', 'dist')
 /** The copy the TS server serves first in a checkout (see server.ts). */
@@ -642,6 +643,7 @@ async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunk
       '--sessions-dir',
       dir,
     ]
+    serveArgs.push('--accept-command', JSON.stringify([process.execPath, ACCEPTANCE_FIXTURE]))
     if (typeof mcpConfig === 'string' && mcpConfig !== '')
       serveArgs.push('--mcp-config', mcpConfig)
     const server = spawnServer(serveArgs, `ts-${kind}`, { env })
