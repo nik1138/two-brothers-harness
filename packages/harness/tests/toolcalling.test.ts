@@ -51,6 +51,7 @@ import {
   TwoBrothersHarness,
 } from "../src/harness.ts";
 import { REPAIR_REQUEST_PREFIX } from "../src/payloads.ts";
+import { passingAcceptance } from "./fixtures/acceptance-pass.ts";
 import {
   MockProvider,
   type Provider,
@@ -492,7 +493,13 @@ test("consult belts exclude workspace mutations; work mode keeps its documented 
     const juniorWork = new RecordingMock();
     const work = new TwoBrothersHarness(
       resolveConfig({ provider: "mock", mode: "work" }),
-      { senior: seniorWork, junior: juniorWork, workspace, toolScopes: scopes },
+      {
+        senior: seniorWork,
+        junior: juniorWork,
+        workspace,
+        acceptanceVerifier: passingAcceptance,
+        toolScopes: scopes,
+      },
     );
     await work.run("do the workspace work");
 

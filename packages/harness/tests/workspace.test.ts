@@ -39,6 +39,7 @@ import { approvalPairKey } from "../src/runevents.ts";
 import { resolveConfig } from "../src/config.ts";
 import { SENIOR_VERIFY_TOOL_NAMES, TwoBrothersHarness } from "../src/harness.ts";
 import { MockProvider } from "../src/provider.ts";
+import { passingAcceptance } from "./fixtures/acceptance-pass.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -645,6 +646,7 @@ test("work mode: workspace mutation fails closed without broker", async () => {
       ]),
       senior: new MockProvider(),
       workspace,
+      acceptanceVerifier: passingAcceptance,
       onEvent: (e) => events.push(e as Record<string, any>),
     });
     const result = await harness.run("write the result file");
@@ -669,6 +671,7 @@ test("senior shell still goes through the approval broker", async () => {
         { tool: "workspace_run_shell", args: { command: "echo hacked > marker.txt" } },
       ]),
       workspace,
+      acceptanceVerifier: passingAcceptance,
       onEvent: (e) => events.push(e as Record<string, any>),
     });
     const result = await harness.run("write the result file");
@@ -780,6 +783,7 @@ test("work mode end-to-end: junior writes, senior verifies, evidence in payloads
         { tool: "workspace_read_file", args: { path: "out/result.txt" } },
       ]),
       workspace,
+      acceptanceVerifier: passingAcceptance,
       onEvent: () => {},
     });
     const result = await harness.run("write and verify the result file");

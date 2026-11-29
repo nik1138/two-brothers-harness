@@ -105,8 +105,10 @@
             "decision": [{ "content": "{\"decision\":\"Retain the old table until verification is complete. The revised proposal supplies rollback-window evidence.\",\"rationale\":\"I rejected the immediate-removal advice.\",\"confidence\":0.97,\"dissent\":\"The junior initially favored immediate removal; I rejected that advice and kept a rollback window.\",\"accepted_proposals\":[\"Verified rollback plan\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
           },
           "junior": {
-            "deliverable": [{ "content": "{\"result\":\"Drop the old table immediately after dual-write begins.\",\"artifacts\":[],\"notes\":\"The new path is live.\",\"confidence\":0.6}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
-            "proposal": [{ "content": "{\"title\":\"Verified rollback plan\",\"answer\":\"Retain the old table; rollback-window evidence must cover reads and recovery.\",\"rationale\":\"The rejection exposed missing proof.\",\"risks\":[],\"confidence\":0.95,\"asks\":[]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
+            "deliverable": [
+              { "content": "{\"result\":\"Drop the old table immediately after dual-write begins.\",\"artifacts\":[],\"notes\":\"The new path is live.\",\"confidence\":0.6}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 },
+              { "content": "{\"result\":\"Retain the old table; rollback-window evidence must cover reads and recovery.\",\"artifacts\":[],\"notes\":\"The rejection exposed missing proof.\",\"confidence\":0.95}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }
+            ]
           }
         },
         "auto": {
@@ -353,6 +355,7 @@
         "work": {
           "senior": {
             "delegation": [{ "content": "{\"work\":\"Calculate the valid range and sum.\",\"acceptance\":[\"indices 0 through 2\",\"sum 60\"],\"return\":\"deliverable\"}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
+            "deliverable": [{ "content": "Verified that indices 0 through 2 sum to 60 and the stale README claim is rejected.", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
             "review": [{ "content": "{\"verdict\":\"accept\",\"notes\":\"The deliverable resolves the boundary.\",\"points\":[\"indices 0 through 2\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }],
             "decision": [{ "content": "{\"decision\":\"Use indices 0 through 2. The correct sum is 60, not 90.\",\"rationale\":\"The deliverable excludes index 3.\",\"confidence\":0.97,\"dissent\":null,\"accepted_proposals\":[\"Boundary check\"]}", "inputTokens": 10, "outputTokens": 5, "latencyMs": 20 }]
           },

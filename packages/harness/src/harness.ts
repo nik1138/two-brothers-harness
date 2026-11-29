@@ -1085,22 +1085,25 @@ export interface HarnessOptions {
    * A confined workspace: its tools (`workspace_*`) become the junior's tool
    * set (prepended to the junior belt), with mutations gated by the
    * workspace's PermissionManager/approval broker. The senior automatically
-   * gets non-mutating workspace tools plus `workspace_run_shell`.
+   * gets non-mutating workspace tools plus `workspace_run_shell`. Work mode
+   * always requires executable acceptance; without a verifier it fails closed.
    */
   workspace?: Workspace;
   /**
-   * Executable work-acceptance gate (opt-in). When supplied, every actual work
+   * Executable work-acceptance gate. When supplied, every actual work
    * deliverable revision is verified exactly once before senior verification
    * and review. Criteria are passed as opaque strings; the harness never
    * interprets or executes them. A failed/unverified report forces `revise` and
-   * blocks the final decision. Without this option and without
-   * `requireAcceptanceVerification`, legacy work behavior is unchanged.
+   * blocks the final decision. Workspace-bound work requires this gate even
+   * when the option is omitted; non-workspace work keeps legacy behavior unless
+   * `requireAcceptanceVerification` is set.
    */
   acceptanceVerifier?: AcceptanceVerifier;
   /**
-   * Fail closed when no `acceptanceVerifier` is configured (default `false`).
-   * Active work runs produce an `unverified` acceptance report instead of
-   * silently accepting work. CLI/server onboarding is intentionally separate.
+   * Fail closed when no `acceptanceVerifier` is configured. This is automatic
+   * for workspace-bound work; setting it extends the same guarantee to
+   * non-workspace work runs, which produce an `unverified` acceptance report
+   * instead of silently accepting work.
    */
   requireAcceptanceVerification?: boolean;
   /**
@@ -1397,8 +1400,8 @@ export interface HarnessResult {
    */
   reviewDegraded?: boolean;
   /**
-   * Latest executable work-acceptance report. Present only when the opt-in gate
-   * is active on a work run, including cancelled runs; absent on legacy runs.
+   * Latest executable work-acceptance report. Present when the gate is active
+   * on a work run, including cancelled runs; absent on legacy runs.
    */
   acceptance?: AcceptanceReport;
 }
@@ -2679,7 +2682,7 @@ export class TwoBrothersHarness {
       this.acceptanceGateConfigured() &&
       asList(reply.payload.acceptance).length === 0
     ) {
-      // Legacy sanitize supplies ["done"] for an empty list. The opt-in gate
+      // Legacy sanitize supplies ["done"] for an empty list. The active gate
       // must instead see the real empty criteria and fail closed.
       payload.acceptance = [];
     }
@@ -5009,6 +5012,7 @@ export class TwoBrothersHarness {
 
   private acceptanceGateConfigured(): boolean {
     return (
+      this.options.workspace !== undefined ||
       this.options.acceptanceVerifier !== undefined ||
       this.options.requireAcceptanceVerification === true
     );

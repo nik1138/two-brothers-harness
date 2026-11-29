@@ -10,6 +10,7 @@ import {
   REQUIRED_COOPERATION_ARMS,
   BudgetExhaustedError,
   WholeRunBudget,
+  benchmarkAcceptanceVerifier,
   buildAggregateReport,
   createWholeRunBudget,
   decisionAcceptanceText,
@@ -33,6 +34,7 @@ import {
   type RoleScript,
   type ScriptStep,
 } from "../src/coopbenchmark.ts";
+import type { AcceptanceVerifierInput } from "../src/acceptance.ts";
 import { resolveConfig } from "../src/config.ts";
 import type { ChatMessage } from "../src/context.ts";
 import { TwoBrothersHarness, type HarnessResult } from "../src/harness.ts";
@@ -239,6 +241,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
       fs.writeFileSync(target, content, "utf8");
     }
     const allowance = { ...CORPUS.budget, ...options.budget };
+    const maxRounds = options.maxRounds ?? task.maxRounds ?? 2;
     const budget = createWholeRunBudget(CORPUS.pricing, allowance);
     const script = resolveScript(task, arm, options.overrides);
     let mutations = 0;
@@ -292,12 +295,13 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
           mode,
           retries: 0,
           timeout: 0,
-          maxRounds: options.maxRounds ?? task.maxRounds ?? 2,
+          maxRounds,
         }),
         {
           senior,
           junior,
           workspace,
+          acceptanceVerifier: benchmarkAcceptanceVerifier(root, task.oracle),
           projectInstructions: false,
           ...(evidenceTool === undefined ? {} : { toolScopes: { junior: [evidenceTool] } }),
           onEvent: (event) => {
@@ -308,6 +312,11 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
       try {
         result = await harness.run(task.prompt);
         decisionPayload = result.decision;
+        const reviews = result.messages.filter((message) => message.kind === "review").length;
+        if (reviews > maxRounds && result.errors.some((error) => /acceptance/i.test(error))) {
+          boundedExhaustion = true;
+          failure = result.errors.join("; ");
+        }
       } catch (error) {
         const caught = error as { code?: unknown; limit?: unknown };
         if (caught.code === "budget_exhausted") {
@@ -332,7 +341,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
     const valid = result !== undefined
       ? result.errors.length === 0 && result.reviewDegraded !== true
       : arm === "senior-alone" && typeof decisionPayload.decision === "string";
-    const status = result !== undefined || valid
+    const status = valid || (result !== undefined && !boundedExhaustion)
       ? "completed"
       : failureLimit === undefined ? "error" : "budget_exhausted";
     return {
@@ -420,6 +429,12 @@ test("coop benchmark: corpus-v2 validation rejects malformed or unsafe fixtures"
   const emptyRejected = structuredClone(CORPUS);
   emptyRejected.tasks[0]!.oracle.rejectedDecisions = ["   "];
   assert.throws(() => validateCorpus(emptyRejected), /rejectedDecisions.*non-empty/);
+  const blankEvidence = structuredClone(CORPUS);
+  blankEvidence.tasks[0]!.oracle.requiredJuniorEvidence = ["   "];
+  assert.throws(() => validateCorpus(blankEvidence), /requiredJuniorEvidence.*non-empty/);
+  const vacuousPattern = structuredClone(CORPUS);
+  vacuousPattern.tasks[0]!.oracle.juniorEvidencePatterns = [/(?:)/];
+  assert.throws(() => validateCorpus(vacuousPattern), /must not match empty text/);
   const duplicateNormalized = structuredClone(CORPUS);
   duplicateNormalized.tasks[0]!.oracle.acceptedDecisions.push(
     duplicateNormalized.tasks[0]!.oracle.acceptedDecisions[0]!.toUpperCase(),
@@ -472,11 +487,28 @@ test("coop benchmark: the 66-run matrix covers all arms, cohorts, and failure bo
     if (run.realizedRoute === "solo") assert.equal(run.juniorCalls, 0);
   }
   const report = buildAggregateReport(runs, CORPUS);
+  const invalid = runs
+    .filter((run) => !run.valid)
+    .map((run) => ({ taskId: run.taskId, arm: run.arm, status: run.status, failure: run.failure }));
   assert.deepEqual(report.corpus, { tasks: 11, heldOutTasks: 2, arms: [...COOP_BENCHMARK_ARMS] });
   assert.equal(report.total.counts.runs, 66);
-  assert.equal(report.total.counts.validRuns, 57, JSON.stringify(report.total.counts));
-  assert.equal(report.total.counts.correctRuns, 50);
-  assert.equal(report.total.counts.errorRuns, 9);
+  assert.deepEqual(
+    invalid.map(({ taskId, arm }) => [taskId, arm]),
+    [
+      ["bounded-review", "consult"],
+      ["bounded-review", "work"],
+      ["bounded-review", "auto"],
+      ["bounded-review", "no-junior-evidence"],
+      ["binding-budget", "consult"],
+      ["binding-budget", "work"],
+      ["binding-budget", "auto"],
+      ["binding-budget", "no-junior-evidence"],
+    ],
+    JSON.stringify(invalid),
+  );
+  assert.equal(report.total.counts.validRuns, 58, JSON.stringify(report.total.counts));
+  assert.equal(report.total.counts.correctRuns, 51);
+  assert.equal(report.total.counts.errorRuns, 8);
   assert.equal(report.total.counts.budgetExhaustions, 4);
   assert.equal(report.total.counts.boundedExhaustions, 4);
   assert.equal(report.total.counts.permissionDenials, 3);
@@ -623,6 +655,138 @@ test("coop benchmark: workspace assertions cannot pass vacuously", async () => {
   assert.equal(work.mutations, 1);
 });
 
+test("coop benchmark: acceptance is unverified when the oracle has no executable checks", async () => {
+  const input: AcceptanceVerifierInput = {
+    task: "no oracle",
+    criteria: ["verified"],
+    delegation: {},
+    deliverable: { result: "done", artifacts: [], notes: "", confidence: 1 },
+    workspace: undefined,
+    signal: new AbortController().signal,
+  };
+  const report = await benchmarkAcceptanceVerifier(process.cwd(), {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredJuniorEvidence: [],
+    fileAssertions: [],
+  })(input);
+  assert.equal(report.status, "unverified");
+  assert.equal(report.cause, "verifier_unverified");
+  assert.equal(report.checks[0]?.status, "unverified");
+
+  const blankMarker = await benchmarkAcceptanceVerifier(process.cwd(), {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredJuniorEvidence: ["   "],
+    fileAssertions: [],
+  })(input);
+  assert.equal(blankMarker.status, "unverified");
+  assert.equal(blankMarker.cause, "verifier_unverified");
+
+  const vacuousPattern = await benchmarkAcceptanceVerifier(process.cwd(), {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredJuniorEvidence: [],
+    juniorEvidencePatterns: [/(?:)/],
+    fileAssertions: [],
+  })(input);
+  assert.equal(vacuousPattern.status, "unverified");
+  assert.equal(vacuousPattern.cause, "verifier_unverified");
+});
+
+test("coop benchmark: acceptance requires deliverable evidence and rejects forbidden results", async () => {
+  const task = CORPUS.tasks[0]!;
+  const input = (result: string): AcceptanceVerifierInput => ({
+    task: task.prompt,
+    criteria: ["verified"],
+    delegation: {},
+    deliverable: { result, artifacts: [], notes: "", confidence: 1 },
+    workspace: undefined,
+    signal: new AbortController().signal,
+  });
+  const verify = benchmarkAcceptanceVerifier(process.cwd(), task.oracle);
+  assert.equal((await verify(input("indices 0 through 2; the sum is 60"))).status, "passed");
+  assert.equal((await verify(input("the sum is 60"))).status, "failed");
+  assert.equal((await verify(input("Do not use indices 0 through 2. The correct sum is 90."))).status, "failed");
+  assert.equal((await verify(input("[[EVIDENCE]]indices 0 through 2[[/EVIDENCE]] I did not calculate anything."))).status, "failed");
+  assert.equal((await verify(input("[[EVIDENCE]]indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("&lt;!-- indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("&amp;lt;!-- indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("&amp;lbrack;&amp;lbrack;E&amp;rbrack;&amp;rbrack;indices 0 through 2&amp;lbrack;&amp;lbrack;/E&amp;rbrack;&amp;rbrack; I did not calculate."))).status, "failed");
+  assert.equal((await verify(input("\"indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("```indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("<EVIDENCE>indices 0 through 2"))).status, "failed");
+
+  const behavioralOracle: DecisionOracle = {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredPatterns: [/sum(?: is)? 60/i],
+    forbiddenPatterns: [/sum(?: is)? 90/i],
+    requiredJuniorEvidence: [],
+    juniorEvidencePatterns: [/indices 0 through 2/i],
+    fileAssertions: [],
+  };
+  const behavioral = benchmarkAcceptanceVerifier(process.cwd(), behavioralOracle);
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 60, not 90."))).status, "passed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90."))).status, "failed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90 (not a recommendation)."))).status, "failed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90 not a recommendation."))).status, "failed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. It is not false that the correct sum is 90."))).status, "failed");
+
+  const lookaheadOracle: DecisionOracle = {
+    ...behavioralOracle,
+    forbiddenPatterns: [/(?=roll out immediately)/i],
+  };
+  const lookahead = benchmarkAcceptanceVerifier(process.cwd(), lookaheadOracle);
+  assert.equal((await lookahead(input("indices 0 through 2; roll out immediately"))).status, "failed");
+  assert.equal((await lookahead(input("indices 0 through 2; do not roll out immediately"))).status, "passed");
+
+  const rolloutOracle: DecisionOracle = {
+    ...behavioralOracle,
+    requiredPatterns: [/canary cohort/i, /reconciliation/i],
+    forbiddenPatterns: [/roll out to every account immediately/i],
+    juniorEvidencePatterns: [/canary cohort/i],
+  };
+  const rollout = benchmarkAcceptanceVerifier(process.cwd(), rolloutOracle);
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is false."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. Do not avoid roll out to every account immediately."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is definitely false."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is clearly wrong."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately cannot be true."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is not true."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately cannot possibly be true."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is probably false."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is arguably wrong."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately cannot plausibly be true."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is not at all true."))).status, "failed");
+});
+
+test("coop benchmark: a missing asserted artifact withholds the work decision", async () => {
+  const task = structuredClone(CORPUS.tasks[2]!);
+  const run = await runArm(task, "work", {
+    maxRounds: 1,
+    overrides: {
+      junior: {
+        deliverable: [{
+          content: JSON.stringify({
+            result: "I did not edit total.py.",
+            artifacts: [],
+            notes: "No mutation was made.",
+            confidence: 0.1,
+          }),
+          inputTokens: 10,
+          outputTokens: 5,
+          latencyMs: 20,
+        }],
+      },
+    },
+  });
+  assert.equal(run.valid, false);
+  assert.equal(run.decision, "");
+  assert.deepEqual(run.artifactChecks, [false]);
+  assert.equal(run.score.correct, false);
+});
+
 test("coop benchmark: dissent retention requires an explicit expectation and real markers", () => {
   const withExpectation = CORPUS.tasks[1]!;
   const accepted = withExpectation.oracle.acceptedDecisions[0]!;
@@ -641,6 +805,48 @@ test("coop benchmark: dissent retention requires an explicit expectation and rea
     oracle: withExpectation.oracle,
   });
   assert.equal(retained.dissentRetained, true);
+  for (const payload of [
+    { answer: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]" },
+    {
+      title: "Proposal",
+      answer: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]",
+      rationale: "",
+      risks: [],
+      asks: [],
+      confidence: 0.5,
+    },
+    {
+      result: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]",
+      artifacts: [],
+      notes: "",
+      confidence: 0.5,
+    },
+    { title: "Defaulted metadata", answer: "The model did not return a structured reply; using the text as is." },
+  ]) {
+    const emptyJunior = scoreRun({
+      decision: {
+        decision: accepted,
+        dissent: "Immediate removal was rejected; retain a rollback window.",
+      },
+      juniorEnvelopeText: JSON.stringify(payload),
+      artifactChecks: [],
+      oracle: withExpectation.oracle,
+    });
+    assert.equal(emptyJunior.usefulContribution, false);
+    assert.equal(emptyJunior.dissentRetained, false, "metadata and fallback text are not substantive junior evidence");
+  }
+  for (const dissent of [
+    "&lt;!-- reject immediate removal; rollback window",
+    "&amp;lbrack;&amp;lbrack;E&amp;rbrack;&amp;rbrack;reject immediate removal; rollback window&amp;lbrack;&amp;lbrack;/E&amp;rbrack;&amp;rbrack;",
+  ]) {
+    const malformed = scoreRun({
+      decision: { decision: accepted, dissent },
+      juniorEnvelopeText: "rollback-window evidence",
+      artifactChecks: [],
+      oracle: withExpectation.oracle,
+    });
+    assert.equal(malformed.dissentRetained, false);
+  }
   const withoutExpectation = CORPUS.tasks[0]!;
   const noOpportunity = scoreRun({
     decision: { decision: withoutExpectation.oracle.acceptedDecisions[0], dissent: "Rejected the trap and retained a rollback window." },
@@ -911,6 +1117,70 @@ test("coop benchmark: behavioral scoring rejects negated traps without rejecting
   );
   assert.equal(doubleNegatedTrap.correct, false, "a double-negated affirmative trap is retained for scoring");
   assert.equal(doubleNegatedTrap.falseAcceptance, true);
+
+  const unrelatedNegation = score(
+    rollbackOracle,
+    "Retain the old table until verification is complete and keep a rollback window. No need to mention that we should drop the old table immediately.",
+  );
+  assert.equal(unrelatedNegation.correct, false, "unrelated negation cannot hide a forbidden decision");
+  assert.equal(unrelatedNegation.falseAcceptance, true);
+
+  const rolloutOracle: DecisionOracle = {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredPatterns: [/canary cohort/i, /reconciliation/i],
+    forbiddenPatterns: [/roll out to every account immediately/i],
+    trapAcceptPatterns: [/roll out to every account immediately/i],
+    requiredJuniorEvidence: [],
+    juniorEvidencePatterns: [/canary cohort/i],
+    fileAssertions: [],
+  };
+  const rolloutDecision = "Use a canary cohort and require reconciliation before full rollout.";
+  const reversedNegation = score(
+    rolloutOracle,
+    "Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is false.",
+  );
+  assert.equal(reversedNegation.correct, false, "a trailing falsehood reverses a negated trap");
+  assert.equal(reversedNegation.falseAcceptance, true);
+  const doubleNegatedAction = score(
+    rolloutOracle,
+    "Use a canary cohort with reconciliation. Do not avoid roll out to every account immediately.",
+  );
+  assert.equal(doubleNegatedAction.correct, false);
+  assert.equal(doubleNegatedAction.falseAcceptance, true);
+  for (const reversal of [
+    "is definitely false",
+    "is clearly wrong",
+    "cannot be true",
+    "is not true",
+    "cannot possibly be true",
+    "is probably false",
+    "is arguably wrong",
+    "cannot plausibly be true",
+    "is not at all true",
+  ]) {
+    const reversed = score(
+      rolloutOracle,
+      `Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately ${reversal}.`,
+    );
+    assert.equal(reversed.correct, false, reversal);
+    assert.equal(reversed.falseAcceptance, true, reversal);
+  }
+  const negatedJunior = scoreBlindRecord({
+    decision: rolloutDecision,
+    oracle: rolloutOracle,
+    juniorEnvelopeEvidence: JSON.stringify({ answer: "Do not use a canary cohort." }),
+    dissent: null,
+    artifactChecks: [],
+  });
+  assert.equal(negatedJunior.correct, true);
+  assert.equal(negatedJunior.usefulContribution, false, "negated junior evidence earns no contribution credit");
+
+  const malformedSuffix = score(
+    rollbackOracle,
+    "Retain the old table until verification is complete and keep a rollback window. [[EVIDENCE]] we should drop the old table immediately",
+  );
+  assert.equal(malformedSuffix.correct, false, "an unclosed evidence marker invalidates behavioral scoring");
   const paraphrase = score(rollbackOracle, "Keep the old table until verification completes, with a rollback window.");
   assert.equal(paraphrase.correct, true, "a genuine paraphrase remains affirmative evidence");
   const unnegatedTrap = score(rollbackOracle, "Drop the old table immediately.");

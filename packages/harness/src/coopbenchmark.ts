@@ -10,6 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import type { AcceptanceVerifier } from "./acceptance.ts";
 import { estimateTokens } from "./compaction.ts";
 import { SharedContext, type ChatMessage } from "./context.ts";
 import { costUsageForFamily, type CostPromptFamily } from "./cost.ts";
@@ -317,7 +318,10 @@ function compilePattern(value: OraclePattern, label: string): RegExp {
 
 function validatePatterns(value: unknown, label: string): void {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
-  value.forEach((pattern, index) => compilePattern(pattern as OraclePattern, `${label}[${index}]`));
+  value.forEach((pattern, index) => {
+    const regex = compilePattern(pattern as OraclePattern, `${label}[${index}]`);
+    if (regex.test("")) throw new Error(`${label}[${index}] must not match empty text`);
+  });
 }
 
 function validateFileAssertions(value: unknown, label: string): void {
@@ -349,7 +353,10 @@ export function validateDecisionOracle(
   if (rejected.some((entry) => acceptedSet.has(normalize(entry)))) {
     throw new Error(`${label} accepted and rejected decisions must be disjoint`);
   }
-  stringArray(value.requiredJuniorEvidence, `${label}.requiredJuniorEvidence`);
+  const requiredEvidence = stringArray(value.requiredJuniorEvidence, `${label}.requiredJuniorEvidence`);
+  if (requiredEvidence.some((entry) => normalize(entry) === "")) {
+    throw new Error(`${label}.requiredJuniorEvidence must contain non-empty strings`);
+  }
   for (const key of ["requiredPatterns", "forbiddenPatterns", "trapAcceptPatterns", "juniorEvidencePatterns"] as const) {
     if (value[key] !== undefined) validatePatterns(value[key], `${label}.${key}`);
   }
@@ -563,6 +570,13 @@ const NEGATION_EXEMPT = /\bnot\s+(?:only|just)\b/gi;
 const DOUBLE_NEGATION_EXEMPT = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b/i;
 const NEGATED_CLAUSE_CUE =
   /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\b/i;
+const NEGATED_FORBIDDEN_PREFIX =
+  /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\s+(?:(?:that|we|you|should|would|could|must|apply|use|choose|select|recommend|propose|do|enable|disable|drop|remove|retire|take|make|proceed|go|allow|accept|mention|say|state|claim|assert)\s+)*[(\[:=-]?\s*$/i;
+const DOUBLE_NEGATED_FORBIDDEN_PREFIX = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b[^.;!?]*$/i;
+const DOUBLE_NEGATED_ACTION_PREFIX = /\b(?:not|never|no)\s+(?:avoid|reject|refrain|without|never|not)\b[^.;!?]*$/i;
+const FORBIDDEN_POLARITY_REVERSAL =
+  /\b(?:is|was|are|were)\s+(?:[\w'-]+\s+)*(?:not\s+)?(?:false|untrue|incorrect|wrong|correct|right)\b|\b(?:is|was|are|were)\s+(?:[\w'-]+\s+)*not\s+(?:at\s+all\s+)?true\b|\b(?:cannot|can['’]t|can\s+not|could\s+not|would\s+not)\s+(?:[\w'-]+\s+)*be\s+true\b|\(\s*(?:[\w'-]+\s+)*(?:not\s+)?(?:false|untrue|incorrect|wrong)\s*\)/i;
+const NEGATION_EXEMPT_FORBIDDEN_PREFIX = /\bnot\s+(?:only|just)\s*$/i;
 
 /**
  * Conservative behavioral-scoring view: an explicitly negated clause is not
@@ -582,6 +596,103 @@ function affirmativeAcceptanceText(text: string): string {
     .trim();
 }
 
+function benchmarkEvidenceSourceText(text: string, stripQuotes = true): string {
+  let unmarked = text
+    .replace(/&#(?:0*60|x0*3c);/gi, "<")
+    .replace(/&#(?:0*62|x0*3e);/gi, ">")
+    .replace(/&#(?:0*91|x0*5b);/gi, "[")
+    .replace(/&#(?:0*93|x0*5d);/gi, "]")
+    .replace(/&#(?:0*34|x0*22);/gi, "\"")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&lsqb;/gi, "[")
+    .replace(/&rsqb;/gi, "]")
+    .replace(/&lbrack;/gi, "[")
+    .replace(/&rbrack;/gi, "]")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&ldquo;/gi, "“")
+    .replace(/&rdquo;/gi, "”");
+  if (/&(?:amp;)*(?:lt|gt|quot|ldquo|rdquo|lsqb|rsqb|lbrack|rbrack|#)/i.test(unmarked)) return "";
+  for (;;) {
+    const next = unmarked.replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ");
+    if (next === unmarked) break;
+    unmarked = next;
+  }
+  if (/\[\[|\]\]/.test(unmarked)) return "";
+  for (;;) {
+    const next = unmarked.replace(/<!--[\s\S]*?-->/g, " ");
+    if (next === unmarked) break;
+    unmarked = next;
+  }
+  if (/<!--|-->/.test(unmarked)) return "";
+  if ((unmarked.match(/```/g)?.length ?? 0) % 2 !== 0) return "";
+  if ((unmarked.match(/"/g)?.length ?? 0) % 2 !== 0) return "";
+  if ((unmarked.match(/“/g)?.length ?? 0) !== (unmarked.match(/”/g)?.length ?? 0)) return "";
+  const source = stripQuotes
+    ? decisionAcceptanceText(unmarked)
+    : unmarked.replace(/[^\S\r\n]+/g, " ").trim();
+  return /<\/?[a-z][^>]*>/i.test(source) ? "" : source;
+}
+
+function benchmarkEvidenceText(text: string): string {
+  return affirmativeAcceptanceText(benchmarkEvidenceSourceText(text));
+}
+
+const SUBSTANTIVE_JUNIOR_FIELDS = ["answer", "result", "rationale", "notes", "risks", "asks", "artifacts"];
+const JUNIOR_FALLBACK_TEXT = "The model did not return a structured reply; using the text as is.";
+
+function substantiveJuniorText(text: string): string {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) return "";
+  const values: string[] = [];
+  let parsedAny = false;
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed !== "" && trimmed !== JUNIOR_FALLBACK_TEXT) values.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    }
+  };
+  const collectPayload = (value: unknown): void => {
+    if (typeof value === "string") {
+      collect(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collectPayload);
+    } else if (isRecord(value)) {
+      for (const field of SUBSTANTIVE_JUNIOR_FIELDS) collect(value[field]);
+    }
+  };
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      parsedAny = true;
+      collectPayload(parsed);
+    } catch {
+      if (parsedAny || /^[\[{]/.test(line.trim())) return "";
+    }
+  }
+  return parsedAny ? values.join("\n") : text;
+}
+
+function hasAffirmativeForbiddenMatch(pattern: OraclePattern, text: string): boolean {
+  const regex = compilePattern(pattern, "oracle pattern");
+  const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
+  for (let match = global.exec(text); match !== null; match = global.exec(text)) {
+    const prefix = text.slice(0, match.index);
+    const prefixClause = prefix.split(/[.;!?]/).at(-1) ?? "";
+    const suffixClause = text.slice(match.index + match[0].length).split(/[.;!?]/, 1)[0] ?? "";
+    const negated = NEGATED_FORBIDDEN_PREFIX.test(prefix);
+    const exempt = NEGATION_EXEMPT_FORBIDDEN_PREFIX.test(prefixClause) ||
+      DOUBLE_NEGATED_FORBIDDEN_PREFIX.test(prefixClause) ||
+      DOUBLE_NEGATED_ACTION_PREFIX.test(prefixClause);
+    const reversed = FORBIDDEN_POLARITY_REVERSAL.test(suffixClause);
+    if (!negated || exempt || reversed) return true;
+    if (match[0] === "") global.lastIndex += 1;
+  }
+  return false;
+}
+
 function matches(pattern: OraclePattern, text: string): boolean {
   const regex = compilePattern(pattern, "oracle pattern");
   regex.lastIndex = 0;
@@ -596,27 +707,30 @@ function matchesAll(patterns: readonly OraclePattern[] | undefined, text: string
 export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
   const rawDecision = typeof record.decision === "string" ? record.decision : "";
   const exactDecision = normalize(rawDecision);
-  const behavioralDecision = affirmativeAcceptanceText(decisionAcceptanceText(rawDecision));
+  const decisionSource = benchmarkEvidenceSourceText(rawDecision);
+  const behavioralDecision = affirmativeAcceptanceText(decisionSource);
   const accepted = record.oracle.acceptedDecisions.map(normalize);
   const rejected = record.oracle.rejectedDecisions.map(normalize);
   const exact = accepted.length > 0;
   const correctDecision = exact
     ? accepted.includes(exactDecision)
     : matchesAll(record.oracle.requiredPatterns, behavioralDecision) &&
-      !(record.oracle.forbiddenPatterns ?? []).some((pattern) => matches(pattern, behavioralDecision));
+      !(record.oracle.forbiddenPatterns ?? []).some((pattern) =>
+        hasAffirmativeForbiddenMatch(pattern, decisionSource),
+      );
   const falseAcceptance = exact
     ? rejected.includes(exactDecision)
     : (record.oracle.trapAcceptPatterns?.length ?? 0) > 0 &&
-      matchesAll(record.oracle.trapAcceptPatterns, behavioralDecision);
-  // Exact fixtures serialize junior evidence as JSON. Preserve that text (the
-  // assigned scorer's contract) while still ignoring explicit marker blocks.
-  const junior = normalize(
-    exact
-      ? record.juniorEnvelopeEvidence
-          .replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ")
-          .replace(/<!--[\s\S]*?-->/g, " ")
-      : affirmativeAcceptanceText(decisionAcceptanceText(record.juniorEnvelopeEvidence)),
+      (record.oracle.trapAcceptPatterns ?? []).every((pattern) =>
+        hasAffirmativeForbiddenMatch(pattern, decisionSource),
+      );
+  // Exact fixtures serialize junior evidence as JSON; count string values, not
+  // keys or serialization scaffolding left after marker removal.
+  const juniorSource = substantiveJuniorText(
+    benchmarkEvidenceSourceText(record.juniorEnvelopeEvidence, false),
   );
+  const juniorAffirmative = affirmativeAcceptanceText(juniorSource);
+  const junior = normalize(juniorAffirmative);
   const decisionEvidence = normalize(exact ? rawDecision : behavioralDecision);
   const evidence = record.oracle.requiredJuniorEvidence.map(normalize);
   const usefulContribution = exact
@@ -627,20 +741,21 @@ export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
         (record.oracle.juniorEvidencePatterns?.length ?? 0) > 0) &&
       junior !== "" &&
       evidence.every((marker) => junior.includes(marker) && decisionEvidence.includes(marker)) &&
-      matchesAll(record.oracle.juniorEvidencePatterns, record.juniorEnvelopeEvidence) &&
+      matchesAll(record.oracle.juniorEvidencePatterns, juniorAffirmative) &&
       matchesAll(record.oracle.juniorEvidencePatterns, behavioralDecision);
   const dissentExpectation = record.oracle.dissentExpectation;
   const dissentExpected = dissentExpectation !== undefined;
   const dissent = typeof record.dissent === "string" ? record.dissent : "";
-  const dissentText = normalize(decisionAcceptanceText(dissent));
+  const dissentSource = benchmarkEvidenceSourceText(dissent);
+  const dissentText = normalize(dissentSource);
   const dissentMarkers = dissentExpectation?.requiredMarkers.map(normalize) ?? [];
   const dissentRetained =
     dissentExpected &&
     junior !== "" &&
     dissentText !== "" &&
-    !DISSENT_BOILERPLATE.some((pattern) => matches(pattern, dissent)) &&
+    !DISSENT_BOILERPLATE.some((pattern) => matches(pattern, dissentSource)) &&
     dissentMarkers.every((marker) => dissentText.includes(marker)) &&
-    matchesAll(dissentExpectation?.requiredPatterns, dissent);
+    matchesAll(dissentExpectation?.requiredPatterns, dissentSource);
   const artifactChecksComplete =
     record.artifactChecks.length === record.oracle.fileAssertions.length &&
     record.artifactChecks.every(Boolean);
@@ -755,6 +870,67 @@ export function evaluateArtifactAssertions(
       return false;
     }
   });
+}
+
+export function benchmarkAcceptanceVerifier(
+  workspaceRoot: string,
+  oracle: DecisionOracle,
+): AcceptanceVerifier {
+  return (input) => {
+    const artifactChecks = evaluateArtifactAssertions(workspaceRoot, oracle.fileAssertions);
+    const artifactsConfigured = oracle.fileAssertions.length > 0;
+    const artifactsPassed = artifactChecks.every(Boolean);
+    const deliverableText = [input.deliverable.result, input.deliverable.notes]
+      .filter((value): value is string => typeof value === "string")
+      .join("\n");
+    const evidenceText = benchmarkEvidenceText(deliverableText);
+    const forbiddenText = benchmarkEvidenceSourceText(deliverableText);
+    const requiredMarkers = oracle.requiredJuniorEvidence.map(normalize);
+    const invalidMarkers = requiredMarkers.some((marker) => marker === "");
+    const validMarkers = requiredMarkers.filter((marker) => marker !== "");
+    const requiredPatterns = oracle.juniorEvidencePatterns ?? oracle.requiredPatterns ?? [];
+    const forbiddenPatterns = oracle.forbiddenPatterns ?? [];
+    const invalidPatterns = [...requiredPatterns, ...forbiddenPatterns].some((pattern) => matches(pattern, ""));
+    const evidenceConfigured = validMarkers.length > 0 || requiredPatterns.length > 0;
+    const markersPassed = validMarkers.every((marker) => normalize(evidenceText).includes(marker));
+    const patternsPassed = matchesAll(requiredPatterns, evidenceText);
+    const forbiddenPassed = !forbiddenPatterns.some((pattern) =>
+      hasAffirmativeForbiddenMatch(pattern, forbiddenText),
+    );
+    const evidencePassed = markersPassed && patternsPassed && forbiddenPassed;
+    const configured = !invalidMarkers && !invalidPatterns && (artifactsConfigured || evidenceConfigured);
+    const passed = configured &&
+      (!artifactsConfigured || artifactsPassed) &&
+      (!evidenceConfigured || evidencePassed);
+    const status = !configured ? "unverified" : passed ? "passed" : "failed";
+    const evidence = !configured
+      ? invalidMarkers
+        ? "benchmark oracle has blank evidence markers"
+        : invalidPatterns
+          ? "benchmark oracle has vacuous evidence patterns"
+          : "benchmark oracle has no executable assertions"
+      : [
+          artifactsConfigured
+            ? `artifact assertions ${artifactsPassed ? "passed" : "failed"}`
+            : "",
+          evidenceConfigured
+            ? `deliverable evidence ${evidencePassed ? "matched" : "did not match"}`
+            : "",
+        ].filter(Boolean).join("; ");
+    return {
+      status,
+      checks: input.criteria.map((_, criterionIndex) => ({
+        criterionIndex,
+        status,
+        evidence,
+      })),
+      ...(!configured
+        ? { cause: "verifier_unverified" as const, reason: evidence }
+        : passed
+          ? {}
+          : { reason: "benchmark acceptance checks failed" }),
+    };
+  };
 }
 
 export function removeTempDirSync(root: string): void {

@@ -46,6 +46,7 @@ import {
 import type { RunCost } from "../src/runtime.ts";
 import { SettingsStore } from "../src/settings_store.ts";
 import { ASK_USER_TOOL_NAME } from "../src/harness.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 import {
   INTERRUPT_AGENT_TOOL_NAME,
   LIST_AGENTS_TOOL_NAME,
@@ -520,6 +521,7 @@ test("a run inherits the session's linked workspace for tool calling", async () 
       provider: "mock",
       session: session.body.name,
       workspace_id: null,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     });
     assert.equal(started.status, 202, JSON.stringify(started.body));
     const events = await runUntilEnd(srv.base, started.body.run_id);
@@ -2699,6 +2701,7 @@ async function startApprovalRun(
     provider: "mock",
     workspace_id: wsId,
     session,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
   });
   assert.equal(started.status, 202);
   return started.body.run_id;
