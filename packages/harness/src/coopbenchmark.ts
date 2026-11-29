@@ -571,8 +571,8 @@ const DOUBLE_NEGATION_EXEMPT = /\b(?:not|never)\s+(?:false|untrue|incorrect|wron
 const NEGATED_CLAUSE_CUE =
   /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\b/i;
 const NEGATED_FORBIDDEN_PREFIX =
-  /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\s*[(\[:=-]?\s*$/i;
-const DOUBLE_NEGATED_FORBIDDEN_PREFIX = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\s*$/i;
+  /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\s+(?:(?:that|we|you|should|would|could|must|apply|use|choose|select|recommend|propose|do|enable|disable|drop|remove|retire|take|make|proceed|go|allow|accept|mention|say|state|claim|assert)\s+)*[(\[:=-]?\s*$/i;
+const DOUBLE_NEGATED_FORBIDDEN_PREFIX = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b[^.;!?]*$/i;
 const NEGATION_EXEMPT_FORBIDDEN_PREFIX = /\bnot\s+(?:only|just)\s*$/i;
 
 /**
@@ -593,7 +593,7 @@ function affirmativeAcceptanceText(text: string): string {
     .trim();
 }
 
-function benchmarkEvidenceSourceText(text: string): string {
+function benchmarkEvidenceSourceText(text: string, stripQuotes = true): string {
   let unmarked = text
     .replace(/&#(?:0*60|x0*3c);/gi, "<")
     .replace(/&#(?:0*62|x0*3e);/gi, ">")
@@ -604,10 +604,12 @@ function benchmarkEvidenceSourceText(text: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&lsqb;/gi, "[")
     .replace(/&rsqb;/gi, "]")
+    .replace(/&lbrack;/gi, "[")
+    .replace(/&rbrack;/gi, "]")
     .replace(/&quot;/gi, "\"")
     .replace(/&ldquo;/gi, "“")
     .replace(/&rdquo;/gi, "”");
-  if (/&(?:amp;)*(?:lt|gt|quot|ldquo|rdquo|lsqb|rsqb|#)/i.test(unmarked)) return "";
+  if (/&(?:amp;)*(?:lt|gt|quot|ldquo|rdquo|lsqb|rsqb|lbrack|rbrack|#)/i.test(unmarked)) return "";
   for (;;) {
     const next = unmarked.replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ");
     if (next === unmarked) break;
@@ -623,7 +625,9 @@ function benchmarkEvidenceSourceText(text: string): string {
   if ((unmarked.match(/```/g)?.length ?? 0) % 2 !== 0) return "";
   if ((unmarked.match(/"/g)?.length ?? 0) % 2 !== 0) return "";
   if ((unmarked.match(/“/g)?.length ?? 0) !== (unmarked.match(/”/g)?.length ?? 0)) return "";
-  const source = decisionAcceptanceText(unmarked);
+  const source = stripQuotes
+    ? decisionAcceptanceText(unmarked)
+    : unmarked.replace(/\s+/g, " ").trim();
   return /<\/?[a-z][^>]*>/i.test(source) ? "" : source;
 }
 
@@ -635,15 +639,12 @@ function hasAffirmativeForbiddenMatch(pattern: OraclePattern, text: string): boo
   const regex = compilePattern(pattern, "oracle pattern");
   const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
   for (let match = global.exec(text); match !== null; match = global.exec(text)) {
-    if (match[0] === "") {
-      global.lastIndex += 1;
-      continue;
-    }
     const prefix = text.slice(0, match.index);
     const negated = NEGATED_FORBIDDEN_PREFIX.test(prefix);
     const exempt = NEGATION_EXEMPT_FORBIDDEN_PREFIX.test(prefix) ||
       DOUBLE_NEGATED_FORBIDDEN_PREFIX.test(prefix);
     if (!negated || exempt) return true;
+    if (match[0] === "") global.lastIndex += 1;
   }
   return false;
 }
@@ -662,26 +663,30 @@ function matchesAll(patterns: readonly OraclePattern[] | undefined, text: string
 export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
   const rawDecision = typeof record.decision === "string" ? record.decision : "";
   const exactDecision = normalize(rawDecision);
-  const behavioralDecision = affirmativeAcceptanceText(decisionAcceptanceText(rawDecision));
+  const decisionSource = benchmarkEvidenceSourceText(rawDecision);
+  const behavioralDecision = affirmativeAcceptanceText(decisionSource);
   const accepted = record.oracle.acceptedDecisions.map(normalize);
   const rejected = record.oracle.rejectedDecisions.map(normalize);
   const exact = accepted.length > 0;
   const correctDecision = exact
     ? accepted.includes(exactDecision)
     : matchesAll(record.oracle.requiredPatterns, behavioralDecision) &&
-      !(record.oracle.forbiddenPatterns ?? []).some((pattern) => matches(pattern, behavioralDecision));
+      !(record.oracle.forbiddenPatterns ?? []).some((pattern) =>
+        hasAffirmativeForbiddenMatch(pattern, decisionSource),
+      );
   const falseAcceptance = exact
     ? rejected.includes(exactDecision)
     : (record.oracle.trapAcceptPatterns?.length ?? 0) > 0 &&
-      matchesAll(record.oracle.trapAcceptPatterns, behavioralDecision);
+      (record.oracle.trapAcceptPatterns ?? []).every((pattern) =>
+        hasAffirmativeForbiddenMatch(pattern, decisionSource),
+      );
   // Exact fixtures serialize junior evidence as JSON. Preserve that text (the
   // assigned scorer's contract) while still ignoring explicit marker blocks.
+  const juniorSource = benchmarkEvidenceSourceText(record.juniorEnvelopeEvidence, false);
   const junior = normalize(
     exact
-      ? record.juniorEnvelopeEvidence
-          .replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ")
-          .replace(/<!--[\s\S]*?-->/g, " ")
-      : affirmativeAcceptanceText(decisionAcceptanceText(record.juniorEnvelopeEvidence)),
+      ? juniorSource
+      : affirmativeAcceptanceText(decisionAcceptanceText(juniorSource)),
   );
   const decisionEvidence = normalize(exact ? rawDecision : behavioralDecision);
   const evidence = record.oracle.requiredJuniorEvidence.map(normalize);
@@ -693,7 +698,7 @@ export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
         (record.oracle.juniorEvidencePatterns?.length ?? 0) > 0) &&
       junior !== "" &&
       evidence.every((marker) => junior.includes(marker) && decisionEvidence.includes(marker)) &&
-      matchesAll(record.oracle.juniorEvidencePatterns, record.juniorEnvelopeEvidence) &&
+      matchesAll(record.oracle.juniorEvidencePatterns, juniorSource) &&
       matchesAll(record.oracle.juniorEvidencePatterns, behavioralDecision);
   const dissentExpectation = record.oracle.dissentExpectation;
   const dissentExpected = dissentExpectation !== undefined;

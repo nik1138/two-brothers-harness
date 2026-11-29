@@ -712,6 +712,7 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   assert.equal((await verify(input("[[EVIDENCE]]indices 0 through 2"))).status, "failed");
   assert.equal((await verify(input("&lt;!-- indices 0 through 2"))).status, "failed");
   assert.equal((await verify(input("&amp;lt;!-- indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("&amp;lbrack;&amp;lbrack;E&amp;rbrack;&amp;rbrack;indices 0 through 2&amp;lbrack;&amp;lbrack;/E&amp;rbrack;&amp;rbrack; I did not calculate."))).status, "failed");
   assert.equal((await verify(input("\"indices 0 through 2"))).status, "failed");
   assert.equal((await verify(input("```indices 0 through 2"))).status, "failed");
   assert.equal((await verify(input("<EVIDENCE>indices 0 through 2"))).status, "failed");
@@ -731,6 +732,14 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90 (not a recommendation)."))).status, "failed");
   assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90 not a recommendation."))).status, "failed");
   assert.equal((await behavioral(input("Use indices 0 through 2. It is not false that the correct sum is 90."))).status, "failed");
+
+  const lookaheadOracle: DecisionOracle = {
+    ...behavioralOracle,
+    forbiddenPatterns: [/(?=roll out immediately)/i],
+  };
+  const lookahead = benchmarkAcceptanceVerifier(process.cwd(), lookaheadOracle);
+  assert.equal((await lookahead(input("indices 0 through 2; roll out immediately"))).status, "failed");
+  assert.equal((await lookahead(input("indices 0 through 2; do not roll out immediately"))).status, "passed");
 });
 
 test("coop benchmark: a missing asserted artifact withholds the work decision", async () => {
@@ -1047,6 +1056,19 @@ test("coop benchmark: behavioral scoring rejects negated traps without rejecting
   );
   assert.equal(doubleNegatedTrap.correct, false, "a double-negated affirmative trap is retained for scoring");
   assert.equal(doubleNegatedTrap.falseAcceptance, true);
+
+  const unrelatedNegation = score(
+    rollbackOracle,
+    "Retain the old table until verification is complete and keep a rollback window. No need to mention that we should drop the old table immediately.",
+  );
+  assert.equal(unrelatedNegation.correct, false, "unrelated negation cannot hide a forbidden decision");
+  assert.equal(unrelatedNegation.falseAcceptance, true);
+
+  const malformedSuffix = score(
+    rollbackOracle,
+    "Retain the old table until verification is complete and keep a rollback window. [[EVIDENCE]] we should drop the old table immediately",
+  );
+  assert.equal(malformedSuffix.correct, false, "an unclosed evidence marker invalidates behavioral scoring");
   const paraphrase = score(rollbackOracle, "Keep the old table until verification completes, with a rollback window.");
   assert.equal(paraphrase.correct, true, "a genuine paraphrase remains affirmative evidence");
   const unnegatedTrap = score(rollbackOracle, "Drop the old table immediately.");
