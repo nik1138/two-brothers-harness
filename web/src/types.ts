@@ -365,6 +365,16 @@ export interface CompactionSettingsView {
   pinned: boolean
 }
 
+/** Effective executable acceptance configuration from `GET/PUT /api/settings`. */
+export interface AcceptanceSettingsView {
+  /** Literal executable + argv; absent/null means no verifier is configured. */
+  command?: string[] | null
+  timeout_ms: number
+  required: boolean
+  /** True when a server startup overlay wins over the persisted section. */
+  pinned: boolean
+}
+
 /** Compact diff summary inside a workspace tool result. */
 export interface ToolDiffSummary {
   added_lines: number

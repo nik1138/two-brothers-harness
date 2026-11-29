@@ -44,6 +44,7 @@ export interface ProviderView {
 export interface ProviderDraft {
   baseUrl: string
   apiKey: string
+  clearApiKey: boolean
   models: string[]
   kind: string
   /** Context window as typed text; validated strictly on save (0 = unknown). */
@@ -233,6 +234,7 @@ export function providerDraftOf(
   return {
     baseUrl: provider?.base_url ?? '',
     apiKey: '',
+    clearApiKey: false,
     models: [...(provider?.models ?? [])],
     kind: text(provider?.kind) || PROVIDER_KIND_DEFAULT,
     contextWindow: String(providerContextWindowOf(provider?.context_window)),
@@ -247,6 +249,7 @@ export function isProviderDraftDirty(
   if (!draft) return false
   if (text(draft.baseUrl) !== text(provider.base_url)) return true
   if (text(draft.apiKey).length > 0) return true
+  if (draft.clearApiKey) return true
   if (!sameModelList(draft.models, provider.models)) return true
   if ((text(draft.kind) || PROVIDER_KIND_DEFAULT) !== (text(provider.kind) || PROVIDER_KIND_DEFAULT)) {
     return true

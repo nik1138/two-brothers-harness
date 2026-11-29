@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NCheckbox } from 'naive-ui'
+import { NButton, NCheckbox } from 'naive-ui'
 
+import {
+  ACCEPTANCE_UNSUPPORTED_REASON,
+  acceptanceFormOf,
+  acceptanceInputsDirty,
+  effectiveAcceptanceCommandText,
+} from '../../acceptanceSettings'
+import type {
+  AcceptanceErrors,
+  AcceptanceInputs,
+  AcceptanceState,
+} from '../../acceptanceSettings'
 import {
   COMPACTION_FIELDS,
   COMPACTION_UNSUPPORTED_REASON,
@@ -36,18 +47,29 @@ const props = withDefaults(
     compactionInputs?: CompactionInputs | null
     /** Inline validation errors, one per budget. */
     compactionErrors?: Partial<Record<CompactionFieldKey, string>>
+    /** Server acceptance state; null while the settings request is in flight. */
+    acceptance?: AcceptanceState | null
+    acceptanceInputs?: AcceptanceInputs | null
+    acceptanceErrors?: AcceptanceErrors
   }>(),
   {
     showPromptAudits: false,
     compaction: null,
     compactionInputs: null,
     compactionErrors: () => ({}),
+    acceptance: null,
+    acceptanceInputs: null,
+    acceptanceErrors: () => ({}),
   },
 )
 
 const emit = defineEmits<{
   'update:show-prompt-audits': [boolean]
   'update:compaction-input': [CompactionFieldKey, string]
+  'update:acceptance-command': [string]
+  'update:acceptance-timeout': [string]
+  'update:acceptance-required': [boolean]
+  'reset-acceptance': []
 }>()
 
 const dirty = computed(
@@ -57,6 +79,33 @@ const dirty = computed(
     props.compaction.supported &&
     compactionInputsDirty(props.compactionInputs, props.compaction),
 )
+
+const acceptanceDirty = computed(
+  () =>
+    props.acceptance !== null &&
+    props.acceptanceInputs !== null &&
+    props.acceptance.supported &&
+    acceptanceInputsDirty(props.acceptanceInputs, props.acceptance),
+)
+const acceptanceForm = computed(() =>
+  props.acceptanceInputs !== null ? acceptanceFormOf(props.acceptanceInputs) : null,
+)
+const acceptanceMissingCommand = computed(
+  () =>
+    acceptanceForm.value?.required === true &&
+    acceptanceForm.value.command === null &&
+    acceptanceForm.value.errors.command === undefined,
+)
+
+function onAcceptanceCommand(event: Event) {
+  const target = event.target as HTMLTextAreaElement | null
+  emit('update:acceptance-command', target?.value ?? '')
+}
+
+function onAcceptanceTimeout(event: Event) {
+  const target = event.target as HTMLInputElement | null
+  emit('update:acceptance-timeout', target?.value ?? '')
+}
 
 function inputValue(key: CompactionFieldKey): string {
   if (props.compactionInputs !== null) return props.compactionInputs[key] ?? ''
@@ -143,6 +192,101 @@ function onInput(key: CompactionFieldKey, event: Event) {
       </template>
     </section>
 
+    <section class="advanced-card" aria-labelledby="advanced-acceptance-heading">
+      <h3 id="advanced-acceptance-heading">Executable acceptance</h3>
+      <p class="advanced-helper">
+        Verifies every delegated work deliverable before the Senior can accept it. The command is
+        spawned directly as literal argv, never through a shell, and receives the task, criteria,
+        delegation, deliverable and workspace path as JSON on stdin.
+      </p>
+      <p v-if="props.acceptance === null" class="acceptance-note" role="status">
+        Loading saved acceptance settings…
+      </p>
+      <p v-else-if="!props.acceptance.supported" class="acceptance-note" role="status">
+        {{ ACCEPTANCE_UNSUPPORTED_REASON }}
+      </p>
+      <template v-else>
+        <div class="acceptance-field">
+          <label for="acceptance-command">Verifier command (JSON argv)</label>
+          <textarea
+            id="acceptance-command"
+            rows="3"
+            spellcheck="false"
+            :value="props.acceptanceInputs?.command ?? ''"
+            :aria-invalid="props.acceptanceErrors.command ? 'true' : undefined"
+            :aria-describedby="'acceptance-command-help'"
+            placeholder='["node", "scripts/verify.mjs"]'
+            @input="onAcceptanceCommand"
+          />
+          <p id="acceptance-command-help" class="acceptance-help">
+            Leave blank to remove the saved command. Arguments are literal; do not put API keys or
+            other secrets here. Read secrets from the verifier's environment instead.
+          </p>
+          <p v-if="props.acceptanceErrors.command" class="acceptance-error" role="alert">
+            {{ props.acceptanceErrors.command }}
+          </p>
+        </div>
+
+        <div class="acceptance-field acceptance-timeout">
+          <label for="acceptance-timeout">Timeout (milliseconds)</label>
+          <input
+            id="acceptance-timeout"
+            type="number"
+            min="1"
+            max="300000"
+            step="1"
+            inputmode="numeric"
+            :value="props.acceptanceInputs?.timeoutMs ?? ''"
+            :aria-invalid="props.acceptanceErrors.timeoutMs ? 'true' : undefined"
+            aria-describedby="acceptance-timeout-help"
+            @input="onAcceptanceTimeout"
+          />
+          <p id="acceptance-timeout-help" class="acceptance-help">
+            Positive whole milliseconds, at most 300000 (5 minutes).
+          </p>
+          <p v-if="props.acceptanceErrors.timeoutMs" class="acceptance-error" role="alert">
+            {{ props.acceptanceErrors.timeoutMs }}
+          </p>
+        </div>
+
+        <n-checkbox
+          :checked="props.acceptanceInputs?.required ?? false"
+          @update:checked="emit('update:acceptance-required', $event)"
+        >
+          Require acceptance for every work run
+        </n-checkbox>
+        <p class="acceptance-help">
+          Workspace-bound work already requires a passing report. This extends the fail-closed rule
+          to work runs without a workspace; a missing or non-passing verifier withholds the decision.
+        </p>
+        <p v-if="acceptanceMissingCommand" class="acceptance-error" role="alert">
+          No verifier command is configured. Required work runs will be unverified and end without a
+          decision.
+        </p>
+        <p class="acceptance-effective">
+          Effective command: <code>{{ effectiveAcceptanceCommandText(props.acceptance) }}</code>
+        </p>
+        <p v-if="props.acceptance.pinned" class="acceptance-pinned" role="status">
+          Pinned by this server process's startup options. The displayed command, timeout and
+          required flag are the effective overlay. Saving can store different values for a future
+          unpinned start, but this process keeps using its overlay.
+        </p>
+        <div class="acceptance-actions">
+          <n-button
+            attr-type="button"
+            size="small"
+            :disabled="!acceptanceDirty"
+            @click="emit('reset-acceptance')"
+          >
+            Reset to displayed values
+          </n-button>
+          <span v-if="acceptanceDirty" class="acceptance-dirty" role="status">
+            Unsaved acceptance changes — Save applies them.
+          </span>
+        </div>
+      </template>
+    </section>
+
     <section class="advanced-card">
       <h3>Development transport</h3>
       <p>
@@ -174,20 +318,25 @@ function onInput(key: CompactionFieldKey, event: Event) {
           <code>TWO_BROTHERS_COMPACT_KEEP_RECENT</code>,
           <code>TWO_BROTHERS_CONTEXT_WINDOW</code>
         </li>
+        <li>
+          <code>TWO_BROTHERS_ACCEPT_COMMAND</code>,
+          <code>TWO_BROTHERS_ACCEPT_TIMEOUT_MS</code>,
+          <code>TWO_BROTHERS_ACCEPT_REQUIRED</code>
+        </li>
       </ul>
       <p>
-        The backend reports the effective auto-compaction values above; other pinned fields are
-        not marked individually. Unset the variable and restart the server to edit that field
-        again.
+        The backend reports the effective auto-compaction values above and marks a pinned
+        acceptance overlay in its card; other pinned fields are not marked individually. Unset the
+        variable and restart the server to edit that field again.
       </p>
     </section>
 
     <section class="advanced-card">
       <h3>Stored settings</h3>
       <p>
-        Role settings, provider presets, the shared plugin selection, the approval mode and the
-        context budgets are stored in <code>sessions/settings.json</code> under the server's
-        sessions directory. API keys are encrypted at rest and are never sent back to this app;
+        Role settings, provider presets, the shared plugin selection, the approval mode, the context
+        budgets and the acceptance command are stored in <code>sessions/settings.json</code> under
+        the server's sessions directory. API keys are encrypted at rest and are never sent back to this app;
         typing a new key replaces the stored one only when settings are saved.
       </p>
     </section>
@@ -306,6 +455,102 @@ function onInput(key: CompactionFieldKey, event: Event) {
   margin-top: 8px;
   font-size: 0.72rem;
   color: var(--text-primary);
+}
+
+.acceptance-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.acceptance-field label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.acceptance-field textarea,
+.acceptance-field input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.acceptance-field textarea {
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.acceptance-timeout input {
+  max-width: 180px;
+}
+
+.acceptance-field textarea:focus-visible,
+.acceptance-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.acceptance-field textarea[aria-invalid='true'],
+.acceptance-field input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.acceptance-help,
+.acceptance-effective,
+.acceptance-pinned,
+.acceptance-dirty {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.acceptance-help {
+  margin: 0;
+}
+
+.acceptance-effective,
+.acceptance-pinned {
+  margin: 8px 0 0;
+}
+
+.acceptance-pinned,
+.acceptance-dirty {
+  color: var(--text-primary);
+}
+
+.acceptance-error,
+.acceptance-note {
+  margin: 8px 0 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.acceptance-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.acceptance-note {
+  color: var(--text-primary);
+}
+
+.acceptance-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 code {

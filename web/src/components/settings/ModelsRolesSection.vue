@@ -7,6 +7,7 @@ interface RoleForm {
   model: string
   base_url: string
   api_key: string
+  clearApiKey: boolean
   providerRef: string
   effort: string
 }

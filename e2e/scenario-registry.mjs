@@ -41,6 +41,8 @@ export const HERMETIC_LABELS = Object.freeze([
   'auto-solo',
   'tab-title',
   'settings-advanced',
+  'settings-acceptance',
+  'settings-key-clear',
   'settings-subagent',
   'settings-preset-sync',
   'settings-mcp',

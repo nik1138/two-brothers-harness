@@ -1,4 +1,5 @@
 import type {
+  AcceptanceSettingsView,
   ApprovalAnswerRequest,
   ApprovalDecisionView,
   ApprovalMode,
@@ -406,6 +407,8 @@ export interface RoleSettingsPatch {
   base_url?: string
   /** Write-only: the backend stores it and never echoes it back. */
   api_key?: string
+  /** Explicitly remove the stored key; mutually exclusive with a nonblank api_key. */
+  clear_api_key?: boolean
   /** Provider preset name supplying base_url/api_key; "" clears it. */
   provider_ref?: string
   /** Model-declared effort token; "" clears it to the provider default. */
@@ -486,17 +489,23 @@ export interface SettingsPatch {
     keep_recent_chars?: number
     context_window?: number
   }
+  /** Additive executable acceptance section; omitted for older backends. */
+  acceptance?: {
+    command?: string[] | null
+    timeout_ms?: number
+    required?: boolean
+  }
 }
 
 /**
  * `GET/PUT /api/settings` response: role views, the plugin selection and the
- * additive `approval_policy` / `compaction` sections (older backends omit the
- * latter).
+ * additive approval, compaction and acceptance sections (older backends omit them).
  */
 export type SettingsResponse = SettingsView & {
   plugins?: PluginSelectionPayload
   approval_policy?: ApprovalPolicyView
   compaction?: CompactionSettingsView
+  acceptance?: AcceptanceSettingsView
 }
 
 export async function getSettings(): Promise<SettingsResponse> {
@@ -1066,6 +1075,8 @@ export interface ProviderPatchRequest {
   base_url?: string
   /** Omitted or empty keeps the stored key. */
   api_key?: string
+  /** Explicitly remove the stored key; mutually exclusive with a nonblank api_key. */
+  clear_api_key?: boolean
   kind?: string
   models?: string[]
   /** Context window in tokens; 0 clears it (unknown). */

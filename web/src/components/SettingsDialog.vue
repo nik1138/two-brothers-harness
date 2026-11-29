@@ -49,6 +49,19 @@ import type {
   CompactionState,
 } from '../compactionSettings'
 import type { ApprovalMode } from '../types'
+import {
+  acceptanceFormOf,
+  acceptanceInputsDirty,
+  acceptanceInputsOf,
+  acceptancePatch,
+  acceptanceSettingsOf,
+} from '../acceptanceSettings'
+import type {
+  AcceptanceErrors,
+  AcceptanceInputs,
+  AcceptanceState,
+} from '../acceptanceSettings'
+import { credentialPatchOf } from '../credentialPatch'
 
 /** Optional controlled theme mode, density and audit preference. When
  *  supplied, the host owns live application and this panel only emits the
@@ -86,6 +99,7 @@ interface RoleForm {
   model: string
   base_url: string
   api_key: string
+  clearApiKey: boolean
   providerRef: string
   effort: string
 }
@@ -96,6 +110,7 @@ const loading = ref(true)
 const settingsLoaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
+const notice = ref<string | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 
 const senior = reactive<RoleForm>({
@@ -103,6 +118,7 @@ const senior = reactive<RoleForm>({
   model: '',
   base_url: '',
   api_key: '',
+  clearApiKey: false,
   providerRef: '',
   effort: '',
 })
@@ -111,6 +127,7 @@ const junior = reactive<RoleForm>({
   model: '',
   base_url: '',
   api_key: '',
+  clearApiKey: false,
   providerRef: '',
   effort: '',
 })
@@ -119,6 +136,7 @@ const subagent = reactive<RoleForm>({
   model: '',
   base_url: '',
   api_key: '',
+  clearApiKey: false,
   providerRef: '',
   effort: '',
 })
@@ -222,6 +240,48 @@ function onCompactionInput(key: CompactionFieldKey, value: string) {
   }
 }
 
+const acceptance = ref<AcceptanceState | null>(null)
+const acceptanceInputs = ref<AcceptanceInputs | null>(null)
+const acceptanceErrors = ref<AcceptanceErrors>({})
+
+function applyAcceptance(view: unknown) {
+  const state = acceptanceSettingsOf(view)
+  acceptance.value = state
+  acceptanceInputs.value = acceptanceInputsOf(state)
+  acceptanceErrors.value = {}
+}
+
+function onAcceptanceCommand(value: string) {
+  if (acceptanceInputs.value === null) return
+  acceptanceInputs.value = { ...acceptanceInputs.value, command: value }
+  if (acceptanceErrors.value.command !== undefined) {
+    const next = { ...acceptanceErrors.value }
+    delete next.command
+    acceptanceErrors.value = next
+  }
+}
+
+function onAcceptanceTimeout(value: string) {
+  if (acceptanceInputs.value === null) return
+  acceptanceInputs.value = { ...acceptanceInputs.value, timeoutMs: value }
+  if (acceptanceErrors.value.timeoutMs !== undefined) {
+    const next = { ...acceptanceErrors.value }
+    delete next.timeoutMs
+    acceptanceErrors.value = next
+  }
+}
+
+function onAcceptanceRequired(value: boolean) {
+  if (acceptanceInputs.value === null) return
+  acceptanceInputs.value = { ...acceptanceInputs.value, required: value }
+}
+
+function resetAcceptance() {
+  if (acceptance.value === null) return
+  acceptanceInputs.value = acceptanceInputsOf(acceptance.value)
+  acceptanceErrors.value = {}
+}
+
 const connectionOptions = computed(() => [
   { label: 'Manual', value: '' },
   ...providers.value.map((p) => ({ label: `${p.name} — ${p.base_url}`, value: p.name })),
@@ -282,7 +342,7 @@ const sections: {
   {
     id: 'advanced',
     label: 'Advanced',
-    description: 'Context compaction, environment pins, stored settings and test transports.',
+    description: 'Acceptance, compaction, environment pins, stored settings and test transports.',
   },
 ]
 
@@ -412,6 +472,7 @@ function fill(role: RoleKey, view: RoleSettingsView) {
   form.base_url = view.base_url ?? ''
   form.providerRef = view.provider_ref ?? ''
   form.effort = view.effort ?? ''
+  form.clearApiKey = false
   keySet[role] = view.api_key_set
 }
 
@@ -543,6 +604,7 @@ onMounted(async () => {
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
     applyCompaction(view)
+    applyAcceptance(view)
     pluginDescriptors.value = discovered.plugins
     pluginOptions.value = discovered.plugins.map((p) => ({
       label: p.description ? `${p.name} — ${p.description}` : p.name,
@@ -571,6 +633,14 @@ onMounted(async () => {
 
 async function save() {
   if (loading.value || saving.value || !settingsLoaded.value) return
+  notice.value = null
+  const acceptanceForm =
+    acceptanceInputs.value !== null ? acceptanceFormOf(acceptanceInputs.value) : null
+  if (acceptanceForm !== null && !acceptanceForm.ok) {
+    acceptanceErrors.value = acceptanceForm.errors
+    error.value = 'Fix the highlighted executable-acceptance values before saving.'
+    return
+  }
   // Validate the auto-compaction inputs before any request: inline errors are
   // shown in the card and a bad budget never reaches the backend.
   const compactionForm =
@@ -592,9 +662,15 @@ async function save() {
       effort: form.effort,
     }
     if (form.provider) entry.provider = form.provider
-    // send the key only when the operator typed one; the response never
-    // echoes key material, so the field is cleared from the form afterwards
-    if (form.api_key) entry.api_key = form.api_key
+    try {
+      Object.assign(
+        entry,
+        credentialPatchOf({ apiKey: form.api_key, clearApiKey: form.clearApiKey }),
+      )
+    } catch (e) {
+      error.value = errText(e)
+      return
+    }
     patch[role] = entry
   }
   if (subagentSupported.value) {
@@ -606,21 +682,32 @@ async function save() {
       effort: form.effort,
     }
     if (form.provider) entry.provider = form.provider
-    if (form.api_key) entry.api_key = form.api_key
+    try {
+      Object.assign(
+        entry,
+        credentialPatchOf({ apiKey: form.api_key, clearApiKey: form.clearApiKey }),
+      )
+    } catch (e) {
+      error.value = errText(e)
+      return
+    }
     patch.subagent = entry
   }
   try {
-    // role settings, the shared plugin selection, the approval mode and the
-    // context budgets travel in one PUT; an unsupported (older) backend and a
-    // server-pinned mode get no approval field at all (a pin is never
-    // persisted by a normal save), and an older backend gets no compaction
-    // section either.
+    // Role settings, plugins, approval, compaction and acceptance travel in
+    // one PUT. Unsupported older-backend sections stay omitted.
     const view = await updateSettingsWithPlugins({
       ...patch,
       plugins: pluginSelectionPayload(),
       ...approvalPolicyPatch(approvalPolicy.value),
       ...(compaction.value !== null && compactionForm !== null
         ? compactionPatch(compaction.value, compactionForm.values)
+        : {}),
+      ...(acceptance.value !== null &&
+        acceptanceForm !== null &&
+        acceptanceInputs.value !== null &&
+        acceptanceInputsDirty(acceptanceInputs.value, acceptance.value)
+        ? acceptancePatch(acceptance.value, acceptanceForm)
         : {}),
     })
     fill('senior', view.senior)
@@ -630,9 +717,11 @@ async function save() {
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
     applyCompaction(view)
+    applyAcceptance(view)
     senior.api_key = ''
     junior.api_key = ''
     subagent.api_key = ''
+    notice.value = 'Settings saved.'
     emit('saved')
     // reflects preset renames/deletes made while the dialog was open
     try {
@@ -983,8 +1072,15 @@ async function save() {
                 :compaction="compaction"
                 :compaction-inputs="compactionInputs"
                 :compaction-errors="compactionErrors"
+                :acceptance="acceptance"
+                :acceptance-inputs="acceptanceInputs"
+                :acceptance-errors="acceptanceErrors"
                 @update:show-prompt-audits="emit('show-prompt-audits-change', $event)"
                 @update:compaction-input="onCompactionInput"
+                @update:acceptance-command="onAcceptanceCommand"
+                @update:acceptance-timeout="onAcceptanceTimeout"
+                @update:acceptance-required="onAcceptanceRequired"
+                @reset-acceptance="resetAcceptance"
               />
             </div>
           </template>
@@ -992,9 +1088,10 @@ async function save() {
 
         <footer class="settings-footer">
           <p v-if="error" class="settings-footer-error" role="alert">{{ error }}</p>
+          <p v-else-if="notice" class="settings-footer-hint" role="status">{{ notice }}</p>
           <p v-else class="settings-footer-hint">
-            Role, plugin, approval and compaction changes save together. Provider, theme, density,
-            accent and keyboard-binding changes apply immediately.
+            Role, plugin, approval, compaction and acceptance changes save together. Provider, theme,
+            density, accent and keyboard-binding changes apply immediately.
           </p>
           <div class="settings-footer-actions">
             <n-button attr-type="button" @click="emit('close')">Cancel</n-button>

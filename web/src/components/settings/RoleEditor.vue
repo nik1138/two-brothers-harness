@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { NForm, NFormItem, NInput, NSelect } from 'naive-ui'
+import { computed, ref } from 'vue'
+import { NButton, NForm, NFormItem, NInput, NSelect } from 'naive-ui'
 import { effortLabel } from '../../modelEfforts'
 import { presetModelsFor, roleModelSelectOptions } from '../../rolePresetSync'
 import type { ProviderPreset } from '../../types'
+import AppDialog from '../AppDialog.vue'
 
 interface RoleForm {
   provider: string
   model: string
   base_url: string
   api_key: string
+  clearApiKey: boolean
   providerRef: string
   effort: string
 }
@@ -28,6 +30,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ 'update:form': [Partial<RoleForm>] }>()
+const pendingClear = ref(false)
 
 const label = computed(() =>
   props.role === 'senior' ? 'Senior' : props.role === 'junior' ? 'Junior' : 'Subagent',
@@ -88,7 +91,25 @@ function onBaseUrl(value: string) {
 }
 
 function onApiKey(value: string) {
-  patch({ api_key: value })
+  patch({ api_key: value, clearApiKey: false })
+}
+
+function requestClearKey() {
+  if (!props.keySet || presetActive.value || props.form.clearApiKey) return
+  pendingClear.value = true
+}
+
+function cancelClearKey() {
+  pendingClear.value = false
+}
+
+function confirmClearKey() {
+  patch({ api_key: '', clearApiKey: true })
+  pendingClear.value = false
+}
+
+function undoClearKey() {
+  patch({ clearApiKey: false })
 }
 
 function onEffort(value: string) {
@@ -180,14 +201,59 @@ function onEffort(value: string) {
           :disabled="presetActive"
           @update:value="onApiKey"
         />
+        <div v-if="keySet && !presetActive && !form.clearApiKey" class="role-key-actions">
+          <n-button
+            attr-type="button"
+            size="tiny"
+            quaternary
+            type="error"
+            :aria-label="`Clear saved ${label} API key`"
+            @click="requestClearKey"
+          >
+            Clear saved key
+          </n-button>
+        </div>
+        <p v-if="form.clearApiKey" class="role-key-pending" role="status">
+          Clearance pending — Save settings to remove this role's stored key.
+          <button type="button" class="role-key-undo" @click="undoClearKey">Undo</button>
+        </p>
         <template #feedback>
-          <span v-if="keySet && !presetActive">
-            A key is stored on the backend; it is never sent back to this app.
+          <span v-if="presetActive">
+            Supplied by the selected provider preset; clear that key in Providers.
+          </span>
+          <span v-else-if="keySet && !form.clearApiKey">
+            A key is stored on the backend; it is never sent back to this app. Blank input leaves it
+            unchanged.
           </span>
         </template>
       </n-form-item>
     </n-form>
   </section>
+
+  <AppDialog
+    :show="pendingClear"
+    size="sm"
+    :title="`Clear ${label} API key?`"
+    :description="`Removes only ${label}'s stored manual key. A selected provider preset or role environment pin may still supply credentials.`"
+    initial-focus=".role-key-clear-cancel"
+    @close="cancelClearKey"
+  >
+    <p class="role-key-confirm-copy">
+      The key is removed only when you save Settings. It is never displayed by this app.
+    </p>
+    <template #footer>
+      <n-button
+        class="role-key-clear-cancel"
+        attr-type="button"
+        @click="cancelClearKey"
+      >
+        Cancel
+      </n-button>
+      <n-button attr-type="button" type="error" @click="confirmClearKey">
+        Clear saved key
+      </n-button>
+    </template>
+  </AppDialog>
 </template>
 
 <style scoped>
@@ -260,6 +326,40 @@ function onEffort(value: string) {
 
 :deep(.n-form-item-feedback) {
   font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.role-key-actions {
+  margin-top: 4px;
+}
+
+.role-key-pending {
+  margin: 6px 0 0;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.role-key-undo {
+  border: 0;
+  padding: 0;
+  margin-left: 4px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.role-key-undo:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.role-key-confirm-copy {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 </style>
