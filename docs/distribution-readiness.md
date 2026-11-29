@@ -176,12 +176,12 @@ runs; valid solo results do not establish cooperation, so marginal cooperation
 value remains unproven.
 **Other residual gaps.** No architectural refactor was implemented because the
 integration and real-model evidence did not justify one. Dedicated web acceptance
-settings controls and a visible clear-key control in web Settings or the current
-TUI `/provider` form remain follow-up work; the supported CLI, env, API and TUI
-save-layer clearance paths are documented. Cross-origin credential borrowing
-remains refused, same-origin inheritance remains allowed, and a keyless role on
-a different origin requires explicit clearance when the other role has a key.
-A blank API-key field means unchanged, not clearance.
+settings and confirmed clear-key controls are integrated at `f05a719`; the visible
+TUI `/provider` form still relies on its save layer or the settings API for
+explicit clearance. Cross-origin credential borrowing remains refused,
+same-origin inheritance remains allowed, and a keyless role on a different origin
+requires explicit clearance when the other role has a key. A blank API-key field
+means unchanged, not clearance.
 
 ## Proposed benchmark gate
 
@@ -301,8 +301,13 @@ keeps legacy behavior unless a verifier or `--accept-required` is configured.
 Windows tree cleanup also runs after the verifier leader exits normally, and a
 passed report waits for bounded cleanup; independent review is ACCEPT at
 `cd45492`. The hermetic browser acceptance fixture is integrated at `92e5e0f`,
-and candidate `1dd28f4` passed the full final gate recorded above. Dedicated
-web settings controls remain follow-up work.
+and candidate `1dd28f4` passed the full final gate recorded above. Web operator
+controls are independently accepted at `541a3ba` and integrated at `f05a719`:
+acceptance settings validate argv/timeout input and keep startup pins read-only,
+while role/provider key clearance requires confirmation and preserves blank-key
+semantics. Post-merge web tests (796/796), build, typecheck and all nine settings
+browser scenarios pass; the full browser matrix is 46 pass / 0 fail / 1 expected
+real-model skip. This is not a new publish approval.
 
 **Done when:** malformed, missing, or degraded review output cannot silently
 become acceptance; every workspace-bound work-mode acceptance is tied to
@@ -374,8 +379,10 @@ corrections (`b0be162`, `a4a8caa`) are independently accepted. Cross-origin
 credential borrowing is refused, explicit clearance is documented, and a
 whitespace-only API-key patch preserves the saved key. Candidate `1dd28f4`
 passed the full Windows, browser, CLI/tarball/pack and WSL matrix recorded above;
-the `85a6e2f` gate remains historical. Dedicated web clear-key controls remain
-follow-up work; no wider release or publish-readiness claim is made.
+the `85a6e2f` gate remains historical. Confirmed web role/provider clear-key
+controls are integrated at `f05a719`, with blank input still meaning unchanged
+and environment/preset precedence stated in the UI; no wider release or
+publish-readiness claim is made.
 
 **Done when:** a clean install can configure a frontier senior and a
 small/local/task-adapted junior without editing internals; the quickstart

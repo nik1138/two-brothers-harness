@@ -539,7 +539,9 @@ encrypted at rest; a save failure keeps the dialog open with the real error and
 changes nothing. A turn that fails to connect keeps the provider's error visible
 and points at `/provider` (or the `--base-url`/`--api-key` flags). Keys never
 appear in frames, transcripts, prompt history or sidecars. Changing providers
-is refused while a turn or compaction is running.
+is refused while a turn or compaction is running. The web Settings → **Models &
+roles** and **Providers** cards provide the visible **Clear saved key** action;
+the TUI form itself still relies on the settings API for explicit clearance.
 
 ### Composer mentions and slash commands
 
@@ -1104,6 +1106,18 @@ refused with HTTP 409 and the session is kept (an unknown session is still
 404). Unknown top-level sections from a same-version extension survive a v0/v1
 write.
 
+**Saved API-key clearance.** On role and provider `PUT` patches, an omitted or
+blank `api_key` leaves the stored key unchanged. `clear_api_key: true` explicitly
+removes it and is mutually exclusive with a nonblank replacement key; responses
+still expose only `api_key_set`. Clearing a manual role key does not bypass a
+selected provider preset or an environment pair (role pair, then shared pair).
+The Subagent route has no environment pair, so only its selected preset or
+manual fields supply credentials. Clearing a provider key also removes that
+preset's environment-key reference, while shared/role environment pairs remain
+higher precedence for Senior and Junior. Web Settings stages the action behind
+a confirmation and sends it only on **Save** / **Save changes**; the TUI save
+layer uses the same `clearApiKey` → `clear_api_key` translation.
+
 **Mid-run steering.** A steering text is not a queued task: it is appended to
 the run's shared context as a normal `message` envelope from `user` to
 `senior` (the initial-task shape plus the documented `[[OPERATOR STEER]] `
@@ -1192,7 +1206,11 @@ workspace, Settings → Providers shows **Reset to default** only for a
 customized built-in seed; the confirmation warns that customized values and
 the stored override API key are discarded while Senior/Junior role
 assignments stay unchanged. Against an older backend without the route, the
-client shows an unsupported message and changes nothing.
+client shows an unsupported message and changes nothing. **Clear saved key**
+is separate from reset/delete: confirmation stages removal of the provider's
+stored key and preset environment-key reference, and **Save changes** sends
+`clear_api_key: true`. **Undo** cancels the staged clearance. Shared or
+role-specific environment pairs still take precedence for Senior and Junior.
 
 **Provider model discovery.** `POST /api/providers/{name}/discover` probes an
 endpoint for the models it reports, using the **current draft** rather than the
@@ -1819,7 +1837,13 @@ overlay may set `command: null` to clear an inherited command. CLI/env and
 effective `acceptance` object plus `pinned: true` while an overlay is active;
 `PUT /api/settings` validates and replaces the stored section, but the running
 overlay still wins until a per-run request overrides it or the server restarts
-without it.
+without it. Settings → **Advanced → Executable acceptance** edits the persisted
+section with client-side validation that mirrors these bounds: one JSON argv
+array (never a shell string), a positive whole timeout no greater than 300000,
+and the required flag. A blank command clears the saved verifier. When the
+server reports `pinned: true`, the card shows the effective overlay read-only;
+the client omits the acceptance section from unrelated saves and never persists
+an overlay field implicitly.
 
 ### Verifier contract
 
