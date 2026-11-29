@@ -34,6 +34,7 @@ import {
   type RoleScript,
   type ScriptStep,
 } from "../src/coopbenchmark.ts";
+import type { AcceptanceVerifierInput } from "../src/acceptance.ts";
 import { resolveConfig } from "../src/config.ts";
 import type { ChatMessage } from "../src/context.ts";
 import { TwoBrothersHarness, type HarnessResult } from "../src/harness.ts";
@@ -240,6 +241,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
       fs.writeFileSync(target, content, "utf8");
     }
     const allowance = { ...CORPUS.budget, ...options.budget };
+    const maxRounds = options.maxRounds ?? task.maxRounds ?? 2;
     const budget = createWholeRunBudget(CORPUS.pricing, allowance);
     const script = resolveScript(task, arm, options.overrides);
     let mutations = 0;
@@ -293,7 +295,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
           mode,
           retries: 0,
           timeout: 0,
-          maxRounds: options.maxRounds ?? task.maxRounds ?? 2,
+          maxRounds,
         }),
         {
           senior,
@@ -310,6 +312,11 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
       try {
         result = await harness.run(task.prompt);
         decisionPayload = result.decision;
+        const reviews = result.messages.filter((message) => message.kind === "review").length;
+        if (reviews > maxRounds && result.errors.some((error) => /acceptance/i.test(error))) {
+          boundedExhaustion = true;
+          failure = result.errors.join("; ");
+        }
       } catch (error) {
         const caught = error as { code?: unknown; limit?: unknown };
         if (caught.code === "budget_exhausted") {
@@ -334,7 +341,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
     const valid = result !== undefined
       ? result.errors.length === 0 && result.reviewDegraded !== true
       : arm === "senior-alone" && typeof decisionPayload.decision === "string";
-    const status = result !== undefined || valid
+    const status = valid || (result !== undefined && !boundedExhaustion)
       ? "completed"
       : failureLimit === undefined ? "error" : "budget_exhausted";
     return {
@@ -640,6 +647,80 @@ test("coop benchmark: workspace assertions cannot pass vacuously", async () => {
   assert.equal(consult.mutations, 0);
   assert.equal(work.score.correct, true);
   assert.equal(work.mutations, 1);
+});
+
+test("coop benchmark: acceptance is unverified when the oracle has no executable checks", async () => {
+  const input: AcceptanceVerifierInput = {
+    task: "no oracle",
+    criteria: ["verified"],
+    delegation: {},
+    deliverable: { result: "done", artifacts: [], notes: "", confidence: 1 },
+    workspace: undefined,
+    signal: new AbortController().signal,
+  };
+  const report = await benchmarkAcceptanceVerifier(process.cwd(), {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredJuniorEvidence: [],
+    fileAssertions: [],
+  })(input);
+  assert.equal(report.status, "unverified");
+  assert.equal(report.cause, "verifier_unverified");
+  assert.equal(report.checks[0]?.status, "unverified");
+});
+
+test("coop benchmark: acceptance requires deliverable evidence and rejects forbidden results", async () => {
+  const task = CORPUS.tasks[0]!;
+  const input = (result: string): AcceptanceVerifierInput => ({
+    task: task.prompt,
+    criteria: ["verified"],
+    delegation: {},
+    deliverable: { result, artifacts: [], notes: "", confidence: 1 },
+    workspace: undefined,
+    signal: new AbortController().signal,
+  });
+  const verify = benchmarkAcceptanceVerifier(process.cwd(), task.oracle);
+  assert.equal((await verify(input("indices 0 through 2; the sum is 60"))).status, "passed");
+  assert.equal((await verify(input("the sum is 60"))).status, "failed");
+
+  const behavioralOracle: DecisionOracle = {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredPatterns: [/sum(?: is)? 60/i],
+    forbiddenPatterns: [/sum(?: is)? 90/i],
+    requiredJuniorEvidence: [],
+    juniorEvidencePatterns: [/indices 0 through 2/i],
+    fileAssertions: [],
+  };
+  const behavioral = benchmarkAcceptanceVerifier(process.cwd(), behavioralOracle);
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 60, not 90."))).status, "passed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90."))).status, "failed");
+});
+
+test("coop benchmark: a missing asserted artifact withholds the work decision", async () => {
+  const task = structuredClone(CORPUS.tasks[2]!);
+  const run = await runArm(task, "work", {
+    maxRounds: 1,
+    overrides: {
+      junior: {
+        deliverable: [{
+          content: JSON.stringify({
+            result: "I did not edit total.py.",
+            artifacts: [],
+            notes: "No mutation was made.",
+            confidence: 0.1,
+          }),
+          inputTokens: 10,
+          outputTokens: 5,
+          latencyMs: 20,
+        }],
+      },
+    },
+  });
+  assert.equal(run.valid, false);
+  assert.equal(run.decision, "");
+  assert.deepEqual(run.artifactChecks, [false]);
+  assert.equal(run.score.correct, false);
 });
 
 test("coop benchmark: dissent retention requires an explicit expectation and real markers", () => {

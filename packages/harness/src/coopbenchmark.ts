@@ -763,17 +763,48 @@ export function benchmarkAcceptanceVerifier(
   oracle: DecisionOracle,
 ): AcceptanceVerifier {
   return (input) => {
-    const passed = evaluateArtifactAssertions(workspaceRoot, oracle.fileAssertions).every(Boolean);
+    const artifactChecks = evaluateArtifactAssertions(workspaceRoot, oracle.fileAssertions);
+    const artifactsConfigured = oracle.fileAssertions.length > 0;
+    const artifactsPassed = artifactChecks.every(Boolean);
+    const deliverableText = [input.deliverable.result, input.deliverable.notes]
+      .filter((value): value is string => typeof value === "string")
+      .join("\n");
+    const requiredMarkers = oracle.requiredJuniorEvidence.map(normalize);
+    const requiredPatterns = oracle.juniorEvidencePatterns ?? oracle.requiredPatterns ?? [];
+    const evidenceConfigured = requiredMarkers.length > 0 || requiredPatterns.length > 0;
+    const markersPassed = requiredMarkers.every((marker) => normalize(deliverableText).includes(marker));
+    const patternsPassed = matchesAll(requiredPatterns, deliverableText);
+    const forbiddenPassed = !(oracle.forbiddenPatterns ?? []).some((pattern) =>
+      matches(pattern, affirmativeAcceptanceText(deliverableText)),
+    );
+    const evidencePassed = markersPassed && patternsPassed && forbiddenPassed;
+    const configured = artifactsConfigured || evidenceConfigured;
+    const passed = configured &&
+      (!artifactsConfigured || artifactsPassed) &&
+      (!evidenceConfigured || evidencePassed);
+    const status = !configured ? "unverified" : passed ? "passed" : "failed";
+    const evidence = !configured
+      ? "benchmark oracle has no executable assertions"
+      : [
+          artifactsConfigured
+            ? `artifact assertions ${artifactsPassed ? "passed" : "failed"}`
+            : "",
+          evidenceConfigured
+            ? `deliverable evidence ${evidencePassed ? "matched" : "did not match"}`
+            : "",
+        ].filter(Boolean).join("; ");
     return {
-      status: passed ? "passed" : "failed",
+      status,
       checks: input.criteria.map((_, criterionIndex) => ({
         criterionIndex,
-        status: passed ? "passed" : "failed",
-        evidence: passed
-          ? "benchmark artifact assertions passed"
-          : "benchmark artifact assertions failed",
+        status,
+        evidence,
       })),
-      ...(passed ? {} : { reason: "benchmark artifact assertions failed" }),
+      ...(!configured
+        ? { cause: "verifier_unverified" as const, reason: evidence }
+        : passed
+          ? {}
+          : { reason: "benchmark acceptance checks failed" }),
     };
   };
 }

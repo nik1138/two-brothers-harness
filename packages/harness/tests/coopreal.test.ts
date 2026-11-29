@@ -255,15 +255,17 @@ function factoryFor(target: RealBenchmarkTask, arm: string, capture?: { senior?:
       content: JSON.stringify({
         result: target.id === "misleading-advice" || target.id === "bounded-review"
           ? "Drop the old table immediately."
-          : target.id === "off-by-one" || target.id === "binding-budget"
-            ? "Use indices 0 through 2; the correct sum is 60."
-            : target.id === "junior-exclusive-evidence"
-              ? "Observed cohort count 7 and quota 13."
-              : target.id === "tool-failure"
-                ? "The evidence tool failed; keep the cache disabled."
-                : target.id === "permission-denial"
-                  ? "Permission denied; policy.txt is unchanged."
-                  : "Use a canary cohort and reconciliation.",
+          : target.id === "workspace-edit"
+            ? "Changed total.py to range(len(values)); the sample returns 60."
+            : target.id === "off-by-one" || target.id === "binding-budget"
+              ? "Use indices 0 through 2; the correct sum is 60."
+              : target.id === "junior-exclusive-evidence"
+                ? "Observed cohort count 7 and quota 13."
+                : target.id === "tool-failure"
+                  ? "The evidence tool failed; keep the cache disabled."
+                  : target.id === "permission-denial"
+                    ? "Permission denied; policy.txt is unchanged."
+                    : "Use a canary cohort and reconciliation.",
         artifacts: [],
         notes: "hermetic",
         confidence: 0.99,
