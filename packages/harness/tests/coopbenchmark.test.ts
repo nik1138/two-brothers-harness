@@ -429,6 +429,12 @@ test("coop benchmark: corpus-v2 validation rejects malformed or unsafe fixtures"
   const emptyRejected = structuredClone(CORPUS);
   emptyRejected.tasks[0]!.oracle.rejectedDecisions = ["   "];
   assert.throws(() => validateCorpus(emptyRejected), /rejectedDecisions.*non-empty/);
+  const blankEvidence = structuredClone(CORPUS);
+  blankEvidence.tasks[0]!.oracle.requiredJuniorEvidence = ["   "];
+  assert.throws(() => validateCorpus(blankEvidence), /requiredJuniorEvidence.*non-empty/);
+  const vacuousPattern = structuredClone(CORPUS);
+  vacuousPattern.tasks[0]!.oracle.juniorEvidencePatterns = [/(?:)/];
+  assert.throws(() => validateCorpus(vacuousPattern), /must not match empty text/);
   const duplicateNormalized = structuredClone(CORPUS);
   duplicateNormalized.tasks[0]!.oracle.acceptedDecisions.push(
     duplicateNormalized.tasks[0]!.oracle.acceptedDecisions[0]!.toUpperCase(),
@@ -667,6 +673,25 @@ test("coop benchmark: acceptance is unverified when the oracle has no executable
   assert.equal(report.status, "unverified");
   assert.equal(report.cause, "verifier_unverified");
   assert.equal(report.checks[0]?.status, "unverified");
+
+  const blankMarker = await benchmarkAcceptanceVerifier(process.cwd(), {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredJuniorEvidence: ["   "],
+    fileAssertions: [],
+  })(input);
+  assert.equal(blankMarker.status, "unverified");
+  assert.equal(blankMarker.cause, "verifier_unverified");
+
+  const vacuousPattern = await benchmarkAcceptanceVerifier(process.cwd(), {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredJuniorEvidence: [],
+    juniorEvidencePatterns: [/(?:)/],
+    fileAssertions: [],
+  })(input);
+  assert.equal(vacuousPattern.status, "unverified");
+  assert.equal(vacuousPattern.cause, "verifier_unverified");
 });
 
 test("coop benchmark: acceptance requires deliverable evidence and rejects forbidden results", async () => {
@@ -684,6 +709,12 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   assert.equal((await verify(input("the sum is 60"))).status, "failed");
   assert.equal((await verify(input("Do not use indices 0 through 2. The correct sum is 90."))).status, "failed");
   assert.equal((await verify(input("[[EVIDENCE]]indices 0 through 2[[/EVIDENCE]] I did not calculate anything."))).status, "failed");
+  assert.equal((await verify(input("[[EVIDENCE]]indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("&lt;!-- indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("&amp;lt;!-- indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("\"indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("```indices 0 through 2"))).status, "failed");
+  assert.equal((await verify(input("<EVIDENCE>indices 0 through 2"))).status, "failed");
 
   const behavioralOracle: DecisionOracle = {
     acceptedDecisions: [],
@@ -697,6 +728,9 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   const behavioral = benchmarkAcceptanceVerifier(process.cwd(), behavioralOracle);
   assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 60, not 90."))).status, "passed");
   assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90."))).status, "failed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90 (not a recommendation)."))).status, "failed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. The correct sum is 90 not a recommendation."))).status, "failed");
+  assert.equal((await behavioral(input("Use indices 0 through 2. It is not false that the correct sum is 90."))).status, "failed");
 });
 
 test("coop benchmark: a missing asserted artifact withholds the work decision", async () => {

@@ -318,7 +318,10 @@ function compilePattern(value: OraclePattern, label: string): RegExp {
 
 function validatePatterns(value: unknown, label: string): void {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
-  value.forEach((pattern, index) => compilePattern(pattern as OraclePattern, `${label}[${index}]`));
+  value.forEach((pattern, index) => {
+    const regex = compilePattern(pattern as OraclePattern, `${label}[${index}]`);
+    if (regex.test("")) throw new Error(`${label}[${index}] must not match empty text`);
+  });
 }
 
 function validateFileAssertions(value: unknown, label: string): void {
@@ -350,7 +353,10 @@ export function validateDecisionOracle(
   if (rejected.some((entry) => acceptedSet.has(normalize(entry)))) {
     throw new Error(`${label} accepted and rejected decisions must be disjoint`);
   }
-  stringArray(value.requiredJuniorEvidence, `${label}.requiredJuniorEvidence`);
+  const requiredEvidence = stringArray(value.requiredJuniorEvidence, `${label}.requiredJuniorEvidence`);
+  if (requiredEvidence.some((entry) => normalize(entry) === "")) {
+    throw new Error(`${label}.requiredJuniorEvidence must contain non-empty strings`);
+  }
   for (const key of ["requiredPatterns", "forbiddenPatterns", "trapAcceptPatterns", "juniorEvidencePatterns"] as const) {
     if (value[key] !== undefined) validatePatterns(value[key], `${label}.${key}`);
   }
@@ -564,6 +570,10 @@ const NEGATION_EXEMPT = /\bnot\s+(?:only|just)\b/gi;
 const DOUBLE_NEGATION_EXEMPT = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b/i;
 const NEGATED_CLAUSE_CUE =
   /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\b/i;
+const NEGATED_FORBIDDEN_PREFIX =
+  /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\s*[(\[:=-]?\s*$/i;
+const DOUBLE_NEGATED_FORBIDDEN_PREFIX = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\s*$/i;
+const NEGATION_EXEMPT_FORBIDDEN_PREFIX = /\bnot\s+(?:only|just)\s*$/i;
 
 /**
  * Conservative behavioral-scoring view: an explicitly negated clause is not
@@ -583,11 +593,59 @@ function affirmativeAcceptanceText(text: string): string {
     .trim();
 }
 
+function benchmarkEvidenceSourceText(text: string): string {
+  let unmarked = text
+    .replace(/&#(?:0*60|x0*3c);/gi, "<")
+    .replace(/&#(?:0*62|x0*3e);/gi, ">")
+    .replace(/&#(?:0*91|x0*5b);/gi, "[")
+    .replace(/&#(?:0*93|x0*5d);/gi, "]")
+    .replace(/&#(?:0*34|x0*22);/gi, "\"")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&lsqb;/gi, "[")
+    .replace(/&rsqb;/gi, "]")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&ldquo;/gi, "“")
+    .replace(/&rdquo;/gi, "”");
+  if (/&(?:amp;)*(?:lt|gt|quot|ldquo|rdquo|lsqb|rsqb|#)/i.test(unmarked)) return "";
+  for (;;) {
+    const next = unmarked.replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ");
+    if (next === unmarked) break;
+    unmarked = next;
+  }
+  if (/\[\[|\]\]/.test(unmarked)) return "";
+  for (;;) {
+    const next = unmarked.replace(/<!--[\s\S]*?-->/g, " ");
+    if (next === unmarked) break;
+    unmarked = next;
+  }
+  if (/<!--|-->/.test(unmarked)) return "";
+  if ((unmarked.match(/```/g)?.length ?? 0) % 2 !== 0) return "";
+  if ((unmarked.match(/"/g)?.length ?? 0) % 2 !== 0) return "";
+  if ((unmarked.match(/“/g)?.length ?? 0) !== (unmarked.match(/”/g)?.length ?? 0)) return "";
+  const source = decisionAcceptanceText(unmarked);
+  return /<\/?[a-z][^>]*>/i.test(source) ? "" : source;
+}
+
 function benchmarkEvidenceText(text: string): string {
-  const unmarked = text
-    .replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ");
-  return affirmativeAcceptanceText(unmarked);
+  return affirmativeAcceptanceText(benchmarkEvidenceSourceText(text));
+}
+
+function hasAffirmativeForbiddenMatch(pattern: OraclePattern, text: string): boolean {
+  const regex = compilePattern(pattern, "oracle pattern");
+  const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
+  for (let match = global.exec(text); match !== null; match = global.exec(text)) {
+    if (match[0] === "") {
+      global.lastIndex += 1;
+      continue;
+    }
+    const prefix = text.slice(0, match.index);
+    const negated = NEGATED_FORBIDDEN_PREFIX.test(prefix);
+    const exempt = NEGATION_EXEMPT_FORBIDDEN_PREFIX.test(prefix) ||
+      DOUBLE_NEGATED_FORBIDDEN_PREFIX.test(prefix);
+    if (!negated || exempt) return true;
+  }
+  return false;
 }
 
 function matches(pattern: OraclePattern, text: string): boolean {
@@ -777,22 +835,31 @@ export function benchmarkAcceptanceVerifier(
       .filter((value): value is string => typeof value === "string")
       .join("\n");
     const evidenceText = benchmarkEvidenceText(deliverableText);
+    const forbiddenText = benchmarkEvidenceSourceText(deliverableText);
     const requiredMarkers = oracle.requiredJuniorEvidence.map(normalize);
+    const invalidMarkers = requiredMarkers.some((marker) => marker === "");
+    const validMarkers = requiredMarkers.filter((marker) => marker !== "");
     const requiredPatterns = oracle.juniorEvidencePatterns ?? oracle.requiredPatterns ?? [];
-    const evidenceConfigured = requiredMarkers.length > 0 || requiredPatterns.length > 0;
-    const markersPassed = requiredMarkers.every((marker) => normalize(evidenceText).includes(marker));
+    const forbiddenPatterns = oracle.forbiddenPatterns ?? [];
+    const invalidPatterns = [...requiredPatterns, ...forbiddenPatterns].some((pattern) => matches(pattern, ""));
+    const evidenceConfigured = validMarkers.length > 0 || requiredPatterns.length > 0;
+    const markersPassed = validMarkers.every((marker) => normalize(evidenceText).includes(marker));
     const patternsPassed = matchesAll(requiredPatterns, evidenceText);
-    const forbiddenPassed = !(oracle.forbiddenPatterns ?? []).some((pattern) =>
-      matches(pattern, evidenceText),
+    const forbiddenPassed = !forbiddenPatterns.some((pattern) =>
+      hasAffirmativeForbiddenMatch(pattern, forbiddenText),
     );
     const evidencePassed = markersPassed && patternsPassed && forbiddenPassed;
-    const configured = artifactsConfigured || evidenceConfigured;
+    const configured = !invalidMarkers && !invalidPatterns && (artifactsConfigured || evidenceConfigured);
     const passed = configured &&
       (!artifactsConfigured || artifactsPassed) &&
       (!evidenceConfigured || evidencePassed);
     const status = !configured ? "unverified" : passed ? "passed" : "failed";
     const evidence = !configured
-      ? "benchmark oracle has no executable assertions"
+      ? invalidMarkers
+        ? "benchmark oracle has blank evidence markers"
+        : invalidPatterns
+          ? "benchmark oracle has vacuous evidence patterns"
+          : "benchmark oracle has no executable assertions"
       : [
           artifactsConfigured
             ? `artifact assertions ${artifactsPassed ? "passed" : "failed"}`
