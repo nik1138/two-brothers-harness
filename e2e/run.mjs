@@ -7337,6 +7337,25 @@ async function scenarioSettingsAdvanced(runner) {
     // The card renders its heading before GET /api/settings resolves; wait for
     // the first real input so allInnerTexts() cannot race the async load.
     await pane.locator('#compaction-threshold_chars').waitFor({ state: 'visible' })
+    await pane.locator('#acceptance-command').waitFor({ state: 'visible' })
+    const pinnedCommand = JSON.parse(await pane.locator('#acceptance-command').inputValue())
+    assert.equal(pinnedCommand[0], process.execPath, 'the startup verifier executable is effective')
+    assert.match(await pane.innerText(), /Pinned by this server process's startup options/)
+    assert.equal(await pane.locator('#acceptance-timeout').inputValue(), '30000')
+    assert.equal(await pane.locator('#acceptance-command').isDisabled(), true)
+    assert.equal(await pane.locator('#acceptance-timeout').isDisabled(), true)
+    assert.match(
+      await pane.locator('#advanced-acceptance-heading').locator('..').locator('.n-checkbox').getAttribute('class'),
+      /n-checkbox--disabled/,
+    )
+    assert.equal(
+      await pane.getByRole('button', { name: 'Reset to displayed values' }).isDisabled(),
+      true,
+    )
+    await pane.locator('#acceptance-timeout').evaluate((el) => {
+      el.value = '45000'
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     const labels = (await pane.locator('.compaction-field label').allInnerTexts()).map((text) =>
       text.trim(),
     )
@@ -7420,6 +7439,7 @@ async function scenarioSettingsAdvanced(runner) {
     const saved = await getSettings()
     assert.equal(puts.length, 1, 'only the valid save may reach PUT /api/settings')
     assert.match(puts[0], /"compaction"/, 'the save carries the compaction section')
+    assert.doesNotMatch(puts[0], /"acceptance"/, 'an untouched pinned overlay is never persisted')
     assert.equal(saved.compaction.threshold_chars.persisted, 64000)
     assert.equal(saved.compaction.threshold_chars.effective, 64000)
     assert.equal(saved.compaction.threshold_chars.source, 'persisted')
@@ -8206,6 +8226,190 @@ async function openSettingsPane(page, dialog, name) {
   return pane
 }
 
+async function scenarioSettingsAcceptance(runner) {
+  const be = await startPlainBackend()
+  const { context, page, consoleGuard } = await newScenarioPage()
+  const puts = []
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/settings') {
+      puts.push(request.postData() ?? '')
+    }
+  })
+  const command = ['node', 'scripts/verify.mjs', '--strict']
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    let dialog = await openSettingsDialog(page)
+    let pane = await openSettingsPane(page, dialog, 'Advanced')
+    const card = pane.locator('section[aria-labelledby="advanced-acceptance-heading"]')
+    const commandInput = card.locator('#acceptance-command')
+    const timeoutInput = card.locator('#acceptance-timeout')
+    const requiredInput = card.locator('.n-checkbox')
+    await commandInput.waitFor({ state: 'visible' })
+    assert.equal(await commandInput.inputValue(), '')
+    assert.equal(await timeoutInput.inputValue(), '30000')
+    assert.equal(await commandInput.isDisabled(), false)
+    assert.equal(await timeoutInput.isDisabled(), false)
+    assert.doesNotMatch(await requiredInput.getAttribute('class'), /n-checkbox--disabled/)
+    assert.equal(await requiredInput.getAttribute('aria-checked'), 'false')
+    assert.doesNotMatch(await card.innerText(), /Pinned by this server process/)
+
+    await commandInput.fill('node scripts/verify.mjs')
+    await timeoutInput.fill('1e3')
+    await dialog.locator('.settings-footer-actions button.n-button--primary-type').click()
+    await card.locator('.acceptance-error[role="alert"]').first().waitFor({ state: 'visible' })
+    assert.equal(puts.length, 0, 'invalid argv and timeout must block PUT /api/settings')
+    assert.equal(await commandInput.getAttribute('aria-invalid'), 'true')
+    assert.equal(await timeoutInput.getAttribute('aria-invalid'), 'true')
+
+    await commandInput.fill(JSON.stringify(command))
+    await timeoutInput.fill('45000')
+    await requiredInput.click()
+    await dialog.locator('.settings-footer-actions button.n-button--primary-type').click()
+    await dialog.waitFor({ state: 'hidden', timeout: 15000 })
+    assert.equal(puts.length, 1)
+    assert.deepEqual(JSON.parse(puts[0]).acceptance, {
+      command,
+      timeout_ms: 45000,
+      required: true,
+    })
+    const saved = await (await fetch(`${be.base}/api/settings`)).json()
+    assert.deepEqual(saved.acceptance, {
+      command,
+      timeout_ms: 45000,
+      required: true,
+      pinned: false,
+    })
+    const onDisk = JSON.parse(fs.readFileSync(path.join(be.dir, 'settings.json'), 'utf-8'))
+    assert.deepEqual(onDisk.acceptance, {
+      command,
+      timeout_ms: 45000,
+      required: true,
+    })
+
+    await page.reload()
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    dialog = await openSettingsDialog(page)
+    pane = await openSettingsPane(page, dialog, 'Advanced')
+    const reopened = pane.locator('section[aria-labelledby="advanced-acceptance-heading"]')
+    assert.equal(await reopened.locator('#acceptance-command').inputValue(), JSON.stringify(command))
+    assert.equal(await reopened.locator('#acceptance-timeout').inputValue(), '45000')
+    assert.equal(await reopened.locator('.n-checkbox').getAttribute('aria-checked'), 'true')
+    await reopened.locator('#acceptance-command').fill('["node","different.mjs"]')
+    await reopened.getByRole('button', { name: 'Reset to displayed values' }).click()
+    assert.equal(
+      await reopened.locator('#acceptance-command').inputValue(),
+      JSON.stringify(command),
+      'reset restores the displayed saved command',
+    )
+
+    await reopened.locator('#acceptance-command').fill('')
+    await reopened.locator('#acceptance-timeout').fill('60000')
+    await reopened.locator('.n-checkbox').click()
+    await dialog.locator('.settings-footer-actions button.n-button--primary-type').click()
+    await dialog.waitFor({ state: 'hidden', timeout: 15000 })
+    assert.equal(puts.length, 2)
+    assert.deepEqual(JSON.parse(puts[1]).acceptance, {
+      command: null,
+      timeout_ms: 60000,
+      required: false,
+    })
+    const cleared = await (await fetch(`${be.base}/api/settings`)).json()
+    assert.equal(cleared.acceptance.command, undefined)
+    assert.equal(cleared.acceptance.timeout_ms, 60000)
+    assert.equal(cleared.acceptance.required, false)
+
+    consoleGuard.assertClean()
+    runner.pass('settings-acceptance')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(be.dir)
+  }
+}
+
+async function scenarioSettingsKeyClear(runner) {
+  const be = await startPlainBackend()
+  const { context, page, consoleGuard } = await newScenarioPage()
+  const roleKey = 'sk-e2e-role-clear-6f4b2a'
+  const puts = []
+  try {
+    const seeded = await apiCall(be.base, 'PUT', '/api/settings', {
+      senior: {
+        model: 'e2e-model',
+        base_url: 'http://127.0.0.1:9/v1',
+        api_key: roleKey,
+      },
+    })
+    assert.equal(seeded.status, 200, `seed role key -> HTTP ${seeded.status}: ${seeded.text}`)
+    assert.equal(seeded.json.senior.api_key_set, true)
+    page.on('request', (request) => {
+      if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/settings') {
+        puts.push(request.postData() ?? '')
+      }
+    })
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    let dialog = await openSettingsDialog(page)
+    let seniorCard = dialog.locator('.role-card--senior')
+    await seniorCard.locator('input[placeholder="e.g. spark-x2.6-4b@q4_k_m"]').fill('e2e-model-2')
+    await dialog.locator('.settings-footer-actions button.n-button--primary-type').click()
+    await dialog.waitFor({ state: 'hidden', timeout: 15000 })
+    assert.equal(puts.length, 1)
+    const blankPatch = JSON.parse(puts[0]).senior
+    assert.equal(Object.hasOwn(blankPatch, 'api_key'), false, 'blank key input must not send api_key')
+    assert.equal(
+      Object.hasOwn(blankPatch, 'clear_api_key'),
+      false,
+      'blank key input must not clear the saved key',
+    )
+    let settings = await (await fetch(`${be.base}/api/settings`)).json()
+    assert.equal(settings.senior.api_key_set, true, 'blank input leaves the key stored')
+
+    await page.reload()
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    dialog = await openSettingsDialog(page)
+    seniorCard = dialog.locator('.role-card--senior')
+    const clearButton = seniorCard.getByRole('button', { name: 'Clear saved Senior API key' })
+    await clearButton.click()
+    let confirmation = page.getByRole('dialog', { name: 'Clear Senior API key?' })
+    await confirmation.waitFor({ state: 'visible' })
+    assert.match(
+      await confirmation.innerText(),
+      /TWO_BROTHERS_BASE_URL\/TWO_BROTHERS_API_KEY/,
+      'clearance copy names the shared environment pair',
+    )
+    await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await confirmation.waitFor({ state: 'hidden' })
+    assert.equal(puts.length, 1, 'cancelling clearance must not send a settings patch')
+
+    await clearButton.click()
+    confirmation = page.getByRole('dialog', { name: 'Clear Senior API key?' })
+    await confirmation.getByRole('button', { name: 'Clear saved key', exact: true }).click()
+    await seniorCard.locator('.role-key-pending[role="status"]').waitFor({ state: 'visible' })
+    assert.match(await seniorCard.locator('.role-key-pending').innerText(), /Clearance pending/)
+    const clearRequest = page.waitForRequest(
+      (request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/settings',
+    )
+    await dialog.locator('.settings-footer-actions button.n-button--primary-type').click()
+    const request = await clearRequest
+    const clearPatch = JSON.parse(request.postData() ?? '').senior
+    assert.equal(clearPatch.clear_api_key, true)
+    assert.equal(Object.hasOwn(clearPatch, 'api_key'), false, 'clearance never sends key material')
+    await dialog.waitFor({ state: 'hidden', timeout: 15000 })
+    settings = await (await fetch(`${be.base}/api/settings`)).json()
+    assert.equal(settings.senior.api_key_set, false, 'confirmed Save removes the stored role key')
+    assert.equal(await page.content().then((html) => html.includes(roleKey)), false)
+
+    consoleGuard.assertClean()
+    runner.pass('settings-key-clear')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(be.dir)
+  }
+}
+
 // The Add-provider card's pre-save discovery, for both wire families the
 // harness can probe. The scripted fixture (fixtures/scripted-server.mjs,
 // scenario `provider-discovery`) answers GET /v1/models with three
@@ -8389,6 +8593,48 @@ async function scenarioSettingsProviderSetup(runner) {
       'e2e-disc-gamma',
       'the newly checked id is appended after the existing draft order',
     )
+
+    // -- explicit saved-key clearance: cancel, confirm, then Save changes ----
+    await discRow.click()
+    await discDetail.waitFor({ state: 'visible' })
+    await discDetail.getByRole('button', { name: 'Clear saved key', exact: true }).click()
+    const clearDialog = page.getByRole('dialog', { name: 'Clear e2e-disc API key?' })
+    await clearDialog.waitFor({ state: 'visible' })
+    assert.match(
+      await clearDialog.innerText(),
+      /Shared or role-specific environment pairs still take precedence/,
+      'provider clearance copy preserves environment precedence',
+    )
+    await clearDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await clearDialog.waitFor({ state: 'hidden' })
+    assert.equal(
+      (await (await fetch(`${be.base}/api/providers`)).json()).providers.find(
+        (provider) => provider.name === 'e2e-disc',
+      ).api_key_set,
+      true,
+      'cancelling clearance leaves the provider key stored',
+    )
+    await discDetail.getByRole('button', { name: 'Clear saved key', exact: true }).click()
+    await clearDialog.getByRole('button', { name: 'Clear saved key', exact: true }).click()
+    await discDetail.locator('.provider-key-pending[role="status"]').waitFor({ state: 'visible' })
+    const providerClearRequest = page.waitForRequest(
+      (request) =>
+        request.method() === 'PUT' &&
+        new URL(request.url()).pathname === '/api/providers/e2e-disc',
+    )
+    await discDetail.getByRole('button', { name: 'Save changes', exact: true }).click()
+    const providerClearBody = JSON.parse((await providerClearRequest).postData() ?? '')
+    assert.equal(providerClearBody.clear_api_key, true)
+    assert.equal(
+      Object.hasOwn(providerClearBody, 'api_key'),
+      false,
+      'provider clearance never sends key material',
+    )
+    await discDetail.waitFor({ state: 'hidden' })
+    const discAfterClear = (await (await fetch(`${be.base}/api/providers`)).json()).providers.find(
+      (provider) => provider.name === 'e2e-disc',
+    )
+    assert.equal(discAfterClear.api_key_set, false, 'confirmed Save removes the provider key')
 
     // -- long reported list: filter narrows rows and Select all -------------
     // Route-intercepted (hermetic) ten-id answer: four ids are already saved,
@@ -9051,6 +9297,20 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('settings-advanced')),
           scenarioSettingsAdvanced(currentRunner)
+        ),
+      },
+      {
+        label: 'settings-acceptance',
+        run: () => (
+          (currentRunner = makeRunner('settings-acceptance')),
+          scenarioSettingsAcceptance(currentRunner)
+        ),
+      },
+      {
+        label: 'settings-key-clear',
+        run: () => (
+          (currentRunner = makeRunner('settings-key-clear')),
+          scenarioSettingsKeyClear(currentRunner)
         ),
       },
       {

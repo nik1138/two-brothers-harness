@@ -338,6 +338,7 @@ test('providerDraftOf: key starts empty; models/kind are copied', () => {
   assert.deepEqual(draft, {
     baseUrl: 'http://x',
     apiKey: '',
+    clearApiKey: false,
     models: ['m1'],
     kind: 'anthropic',
     contextWindow: '8192',
@@ -347,6 +348,7 @@ test('providerDraftOf: key starts empty; models/kind are copied', () => {
   assert.deepEqual(providerDraftOf(null), {
     baseUrl: '',
     apiKey: '',
+    clearApiKey: false,
     models: [],
     kind: PROVIDER_KIND_DEFAULT,
     contextWindow: '0',
@@ -365,6 +367,7 @@ test('isProviderDraftDirty tracks URL, typed key, models and kind', () => {
   assert.equal(isProviderDraftDirty(provider, { ...base, baseUrl: ' http://x/v1 ' }), false)
   assert.equal(isProviderDraftDirty(provider, { ...base, baseUrl: 'http://y/v1' }), true)
   assert.equal(isProviderDraftDirty(provider, { ...base, apiKey: ' sk ' }), true)
+  assert.equal(isProviderDraftDirty(provider, { ...base, clearApiKey: true }), true)
   assert.equal(isProviderDraftDirty(provider, { ...base, models: ['a', 'b'] }), true)
   assert.equal(isProviderDraftDirty(provider, { ...base, models: ['b'] }), true)
   assert.equal(isProviderDraftDirty(provider, { ...base, kind: 'anthropic' }), true)

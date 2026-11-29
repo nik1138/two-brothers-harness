@@ -68,6 +68,7 @@ import type {
   ProviderView,
 } from '../../providerSettings'
 import { importAnnouncement, type CatalogImport } from '../../modelsDev'
+import { credentialPatchOf } from '../../credentialPatch'
 import AppDialog from '../AppDialog.vue'
 import ModelsDevBrowser from './ModelsDevBrowser.vue'
 
@@ -136,6 +137,7 @@ const deleteImpact = computed(() => providerDeleteImpact(usageRoles.value))
 const draft = reactive<ProviderDraft>({
   baseUrl: '',
   apiKey: '',
+  clearApiKey: false,
   models: [],
   kind: PROVIDER_KIND_DEFAULT,
   contextWindow: '0',
@@ -191,6 +193,7 @@ const pendingClose = ref<'close' | { name: string } | null>(null)
 const pendingDelete = ref(false)
 const deleteError = ref<string | null>(null)
 const pendingReset = ref<string | null>(null)
+const pendingClearKey = ref(false)
 const resetError = ref<string | null>(null)
 const completedResetName = ref<string | null>(null)
 const resetTarget = computed(() =>
@@ -270,6 +273,7 @@ const browseDisabled = computed(
     busy.value ||
     addBusy.value ||
     pendingReset.value !== null ||
+    pendingClearKey.value ||
     discovering.value,
 )
 
@@ -337,6 +341,7 @@ function resetDraft(provider: ProviderView | null = openProvider.value): void {
   const next = providerDraftOf(provider)
   draft.baseUrl = next.baseUrl
   draft.apiKey = next.apiKey
+  draft.clearApiKey = next.clearApiKey
   draft.models = next.models
   draft.kind = next.kind
   draft.contextWindow = next.contextWindow
@@ -357,7 +362,15 @@ function resetDiscovery(): void {
  */
 async function refreshModels(): Promise<void> {
   const provider = openProvider.value
-  if (!provider || busy.value || addBusy.value || pendingReset.value || discovering.value) return
+  if (
+    !provider ||
+    busy.value ||
+    addBusy.value ||
+    pendingReset.value ||
+    pendingClearKey.value ||
+    discovering.value ||
+    draft.clearApiKey
+  ) return
   const name = provider.name
   const token = ++discoverySequence
   const started = startDiscovery(name, token)
@@ -478,6 +491,7 @@ watch(
       pendingClose.value = null
       pendingDelete.value = false
       pendingReset.value = null
+      pendingClearKey.value = false
       resetError.value = null
       detailError.value = null
       resetDraft(null)
@@ -535,6 +549,7 @@ function openDetail(name: string, focusHeading = false): void {
   pendingClose.value = null
   pendingDelete.value = false
   pendingReset.value = null
+  pendingClearKey.value = false
   resetError.value = null
   detailError.value = null
   resetDraft(provider)
@@ -548,6 +563,7 @@ function closeDetail(restoreRowFocus = true): void {
   pendingClose.value = null
   pendingDelete.value = false
   pendingReset.value = null
+  pendingClearKey.value = false
   resetError.value = null
   detailError.value = null
   resetDraft(null)
@@ -616,8 +632,8 @@ function onRowKeydown(event: KeyboardEvent, provider: ProviderView, index: numbe
  */
 function handleSectionEscape(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.defaultPrevented) return
-  // The teleported AppDialog owns Escape and focus while reset is confirmed.
-  if (pendingReset.value) return
+  // The teleported AppDialog owns Escape and focus while a confirmation is open.
+  if (pendingReset.value || pendingClearKey.value) return
   const root = sectionRoot.value
   const target = event.target instanceof Node ? event.target : document.activeElement
   if (!root || !target || !root.contains(target)) return
@@ -645,6 +661,32 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleSectionEscape)
 })
 
+function onApiKey(value: string): void {
+  draft.apiKey = value
+  draft.clearApiKey = false
+}
+
+function requestClearKey(): void {
+  if (!openProvider.value?.api_key_set || busy.value || addBusy.value || discovering.value) return
+  pendingClearKey.value = true
+}
+
+function cancelClearKey(): void {
+  pendingClearKey.value = false
+}
+
+function confirmClearKey(): void {
+  draft.apiKey = ''
+  draft.clearApiKey = true
+  pendingClearKey.value = false
+  detailError.value = null
+  announce('API-key clearance staged. Choose Save changes to apply it.')
+}
+
+function undoClearKey(): void {
+  draft.clearApiKey = false
+}
+
 function onModelsChange(value: string[]): void {
   draft.models = cleanModelList(value)
 }
@@ -655,7 +697,14 @@ function onKindChange(value: string): void {
 
 async function saveSelected(): Promise<void> {
   const provider = openProvider.value
-  if (!provider || busy.value || addBusy.value || pendingReset.value || discovering.value) return
+  if (
+    !provider ||
+    busy.value ||
+    addBusy.value ||
+    pendingReset.value ||
+    pendingClearKey.value ||
+    discovering.value
+  ) return
   const urlProblem = validateProviderBaseUrl(draft.baseUrl)
   if (urlProblem) {
     detailError.value = urlProblem
@@ -673,7 +722,15 @@ async function saveSelected(): Promise<void> {
     // 0 clears the stored window (unknown); the server validates strictly too.
     context_window: window.value,
   }
-  if (draft.apiKey.trim()) patch.api_key = draft.apiKey.trim()
+  try {
+    Object.assign(
+      patch,
+      credentialPatchOf({ apiKey: draft.apiKey.trim(), clearApiKey: draft.clearApiKey }),
+    )
+  } catch (e) {
+    detailError.value = errText(e)
+    return
+  }
   busy.value = true
   detailError.value = null
   try {
@@ -1187,17 +1244,35 @@ async function submitAdd(): Promise<void> {
             <label class="provider-field">
               <span class="provider-field-label">API key</span>
               <n-input
-                v-model:value="draft.apiKey"
+                :value="draft.apiKey"
                 type="password"
                 show-password-on="click"
                 autocomplete="off"
                 :disabled="busy"
                 :placeholder="apiKeyPlaceholder(provider)"
+                @update:value="onApiKey"
                 @keydown.enter.prevent="saveSelected"
               />
               <span class="provider-field-note">
                 Leave blank to keep the saved key. Stored encrypted; it is never sent back to this
                 app.
+              </span>
+              <span v-if="provider.api_key_set && !draft.clearApiKey" class="provider-key-action">
+                <n-button
+                  attr-type="button"
+                  size="tiny"
+                  quaternary
+                  type="error"
+                  :disabled="busy || addBusy || discovering"
+                  @click="requestClearKey"
+                >
+                  Clear saved key
+                </n-button>
+              </span>
+              <span v-if="draft.clearApiKey" class="provider-key-pending" role="status">
+                Clearance pending — Save changes removes this provider's stored key and its preset
+                environment-key reference.
+                <button type="button" class="provider-link-button" @click="undoClearKey">Undo</button>
               </span>
             </label>
 
@@ -1226,7 +1301,7 @@ async function submitAdd(): Promise<void> {
                   attr-type="button"
                   size="tiny"
                   :loading="discovering"
-                  :disabled="busy || addBusy || discovering"
+                  :disabled="busy || addBusy || discovering || draft.clearApiKey"
                   @click="refreshModels"
                 >
                   {{ discovering ? 'Refreshing models…' : 'Refresh models' }}
@@ -1677,6 +1752,32 @@ async function submitAdd(): Promise<void> {
     </template>
 
     <AppDialog
+      :show="pendingClearKey"
+      size="sm"
+      :title="`Clear ${openProvider?.name ?? 'provider'} API key?`"
+      description="Removes the stored provider key and its preset environment-key reference. Shared or role-specific environment pairs still take precedence for Senior and Junior."
+      initial-focus=".provider-key-clear-cancel"
+      @close="cancelClearKey"
+    >
+      <p class="provider-reset-copy">
+        The key is removed only when you choose Save changes. Roles using this provider may need a
+        replacement key or a keyless endpoint on their next run.
+      </p>
+      <template #footer>
+        <n-button
+          class="provider-key-clear-cancel"
+          attr-type="button"
+          @click="cancelClearKey"
+        >
+          Cancel
+        </n-button>
+        <n-button attr-type="button" type="error" @click="confirmClearKey">
+          Clear saved key
+        </n-button>
+      </template>
+    </AppDialog>
+
+    <AppDialog
       :show="pendingReset !== null"
       size="sm"
       :title="`Reset ${resetTarget?.name ?? 'provider'} to default?`"
@@ -2040,6 +2141,20 @@ async function submitAdd(): Promise<void> {
   font-size: 0.7rem;
   line-height: 1.45;
   color: var(--text-tertiary);
+}
+
+.provider-key-action {
+  align-self: flex-start;
+}
+
+.provider-key-pending {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.provider-key-pending .provider-link-button {
+  margin-left: 4px;
 }
 
 .provider-field-error {
