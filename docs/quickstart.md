@@ -109,7 +109,13 @@ Every actual deliverable revision must report `passed` before a final decision.
 No verifier means `unverified` with `cause: "not_configured"`: the run fails and
 no final decision is produced. Non-workspace work keeps legacy behavior unless
 a verifier or `--accept-required` is configured; that flag extends the same
-requirement beyond workspace-bound work. See
+requirement beyond workspace-bound work. In the web workspace, Settings →
+**Advanced → Executable acceptance** edits the same persisted section: enter a
+JSON argv array, a timeout from 1 to 300000 milliseconds, and optionally require
+acceptance for every work run. A blank command removes the saved verifier; the
+form rejects shell strings and invalid arguments before saving. When a server
+startup overlay is active, the card shows its effective values read-only and the
+client never writes that overlay back to disk. See
 [Executable work acceptance](cli-reference.md#executable-work-acceptance-ts-package).
 
 ## 4. A real model
@@ -229,11 +235,13 @@ two-brothers run "Inspect the migration evidence and challenge my rollback plan"
 > replacement key or explicit clearance when the credential would move to a
 > different origin, or when its previous origin is unknown; same-origin and
 > keyless edits remain allowed. Remove relevant environment pins first because
-> they override saved settings. The TUI save layer calls
-> this action `clearApiKey` and translates it to `clear_api_key`, but neither
-> the web Settings nor the visible TUI `/provider` form currently exposes a
-> clear-key control. Use the settings API above instead of assuming that
-> emptying a field clears the credential.
+> they override saved settings. The TUI save layer calls this action
+> `clearApiKey` and translates it to `clear_api_key`. Web Settings → **Models &
+> roles** and **Providers** also expose **Clear saved key**: confirmation stages
+> the removal, and **Save** / **Save changes** sends `clear_api_key: true` without
+> key material. The visible TUI `/provider` form still has no clear-key action,
+> so use the web control or the settings API above. Never assume that emptying a
+> field clears the credential.
 
 For a task-adapted Junior, point its endpoint at your local inference server
 or compatible hosted endpoint and select the adapted model id. Keep the
@@ -388,9 +396,10 @@ the same hero appears inside a selected session that has no transcript yet.
 2. **Set the models** — the Settings dialog opens from the bottom-left of the
    sidebar; per-role Senior/Junior provider, model, base URL, and API key
    (keys are never echoed back; the server seals them at rest). A blank API-key
-   field leaves an existing key unchanged, and the web UI has no clear-key
-   control; use the settings API described in the asymmetric setup above for
-   explicit no-auth clearance. Runs use the configured models; there is no
+   field leaves an existing key unchanged. **Clear saved key** asks for
+   confirmation and stages explicit no-auth clearance until you save; a selected
+   preset or shared/role environment pin can still supply credentials. Runs use
+   the configured models; there is no
    separate "mock" switch in the UI. The composer's **Models** chip is the fast
    path: it opens the current
    Senior/Junior routes, then a searchable provider-grouped model list of
@@ -418,8 +427,12 @@ the same hero appears inside a selected session that has no transcript yet.
    (Base URL and wire kind, plus the API key typed in the form for this one
    request) which models it reports and lists them without saving anything.
    Adding them is deliberate too — check the models to add, then **Add
-   selected (N)** and **Save changes**;
-   an empty answer ("reported no models") is valid and never erases the saved
+   selected (N)** and **Save changes**. A stored provider key can be removed with
+   **Clear saved key**: confirmation stages the change, **Save changes** sends
+   `clear_api_key: true`, and **Undo** cancels the staged clearance. This removes
+   the preset's stored key and preset environment-key reference; shared or
+   role-specific environment pairs still take precedence for Senior and Junior.
+   An empty answer ("reported no models") is valid and never erases the saved
    model list. Only OpenAI-compatible endpoints expose a `/models` listing, so
    the control answers honestly (unsupported) for Anthropic/Gemini, and a
    saved/env-backed key is only used when the probed URL is the preset's own
@@ -523,7 +536,10 @@ the same hero appears inside a selected session that has no transcript yet.
    flag/env and no saved value is set — a role's provider preset may carry a
    **Context window (tokens)** (Settings → Providers); if both roles resolve to
    one, the smaller window applies (safer compaction), and the Advanced card
-   reports the source honestly (`from the provider preset`).
+   reports the source honestly (`from the provider preset`). The same pane's
+   **Executable acceptance** card configures the verifier command, timeout and
+   required flag described above; a startup overlay is shown read-only rather
+   than pretending a save changed the running process.
 4. **Read the run at a glance.** Older tool/activity rows of completed runs
    fold into one muted disclosure row — `… N tool calls · expand` (the label
    adds `in M runs` when the folded group spans several runs) —
@@ -794,8 +810,9 @@ the Ctrl+P palette):
 2. Pick a role, then either a named preset (seed or stored) with one of its
    model ids, or a manual connection (Base URL / model / optional API key; the
    key is masked while you type). Leaving the key blank keeps any stored key;
-   the current form has no clear-key action, so use the settings API described
-   in the asymmetric setup above when explicit no-auth clearance is required.
+   the current TUI form has no clear-key action, so use web Settings or the
+   settings API described in the asymmetric setup above when explicit no-auth
+   clearance is required.
 3. Saving is one atomic settings write with the key encrypted at rest; a failed
    save keeps the dialog open with the real error and changes nothing.
    Changing providers is refused while a turn or compaction is running.

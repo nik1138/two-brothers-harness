@@ -944,7 +944,8 @@ The suite (`tests/chat.test.ts`, `tests/timeline.test.ts`,
 `tests/approvalPolicy.test.ts`, `tests/steering.test.ts`,
 `tests/sessionFork.test.ts`, `tests/sessionRewind.test.ts`,
 `tests/runUndo.test.ts`, `tests/sessionExport.test.ts`,
-`tests/tokens.test.ts`) covers the
+`tests/compactionSettings.test.ts`, `tests/acceptanceSettings.test.ts`,
+`tests/credentialPatch.test.ts`, `tests/tokens.test.ts`) covers the
 envelope→group-chat projection, the runtime-event timeline merge, per-session
 unsent drafts, palette building/scoring/filtering, sidebar row status, the MRU
 workspace list, the persisted UI density preference, find-in-transcript
@@ -961,7 +962,11 @@ response merge, add-form validation, keyboard arithmetic) plus model discovery
 (only OpenAI-compatible kinds are probeable, the monotonic stale-token guard,
 ready/empty/error/unsupported states including the old-backend 404, tolerant
 model-id parsing, and the explicit Add-to-draft merge — 29 tests), the
-queue-visibility projection (`tests/queueState.test.ts`, 19 tests: FIFO order
+acceptance-settings model (fail-soft old-backend reads, strict JSON argv and
+timeout bounds, reset/dirty tracking, and pinned overlays that can never be
+persisted), the credential patch model (blank means unchanged, replacement and
+clear are mutually exclusive, and explicit clearance sends no key material),
+the queue-visibility projection (`tests/queueState.test.ts`, 19 tests: FIFO order
 and 1-based positions from the newest-first backend list, per-session grouping,
 bounded rows and the honest hidden count, single-line task previews, optimistic
 insert/remove, and no dock for an old backend without active records), the
@@ -1027,7 +1032,7 @@ the rewind action/preview/outcome model including the compaction floor and
 sidecar-clear disclosure (`tests/sessionRewind.test.ts`, 14), the run-scoped
 file-undo preview/apply/discard vocabulary and notices
 (`tests/runUndo.test.ts`, 12), and the self-contained HTML export helpers
-(`tests/sessionExport.test.ts`, 2); 403/403 web tests. The modules are
+(`tests/sessionExport.test.ts`, 2); 796/796 web tests. The modules are
 dependency-free at runtime, so plain `node --test` runs them
 via the `tests/register-ts.mjs` bootstrap (a tiny resolve hook for the
 extensionless imports); `npm test` wires that up. The full `web/` gate also
@@ -1047,7 +1052,7 @@ node tests/run-all.ts
 `node --test tests/` also works where spawning child processes is allowed
 (in sandboxes it can fail with `EPERM` — use `run-all.ts` there). On the
 canonical run the reference selftest passes and `node tests/run-all.ts` is
-**33/33**.
+**35/35**.
 
 Coverage: envelope and payload validation, model output parsing, `sanitize_payload`,
 the consult/work/revise loop, configuration precedence, and session persistence
@@ -1186,7 +1191,14 @@ by the number input's native floor and sends no `PUT /api/settings`, while a
 native-valid but non-whole value is an inline `role=alert` with `aria-invalid`
 that blocks the save before any PUT; a corrected save rides the dialog's single
 Save action, persists the budgets in `sessions/settings.json`, and the
-persisted values plus their effective lines survive a reload), plus
+persisted values plus their effective lines survive a reload; the executable
+acceptance overlay is visible and read-only, and even a programmatic partial
+edit cannot put `acceptance` in the PUT), `settings-acceptance` (plain backend:
+invalid shell-string argv and timeout block before PUT; valid argv/timeout/
+required persist and reload; reset restores displayed values; blank command
+clears the saved verifier), `settings-key-clear` (manual Senior key: blank input
+preserves it, cancelling confirmation sends nothing, confirmed Save sends only
+`clear_api_key: true`, and the key is gone from the response), plus
 `stream-follow` (a scripted fixture seeds a 200-turn session and paces the
 run's opening as genuinely paced SSE content chunks, so the stream draft grows
 frame by frame; a reader who wheels up keeps the anchored row and its distance
@@ -1203,21 +1215,17 @@ while the pre-swipe phase proves at-bottom streaming still follows). The
 hermetic scenario list is owned by `e2e/scenario-registry.mjs`
 (`HERMETIC_LABELS`) — the single source of truth for `e2e/run.mjs` and its
 missing-backend SKIP report, guarded by `e2e/skip-registry.test.mjs`; it
-currently holds **40 labels**. The prose above narrates the recent waves, not
+currently holds **45 labels**. The prose above narrates the recent waves, not
 every scenario, so it is neither the count nor the enumeration. The last
-**full-matrix** validated
-run is the goal-integration merge `9f353c4` — **41 PASS, 0 FAIL, 1 SKIP** in
-the raw log over those 40 blocks (the `chat/resume` block prints one line for
-chat and one for resume, so 40 blocks reported 41 PASS lines), with
-browser-E2E helper suites **20/20** (14 freshness + 6 registry). Focused
-evidence from the goal-integration tip `6052ff7` (preserved): web suite
-**668/668** + `npm run build` green; focused `stream-follow` (wheel)
-**5/5 PASS**; repaired `stream-follow-touch` **10/10 PASS**; and the
-touch-sensitivity control on the unfixed base fails **10/10**, every run on
-the exact autoscroll
-re-pin signature, so the touch scenario provably discriminates the bug it
-guards. The queue dock and the session-scope approval decisions
-remain covered by the web unit suites, not by separate browser scenarios. The
+**full-matrix** validated run is the web-controls integration merge `f05a719` —
+**46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
+`chat/resume` block prints one line for chat and one for resume), with
+browser-E2E helper suites **20/20** (14 freshness + 6 registry), web suite
+**796/796**, and `npm run build` green. The `settings-provider-setup` scenario
+also cancels and then confirms provider-key clearance, asserts the PUT carries
+`clear_api_key` without `api_key`, and verifies `api_key_set` becomes false. The
+queue dock and the session-scope approval decisions remain covered by the web
+unit suites, not by separate browser scenarios. The
 default suite is fully offline; the
 opt-in `real` scenario (below) reports `SKIP` unless an endpoint is configured.
 For iteration, `TWO_BROTHERS_E2E_ONLY=<substring>` runs only scenario blocks

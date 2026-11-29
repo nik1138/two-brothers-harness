@@ -151,10 +151,13 @@ Design anchors that already exist:
   spawn-error path). On Windows cleanup also runs after the verifier leader
   exits normally, and a passed report waits for bounded cleanup (independent
   review ACCEPT at `cd45492`). Hermetic browser acceptance-fixture coverage is
-  implemented at `92e5e0f` (44 pass / 0 fail / 1 expected real skip); dedicated
-  web settings controls remain a separate follow-up (the API and run record
-  already configure and observe the gate); no protocol change or new runtime
-  dependency.
+  implemented at `92e5e0f`; dedicated web Settings → Advanced acceptance controls
+  are independently reviewed at `541a3ba` and integrated at `f05a719`. The card
+  validates JSON argv/timeout input, supports reset and command removal, and
+  renders a startup overlay read-only without persisting it implicitly. Web
+  Models & roles / Providers also expose confirmed saved-key clearance with
+  blank-input preservation. The final browser matrix is 46 pass / 0 fail / 1
+  expected real-model skip; no protocol change or new runtime dependency.
 - **Print/JSON automation mode** — pi's `print-mode.ts` pattern (~170
   LOC): non-interactive `run --json` event stream for scripting/CI
   (research/harnesses/pi-product-shell.md).
