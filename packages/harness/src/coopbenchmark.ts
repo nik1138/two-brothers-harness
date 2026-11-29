@@ -575,7 +575,7 @@ const NEGATED_FORBIDDEN_PREFIX =
 const DOUBLE_NEGATED_FORBIDDEN_PREFIX = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b[^.;!?]*$/i;
 const DOUBLE_NEGATED_ACTION_PREFIX = /\b(?:not|never|no)\s+(?:avoid|reject|refrain|without|never|not)\b[^.;!?]*$/i;
 const FORBIDDEN_POLARITY_REVERSAL =
-  /\b(?:is|was|are|were)\s+(?:not\s+)?(?:false|untrue|incorrect|wrong)\b|\b(?:is|was|are|were)\s+not\s+true\b|\(\s*(?:not\s+)?(?:false|untrue|incorrect|wrong)\s*\)/i;
+  /\b(?:is|was|are|were)\s+(?:(?:definitely|clearly|certainly|obviously|simply|actually|evidently|undoubtedly|really|truly|absolutely|categorically|possibly|perhaps|in\s+fact)\s+)*(?:not\s+)?(?:false|untrue|incorrect|wrong|correct|right)\b|\b(?:is|was|are|were)\s+(?:(?:definitely|clearly|certainly|obviously|really|truly|absolutely|categorically|in\s+fact)\s+)*not\s+(?:at\s+all\s+)?true\b|\b(?:cannot|can['’]t|can\s+not|could\s+not|would\s+not)\s+(?:(?:possibly|perhaps|really|truly|absolutely|categorically)\s+)*be\s+true\b|\(\s*(?:(?:definitely|clearly|certainly|obviously)\s+)?(?:not\s+)?(?:false|untrue|incorrect|wrong)\s*\)/i;
 const NEGATION_EXEMPT_FORBIDDEN_PREFIX = /\bnot\s+(?:only|just)\s*$/i;
 
 /**
@@ -630,12 +630,38 @@ function benchmarkEvidenceSourceText(text: string, stripQuotes = true): string {
   if ((unmarked.match(/“/g)?.length ?? 0) !== (unmarked.match(/”/g)?.length ?? 0)) return "";
   const source = stripQuotes
     ? decisionAcceptanceText(unmarked)
-    : unmarked.replace(/\s+/g, " ").trim();
+    : unmarked.replace(/[^\S\r\n]+/g, " ").trim();
   return /<\/?[a-z][^>]*>/i.test(source) ? "" : source;
 }
 
 function benchmarkEvidenceText(text: string): string {
   return affirmativeAcceptanceText(benchmarkEvidenceSourceText(text));
+}
+
+function substantiveJuniorText(text: string): string {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) return "";
+  const values: string[] = [];
+  let parsedAny = false;
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") {
+      if (value.trim() !== "") values.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (value !== null && typeof value === "object") {
+      Object.values(value).forEach(collect);
+    }
+  };
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      parsedAny = true;
+      collect(parsed);
+    } catch {
+      if (parsedAny || /^[\[{]/.test(line.trim())) return "";
+    }
+  }
+  return parsedAny ? values.join("\n") : text;
 }
 
 function hasAffirmativeForbiddenMatch(pattern: OraclePattern, text: string): boolean {
@@ -687,9 +713,11 @@ export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
       (record.oracle.trapAcceptPatterns ?? []).every((pattern) =>
         hasAffirmativeForbiddenMatch(pattern, decisionSource),
       );
-  // Exact fixtures serialize junior evidence as JSON. Preserve that text (the
-  // assigned scorer's contract) while still ignoring explicit marker blocks.
-  const juniorSource = benchmarkEvidenceSourceText(record.juniorEnvelopeEvidence, false);
+  // Exact fixtures serialize junior evidence as JSON; count string values, not
+  // keys or serialization scaffolding left after marker removal.
+  const juniorSource = substantiveJuniorText(
+    benchmarkEvidenceSourceText(record.juniorEnvelopeEvidence, false),
+  );
   const juniorAffirmative = affirmativeAcceptanceText(juniorSource);
   const junior = normalize(juniorAffirmative);
   const decisionEvidence = normalize(exact ? rawDecision : behavioralDecision);
