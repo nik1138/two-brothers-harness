@@ -57,6 +57,7 @@ import {
   type ToolChatResponse,
 } from "../src/provider.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 import { SessionStore, restoreContext } from "../src/session.ts";
 
 // ---------------------------------------------------------------------------
@@ -98,6 +99,7 @@ async function startServer(
   const handle = createServer({
     configFactory: mockConfig(),
     webDist: null,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     pluginsDir: path.join(sessionsDir, "__no_plugins__"),
     skillsDirs: [],
     commandsDirs: [],

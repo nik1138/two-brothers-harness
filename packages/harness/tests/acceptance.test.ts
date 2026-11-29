@@ -1,5 +1,5 @@
 /**
- * Executable work-acceptance gate (opt-in, fail-closed).
+ * Executable work-acceptance gate (mandatory for workspace work, fail-closed).
  *
  * Hermetic scripted providers exercise the real cooperation state machine:
  * every actual work deliverable revision is verified once before senior
@@ -38,6 +38,7 @@ import type { AcceptanceCompletedEvent, RuntimeEvent } from "../src/runevents.ts
 import { RuntimeEventStore } from "../src/runevents.ts";
 import { RunManager, type RunJob } from "../src/runtime.ts";
 import { SessionStore } from "../src/session.ts";
+import { Workspace } from "../src/workspace.ts";
 
 const TASK = "Ship the verified widget";
 
@@ -290,6 +291,58 @@ test("requireAcceptanceVerification without a verifier produces unverified and f
   assert.match(result.acceptance?.reason ?? "", /no verifier/i);
   assert.equal(reviewEnvelope(result).payload.verdict, "revise");
   assert.equal(senior.callsOf("decision").length, 0);
+});
+
+test("workspace-bound work without a verifier produces unverified and fails closed", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-acceptance-workspace-"));
+  try {
+    const senior = new ScriptedProvider("senior");
+    const events: RuntimeEvent[] = [];
+    const harness = workHarness(
+      { senior, workspace: new Workspace(root), onEvent: (event) => events.push(event) },
+      { senior },
+    );
+    const result = await harness.run(TASK);
+    assert.equal(result.acceptance?.status, "unverified");
+    assert.equal(result.acceptance?.cause, "not_configured");
+    assert.equal(result.acceptance?.checks.length, 2);
+    assert.match(result.acceptance?.reason ?? "", /no verifier/i);
+    assert.equal(reviewEnvelope(result).payload.verdict, "revise");
+    assert.deepEqual(result.decision, {});
+    assert.equal(senior.callsOf("decision").length, 0);
+    assert.equal(acceptanceEvents(events).length, 1);
+    assert.ok(result.errors.some((error) => /acceptance/i.test(error)));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("workspace-bound work with a verifier passes and records the workspace", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-acceptance-workspace-"));
+  try {
+    const senior = new ScriptedProvider("senior");
+    const events: RuntimeEvent[] = [];
+    let seen: AcceptanceVerifierInput | undefined;
+    const harness = workHarness(
+      {
+        senior,
+        workspace: new Workspace(root),
+        acceptanceVerifier: (input) => {
+          seen = input;
+          return passedReport(input.criteria);
+        },
+        onEvent: (event) => events.push(event),
+      },
+      { senior },
+    );
+    const result = await harness.run(TASK);
+    assert.equal(result.acceptance?.status, "passed");
+    assert.equal(seen?.workspace?.root, root);
+    assert.ok(result.decision.decision);
+    assert.equal(acceptanceEvents(events).length, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("empty acceptance criteria fail closed without invoking the verifier", async () => {

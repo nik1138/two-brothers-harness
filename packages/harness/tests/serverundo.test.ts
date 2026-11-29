@@ -28,6 +28,7 @@ import {
   type ToolChatResponse,
 } from "../src/provider.ts";
 import { createServer, type ServerOptions } from "../src/server.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -112,6 +113,7 @@ async function startServer(
   const handle = createServer({
     configFactory: () => resolveConfig({ provider: "mock", mode: "work" }),
     webDist: null,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     workers: 1,
     sessionsDir,
     approvalPolicy: "allow-all",

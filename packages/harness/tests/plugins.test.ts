@@ -49,6 +49,7 @@ import {
 } from "../src/runevents.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
 import { Workspace } from "../src/workspace.ts";
+import { passingAcceptance } from "./fixtures/acceptance-pass.ts";
 
 // ---------------------------------------------------------------------------
 // helpers + fixtures
@@ -827,6 +828,7 @@ async function runNoteHarness(
     const workspace = new Workspace(tmp.root, new PermissionManager(null, broker));
     const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }), {
       workspace,
+      acceptanceVerifier: passingAcceptance,
       approvals: broker,
       senior: new MockProvider(),
       junior: new MockProvider([

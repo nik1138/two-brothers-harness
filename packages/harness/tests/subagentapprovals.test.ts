@@ -39,6 +39,7 @@ import {
   type ServerOptions,
 } from "../src/server.ts";
 import { SUBAGENT_TOOL_NAME } from "../src/subagent.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -68,6 +69,7 @@ async function startServer(options: ServerOptions = {}): Promise<RunningServer> 
   const effective: ServerOptions = {
     configFactory: mockConfig(),
     webDist: null,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     ...options,
     sessionsDir,
   };

@@ -42,6 +42,7 @@ import {
 import type { AutoRouteEvent, RuntimeEvent } from "../src/runevents.ts";
 import { COMPACTION_SUMMARY_PREFIX } from "../src/compaction.ts";
 import { Workspace } from "../src/workspace.ts";
+import { passingAcceptance } from "./fixtures/acceptance-pass.ts";
 
 const TASK = "What is the best way to plan a small migration?";
 
@@ -288,6 +289,7 @@ test("autoroute G1: work WITH a bound workspace takes the delegation path", asyn
       senior: senior.provider,
       junior: new MockProvider(),
       workspace: new Workspace(root),
+      acceptanceVerifier: passingAcceptance,
     });
     const result = await harness.run(TASK);
     assert.equal(markerOf(result), `${AUTO_ROUTE_PREFIX}work — files must change`);

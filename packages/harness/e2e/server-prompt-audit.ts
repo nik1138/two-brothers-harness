@@ -43,6 +43,7 @@ import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import type { Config, Message, Provider, ServerHandle, UsageTotals } from "../src/index.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "../tests/fixtures/acceptance-pass.ts";
 
 export type HarnessApi = typeof import("../src/index.ts");
 type Api = HarnessApi;
@@ -338,6 +339,7 @@ async function suitePromptAudit(api: Api, runsDir: string): Promise<PromptAuditS
       task: TASK,
       mode: "work",
       workspace_id: workspaceId,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND },
       session: `prompt-audit-${stamp()}.jsonl`,
     });
     check(

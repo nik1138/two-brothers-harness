@@ -50,6 +50,7 @@ import {
   STEERABLE_STATES,
 } from "../src/runtime.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 import type { RuntimeEvent } from "../src/runevents.ts";
 import { SessionStore } from "../src/session.ts";
 import { SharedContext } from "../src/context.ts";
@@ -1171,6 +1172,7 @@ async function startServer(options: ServerOptions = {}): Promise<RunningServer> 
   const handle = createServer({
     configFactory: () => resolveConfig({ provider: "mock", mode: "consult" }),
     webDist: null,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     workers: 1,
     ...options,
     sessionsDir: options.sessionsDir ? path.resolve(options.sessionsDir) : tmp.root,

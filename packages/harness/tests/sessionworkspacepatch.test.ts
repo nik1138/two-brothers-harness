@@ -22,6 +22,7 @@ import { test } from "node:test";
 import { resolveConfig } from "../src/config.ts";
 import { MockProvider } from "../src/provider.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 
 function tmpdir(prefix: string): { root: string; cleanup(): void } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -150,6 +151,7 @@ test("PATCH binds a workspace to an existing session and a later run uses it", a
       mode: "work",
       provider: "mock",
       session: name,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     });
     assert.equal(started.status, 202, JSON.stringify(started.body));
     const record = await waitTerminal(srv.base, String(started.body.run_id));

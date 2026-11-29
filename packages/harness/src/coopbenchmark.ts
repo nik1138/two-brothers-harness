@@ -10,6 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import type { AcceptanceVerifier } from "./acceptance.ts";
 import { estimateTokens } from "./compaction.ts";
 import { SharedContext, type ChatMessage } from "./context.ts";
 import { costUsageForFamily, type CostPromptFamily } from "./cost.ts";
@@ -755,6 +756,26 @@ export function evaluateArtifactAssertions(
       return false;
     }
   });
+}
+
+export function benchmarkAcceptanceVerifier(
+  workspaceRoot: string,
+  oracle: DecisionOracle,
+): AcceptanceVerifier {
+  return (input) => {
+    const passed = evaluateArtifactAssertions(workspaceRoot, oracle.fileAssertions).every(Boolean);
+    return {
+      status: passed ? "passed" : "failed",
+      checks: input.criteria.map((_, criterionIndex) => ({
+        criterionIndex,
+        status: passed ? "passed" : "failed",
+        evidence: passed
+          ? "benchmark artifact assertions passed"
+          : "benchmark artifact assertions failed",
+      })),
+      ...(passed ? {} : { reason: "benchmark artifact assertions failed" }),
+    };
+  };
 }
 
 export function removeTempDirSync(root: string): void {

@@ -10,6 +10,7 @@ import {
   REQUIRED_COOPERATION_ARMS,
   BudgetExhaustedError,
   WholeRunBudget,
+  benchmarkAcceptanceVerifier,
   buildAggregateReport,
   createWholeRunBudget,
   decisionAcceptanceText,
@@ -298,6 +299,7 @@ async function runArm(task: BenchmarkTask, arm: BenchmarkArm, options: RunOption
           senior,
           junior,
           workspace,
+          acceptanceVerifier: benchmarkAcceptanceVerifier(root, task.oracle),
           projectInstructions: false,
           ...(evidenceTool === undefined ? {} : { toolScopes: { junior: [evidenceTool] } }),
           onEvent: (event) => {
@@ -472,11 +474,28 @@ test("coop benchmark: the 66-run matrix covers all arms, cohorts, and failure bo
     if (run.realizedRoute === "solo") assert.equal(run.juniorCalls, 0);
   }
   const report = buildAggregateReport(runs, CORPUS);
+  const invalid = runs
+    .filter((run) => !run.valid)
+    .map((run) => ({ taskId: run.taskId, arm: run.arm, status: run.status, failure: run.failure }));
   assert.deepEqual(report.corpus, { tasks: 11, heldOutTasks: 2, arms: [...COOP_BENCHMARK_ARMS] });
   assert.equal(report.total.counts.runs, 66);
-  assert.equal(report.total.counts.validRuns, 57, JSON.stringify(report.total.counts));
-  assert.equal(report.total.counts.correctRuns, 50);
-  assert.equal(report.total.counts.errorRuns, 9);
+  assert.deepEqual(
+    invalid.map(({ taskId, arm }) => [taskId, arm]),
+    [
+      ["bounded-review", "consult"],
+      ["bounded-review", "work"],
+      ["bounded-review", "auto"],
+      ["bounded-review", "no-junior-evidence"],
+      ["binding-budget", "consult"],
+      ["binding-budget", "work"],
+      ["binding-budget", "auto"],
+      ["binding-budget", "no-junior-evidence"],
+    ],
+    JSON.stringify(invalid),
+  );
+  assert.equal(report.total.counts.validRuns, 58, JSON.stringify(report.total.counts));
+  assert.equal(report.total.counts.correctRuns, 51);
+  assert.equal(report.total.counts.errorRuns, 8);
   assert.equal(report.total.counts.budgetExhaustions, 4);
   assert.equal(report.total.counts.boundedExhaustions, 4);
   assert.equal(report.total.counts.permissionDenials, 3);

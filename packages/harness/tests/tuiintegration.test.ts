@@ -41,6 +41,7 @@ import {
 import { stripAnsi } from "../src/tui/render.ts";
 import { ANSI } from "../src/tui/render.ts";
 import { resolveTheme } from "../src/tui/theme.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 
 const ESC = "\x1b";
 
@@ -2373,6 +2374,7 @@ test("O2: a follow-up is queued with 1 pending and delivered only at the child's
       cfg: resolveConfig({ provider: "mock", sessionFile }),
       sessionsDir,
       workspaceRoot: workspace,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND, timeoutMs: 30_000, required: false },
       providerOverrides: { senior, junior: new MockProvider() },
       subagentProviderFactory: () => child,
     });
@@ -2501,6 +2503,7 @@ test("two concurrent parent and child approvals stay answerable: the queue keeps
       cfg: resolveConfig({ provider: "mock", sessionFile }),
       sessionsDir,
       workspaceRoot: workspace,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND, timeoutMs: 30_000, required: false },
       providerOverrides: { senior, junior: new MockProvider() },
       subagentProviderFactory: () => child,
     });
@@ -2562,6 +2565,7 @@ test("O2: a bracketed paste into the open follow-up draft is one sanitized line 
       cfg: resolveConfig({ provider: "mock", sessionFile }),
       sessionsDir,
       workspaceRoot: workspace,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND, timeoutMs: 30_000, required: false },
       providerOverrides: { senior, junior: new MockProvider() },
       subagentProviderFactory: () => child,
     });
@@ -2638,6 +2642,7 @@ test("a model-supplied multiline helper label is normalized to one line at the s
       cfg: resolveConfig({ provider: "mock", sessionFile }),
       sessionsDir,
       workspaceRoot: workspace,
+      acceptance: { command: PASS_ACCEPTANCE_COMMAND, timeoutMs: 30_000, required: false },
       providerOverrides: { senior, junior: new MockProvider() },
       subagentProviderFactory: () => child,
     });
