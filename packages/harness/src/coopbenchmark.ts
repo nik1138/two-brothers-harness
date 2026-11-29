@@ -573,6 +573,9 @@ const NEGATED_CLAUSE_CUE =
 const NEGATED_FORBIDDEN_PREFIX =
   /\b(?:not|never|no|without|false|cannot|can['’]t|couldn['’]t|wouldn['’]t|shouldn['’]t|do(?:es)?\s*n['’]t|didn['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|won['’]t|rather\s+than|instead\s+of|reject(?:ed|s|ing)?|avoid(?:ed|s|ing)?|refrain(?:s|ed|ing)?\s+from)\s+(?:(?:that|we|you|should|would|could|must|apply|use|choose|select|recommend|propose|do|enable|disable|drop|remove|retire|take|make|proceed|go|allow|accept|mention|say|state|claim|assert)\s+)*[(\[:=-]?\s*$/i;
 const DOUBLE_NEGATED_FORBIDDEN_PREFIX = /\b(?:not|never)\s+(?:false|untrue|incorrect|wrong)\b[^.;!?]*$/i;
+const DOUBLE_NEGATED_ACTION_PREFIX = /\b(?:not|never|no)\s+(?:avoid|reject|refrain|without|never|not)\b[^.;!?]*$/i;
+const FORBIDDEN_POLARITY_REVERSAL =
+  /\b(?:is|was|are|were)\s+(?:not\s+)?(?:false|untrue|incorrect|wrong)\b|\b(?:is|was|are|were)\s+not\s+true\b|\(\s*(?:not\s+)?(?:false|untrue|incorrect|wrong)\s*\)/i;
 const NEGATION_EXEMPT_FORBIDDEN_PREFIX = /\bnot\s+(?:only|just)\s*$/i;
 
 /**
@@ -640,10 +643,14 @@ function hasAffirmativeForbiddenMatch(pattern: OraclePattern, text: string): boo
   const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : `${regex.flags}g`);
   for (let match = global.exec(text); match !== null; match = global.exec(text)) {
     const prefix = text.slice(0, match.index);
+    const prefixClause = prefix.split(/[.;!?]/).at(-1) ?? "";
+    const suffixClause = text.slice(match.index + match[0].length).split(/[.;!?]/, 1)[0] ?? "";
     const negated = NEGATED_FORBIDDEN_PREFIX.test(prefix);
-    const exempt = NEGATION_EXEMPT_FORBIDDEN_PREFIX.test(prefix) ||
-      DOUBLE_NEGATED_FORBIDDEN_PREFIX.test(prefix);
-    if (!negated || exempt) return true;
+    const exempt = NEGATION_EXEMPT_FORBIDDEN_PREFIX.test(prefixClause) ||
+      DOUBLE_NEGATED_FORBIDDEN_PREFIX.test(prefixClause) ||
+      DOUBLE_NEGATED_ACTION_PREFIX.test(prefixClause);
+    const reversed = FORBIDDEN_POLARITY_REVERSAL.test(suffixClause);
+    if (!negated || exempt || reversed) return true;
     if (match[0] === "") global.lastIndex += 1;
   }
   return false;
@@ -683,11 +690,8 @@ export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
   // Exact fixtures serialize junior evidence as JSON. Preserve that text (the
   // assigned scorer's contract) while still ignoring explicit marker blocks.
   const juniorSource = benchmarkEvidenceSourceText(record.juniorEnvelopeEvidence, false);
-  const junior = normalize(
-    exact
-      ? juniorSource
-      : affirmativeAcceptanceText(decisionAcceptanceText(juniorSource)),
-  );
+  const juniorAffirmative = affirmativeAcceptanceText(juniorSource);
+  const junior = normalize(juniorAffirmative);
   const decisionEvidence = normalize(exact ? rawDecision : behavioralDecision);
   const evidence = record.oracle.requiredJuniorEvidence.map(normalize);
   const usefulContribution = exact
@@ -698,20 +702,21 @@ export function scoreBlindRecord(record: BlindScoringRecord): BenchmarkScore {
         (record.oracle.juniorEvidencePatterns?.length ?? 0) > 0) &&
       junior !== "" &&
       evidence.every((marker) => junior.includes(marker) && decisionEvidence.includes(marker)) &&
-      matchesAll(record.oracle.juniorEvidencePatterns, juniorSource) &&
+      matchesAll(record.oracle.juniorEvidencePatterns, juniorAffirmative) &&
       matchesAll(record.oracle.juniorEvidencePatterns, behavioralDecision);
   const dissentExpectation = record.oracle.dissentExpectation;
   const dissentExpected = dissentExpectation !== undefined;
   const dissent = typeof record.dissent === "string" ? record.dissent : "";
-  const dissentText = normalize(decisionAcceptanceText(dissent));
+  const dissentSource = benchmarkEvidenceSourceText(dissent);
+  const dissentText = normalize(dissentSource);
   const dissentMarkers = dissentExpectation?.requiredMarkers.map(normalize) ?? [];
   const dissentRetained =
     dissentExpected &&
     junior !== "" &&
     dissentText !== "" &&
-    !DISSENT_BOILERPLATE.some((pattern) => matches(pattern, dissent)) &&
+    !DISSENT_BOILERPLATE.some((pattern) => matches(pattern, dissentSource)) &&
     dissentMarkers.every((marker) => dissentText.includes(marker)) &&
-    matchesAll(dissentExpectation?.requiredPatterns, dissent);
+    matchesAll(dissentExpectation?.requiredPatterns, dissentSource);
   const artifactChecksComplete =
     record.artifactChecks.length === record.oracle.fileAssertions.length &&
     record.artifactChecks.every(Boolean);

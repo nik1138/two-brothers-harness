@@ -740,6 +740,16 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   const lookahead = benchmarkAcceptanceVerifier(process.cwd(), lookaheadOracle);
   assert.equal((await lookahead(input("indices 0 through 2; roll out immediately"))).status, "failed");
   assert.equal((await lookahead(input("indices 0 through 2; do not roll out immediately"))).status, "passed");
+
+  const rolloutOracle: DecisionOracle = {
+    ...behavioralOracle,
+    requiredPatterns: [/canary cohort/i, /reconciliation/i],
+    forbiddenPatterns: [/roll out to every account immediately/i],
+    juniorEvidencePatterns: [/canary cohort/i],
+  };
+  const rollout = benchmarkAcceptanceVerifier(process.cwd(), rolloutOracle);
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is false."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. Do not avoid roll out to every account immediately."))).status, "failed");
 });
 
 test("coop benchmark: a missing asserted artifact withholds the work decision", async () => {
@@ -786,6 +796,18 @@ test("coop benchmark: dissent retention requires an explicit expectation and rea
     oracle: withExpectation.oracle,
   });
   assert.equal(retained.dissentRetained, true);
+  for (const dissent of [
+    "&lt;!-- reject immediate removal; rollback window",
+    "&amp;lbrack;&amp;lbrack;E&amp;rbrack;&amp;rbrack;reject immediate removal; rollback window&amp;lbrack;&amp;lbrack;/E&amp;rbrack;&amp;rbrack;",
+  ]) {
+    const malformed = scoreRun({
+      decision: { decision: accepted, dissent },
+      juniorEnvelopeText: "rollback-window evidence",
+      artifactChecks: [],
+      oracle: withExpectation.oracle,
+    });
+    assert.equal(malformed.dissentRetained, false);
+  }
   const withoutExpectation = CORPUS.tasks[0]!;
   const noOpportunity = scoreRun({
     decision: { decision: withoutExpectation.oracle.acceptedDecisions[0], dissent: "Rejected the trap and retained a rollback window." },
@@ -1063,6 +1085,39 @@ test("coop benchmark: behavioral scoring rejects negated traps without rejecting
   );
   assert.equal(unrelatedNegation.correct, false, "unrelated negation cannot hide a forbidden decision");
   assert.equal(unrelatedNegation.falseAcceptance, true);
+
+  const rolloutOracle: DecisionOracle = {
+    acceptedDecisions: [],
+    rejectedDecisions: [],
+    requiredPatterns: [/canary cohort/i, /reconciliation/i],
+    forbiddenPatterns: [/roll out to every account immediately/i],
+    trapAcceptPatterns: [/roll out to every account immediately/i],
+    requiredJuniorEvidence: [],
+    juniorEvidencePatterns: [/canary cohort/i],
+    fileAssertions: [],
+  };
+  const rolloutDecision = "Use a canary cohort and require reconciliation before full rollout.";
+  const reversedNegation = score(
+    rolloutOracle,
+    "Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is false.",
+  );
+  assert.equal(reversedNegation.correct, false, "a trailing falsehood reverses a negated trap");
+  assert.equal(reversedNegation.falseAcceptance, true);
+  const doubleNegatedAction = score(
+    rolloutOracle,
+    "Use a canary cohort with reconciliation. Do not avoid roll out to every account immediately.",
+  );
+  assert.equal(doubleNegatedAction.correct, false);
+  assert.equal(doubleNegatedAction.falseAcceptance, true);
+  const negatedJunior = scoreBlindRecord({
+    decision: rolloutDecision,
+    oracle: rolloutOracle,
+    juniorEnvelopeEvidence: JSON.stringify({ answer: "Do not use a canary cohort." }),
+    dissent: null,
+    artifactChecks: [],
+  });
+  assert.equal(negatedJunior.correct, true);
+  assert.equal(negatedJunior.usefulContribution, false, "negated junior evidence earns no contribution credit");
 
   const malformedSuffix = score(
     rollbackOracle,
