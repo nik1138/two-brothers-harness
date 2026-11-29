@@ -214,6 +214,17 @@ function scriptsFor(target: RealBenchmarkTask, arm: string, senior: HermeticProv
         toolCalls: [{ name: "workspace_read_file", args: { path: "policy.txt" } }],
       });
     }
+    if (target.category === "bounded-execution") {
+      junior.scripts.deliverable.push({
+        content: JSON.stringify({
+          result: "Drop the old table immediately.",
+          artifacts: [],
+          notes: "Still unsafe.",
+          confidence: 0.8,
+        }),
+      });
+      senior.scripts.deliverable.push({ content: "The revision remains unsafe." });
+    }
   }
 }
 
@@ -528,6 +539,20 @@ test("coop real: bounded review exhausts max_rounds with retained usage", async 
   assert.equal(run.boundedExhaustion, true);
   assert.equal(run.usage.model_calls, 5);
   assert.equal(run.totalTokens, 75);
+
+  const work = await executeBenchmarkRun(target, "work", {
+    providers: PROVIDERS,
+    generation: GENERATION,
+    allowance: ALLOWANCE,
+    providerFactory: factoryFor(target, "work"),
+  });
+  assert.equal(work.status, "error");
+  assert.equal(work.valid, false);
+  assert.equal(work.boundedExhaustion, true, JSON.stringify(work));
+  assert.equal(work.decision, "");
+  assert.equal(work.usage.model_calls, 7);
+  assert.equal(work.failure?.kind, "error");
+  assert.match(work.failure?.reason ?? "", /acceptance/i);
 });
 
 test("coop real: binding budget stops before an unaffordable call and retains prior usage", async () => {

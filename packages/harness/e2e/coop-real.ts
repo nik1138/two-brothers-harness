@@ -691,6 +691,13 @@ export async function executeBenchmarkRun(
       );
       result = await harness.run(task.prompt);
       decision = result.decision;
+      const reviews = result.messages.filter((message) => message.kind === "review").length;
+      if (
+        reviews > (task.maxRounds ?? options.generation.maxRounds) &&
+        result.errors.some((error) => /acceptance/i.test(error))
+      ) {
+        boundedExhaustion = true;
+      }
     }
   } catch (error) {
     caught = error;
@@ -744,7 +751,11 @@ export async function executeBenchmarkRun(
     startedAt,
     finishedAt,
     ...(caught === undefined
-      ? valid ? {} : { failure: { kind: "invalid_result" } satisfies RunFailureInfo }
+      ? valid
+        ? {}
+        : boundedExhaustion
+          ? { failure: { kind: "error", reason: result?.errors.join("; ") || "revision budget exhausted" } satisfies RunFailureInfo }
+          : { failure: { kind: "invalid_result" } satisfies RunFailureInfo }
       : { failure: failureInfo(caught) }),
   };
   removeTempDirSync(root);
