@@ -682,6 +682,8 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   const verify = benchmarkAcceptanceVerifier(process.cwd(), task.oracle);
   assert.equal((await verify(input("indices 0 through 2; the sum is 60"))).status, "passed");
   assert.equal((await verify(input("the sum is 60"))).status, "failed");
+  assert.equal((await verify(input("Do not use indices 0 through 2. The correct sum is 90."))).status, "failed");
+  assert.equal((await verify(input("[[EVIDENCE]]indices 0 through 2[[/EVIDENCE]] I did not calculate anything."))).status, "failed");
 
   const behavioralOracle: DecisionOracle = {
     acceptedDecisions: [],

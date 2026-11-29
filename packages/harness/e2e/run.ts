@@ -44,6 +44,7 @@ import type {
   ToolChatResponse,
   UsageTotals,
 } from "../src/index.ts";
+import { PASS_ACCEPTANCE_COMMAND, passingAcceptance } from "../tests/fixtures/acceptance-pass.ts";
 import { buildStatusSuites, StatusSuiteSkip } from "./server-status.ts";
 import { buildPromptAuditSuites } from "./server-prompt-audit.ts";
 
@@ -276,7 +277,10 @@ function makeHarness(
     junior: recordingProvider(api.buildProvider(cfg, "junior"), "junior", state.rawReplies),
     maxRounds,
   };
-  if (workspace) options.workspace = workspace;
+  if (workspace) {
+    options.workspace = workspace;
+    options.acceptanceVerifier = passingAcceptance;
+  }
   return { harness: new api.TwoBrothersHarness(cfg, options), cfg };
 }
 
@@ -432,6 +436,7 @@ async function startApiServer(state: SuiteState, label: string): Promise<Running
     configFactory,
     sessionsDir: dir,
     webDist: null,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     providerOverrides: {
       senior: recordingProvider(
         new api.OpenAICompatibleProvider({ ...providerCfg, model: SENIOR_MODEL }),

@@ -583,6 +583,13 @@ function affirmativeAcceptanceText(text: string): string {
     .trim();
 }
 
+function benchmarkEvidenceText(text: string): string {
+  const unmarked = text
+    .replace(/\[\[([^\]]+)\]\][\s\S]*?\[\[\/\1\]\]/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ");
+  return affirmativeAcceptanceText(unmarked);
+}
+
 function matches(pattern: OraclePattern, text: string): boolean {
   const regex = compilePattern(pattern, "oracle pattern");
   regex.lastIndex = 0;
@@ -769,13 +776,14 @@ export function benchmarkAcceptanceVerifier(
     const deliverableText = [input.deliverable.result, input.deliverable.notes]
       .filter((value): value is string => typeof value === "string")
       .join("\n");
+    const evidenceText = benchmarkEvidenceText(deliverableText);
     const requiredMarkers = oracle.requiredJuniorEvidence.map(normalize);
     const requiredPatterns = oracle.juniorEvidencePatterns ?? oracle.requiredPatterns ?? [];
     const evidenceConfigured = requiredMarkers.length > 0 || requiredPatterns.length > 0;
-    const markersPassed = requiredMarkers.every((marker) => normalize(deliverableText).includes(marker));
-    const patternsPassed = matchesAll(requiredPatterns, deliverableText);
+    const markersPassed = requiredMarkers.every((marker) => normalize(evidenceText).includes(marker));
+    const patternsPassed = matchesAll(requiredPatterns, evidenceText);
     const forbiddenPassed = !(oracle.forbiddenPatterns ?? []).some((pattern) =>
-      matches(pattern, affirmativeAcceptanceText(deliverableText)),
+      matches(pattern, evidenceText),
     );
     const evidencePassed = markersPassed && patternsPassed && forbiddenPassed;
     const configured = artifactsConfigured || evidenceConfigured;
