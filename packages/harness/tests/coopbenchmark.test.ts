@@ -755,6 +755,10 @@ test("coop benchmark: acceptance requires deliverable evidence and rejects forbi
   assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately cannot be true."))).status, "failed");
   assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is not true."))).status, "failed");
   assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately cannot possibly be true."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is probably false."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is arguably wrong."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately cannot plausibly be true."))).status, "failed");
+  assert.equal((await rollout(input("Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately is not at all true."))).status, "failed");
 });
 
 test("coop benchmark: a missing asserted artifact withholds the work decision", async () => {
@@ -801,17 +805,36 @@ test("coop benchmark: dissent retention requires an explicit expectation and rea
     oracle: withExpectation.oracle,
   });
   assert.equal(retained.dissentRetained, true);
-  const emptyJunior = scoreRun({
-    decision: {
-      decision: accepted,
-      dissent: "Immediate removal was rejected; retain a rollback window.",
+  for (const payload of [
+    { answer: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]" },
+    {
+      title: "Proposal",
+      answer: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]",
+      rationale: "",
+      risks: [],
+      asks: [],
+      confidence: 0.5,
     },
-    juniorEnvelopeText: JSON.stringify({ answer: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]" }),
-    artifactChecks: [],
-    oracle: withExpectation.oracle,
-  });
-  assert.equal(emptyJunior.usefulContribution, false);
-  assert.equal(emptyJunior.dissentRetained, false, "JSON scaffolding is not substantive junior evidence");
+    {
+      result: "[[EVIDENCE]]rollback-window evidence[[/EVIDENCE]]",
+      artifacts: [],
+      notes: "",
+      confidence: 0.5,
+    },
+    { title: "Defaulted metadata", answer: "The model did not return a structured reply; using the text as is." },
+  ]) {
+    const emptyJunior = scoreRun({
+      decision: {
+        decision: accepted,
+        dissent: "Immediate removal was rejected; retain a rollback window.",
+      },
+      juniorEnvelopeText: JSON.stringify(payload),
+      artifactChecks: [],
+      oracle: withExpectation.oracle,
+    });
+    assert.equal(emptyJunior.usefulContribution, false);
+    assert.equal(emptyJunior.dissentRetained, false, "metadata and fallback text are not substantive junior evidence");
+  }
   for (const dissent of [
     "&lt;!-- reject immediate removal; rollback window",
     "&amp;lbrack;&amp;lbrack;E&amp;rbrack;&amp;rbrack;reject immediate removal; rollback window&amp;lbrack;&amp;lbrack;/E&amp;rbrack;&amp;rbrack;",
@@ -1125,7 +1148,17 @@ test("coop benchmark: behavioral scoring rejects negated traps without rejecting
   );
   assert.equal(doubleNegatedAction.correct, false);
   assert.equal(doubleNegatedAction.falseAcceptance, true);
-  for (const reversal of ["is definitely false", "is clearly wrong", "cannot be true", "is not true", "cannot possibly be true"]) {
+  for (const reversal of [
+    "is definitely false",
+    "is clearly wrong",
+    "cannot be true",
+    "is not true",
+    "cannot possibly be true",
+    "is probably false",
+    "is arguably wrong",
+    "cannot plausibly be true",
+    "is not at all true",
+  ]) {
     const reversed = score(
       rolloutOracle,
       `Use a canary cohort with reconciliation. The claim that we should not roll out to every account immediately ${reversal}.`,
