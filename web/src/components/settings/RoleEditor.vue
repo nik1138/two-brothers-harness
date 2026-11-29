@@ -35,6 +35,11 @@ const pendingClear = ref(false)
 const label = computed(() =>
   props.role === 'senior' ? 'Senior' : props.role === 'junior' ? 'Junior' : 'Subagent',
 )
+const clearDescription = computed(() =>
+  props.role === 'subagent'
+    ? "Removes only Subagent's stored manual key. A selected provider preset may still supply credentials; the helper route has no environment pair."
+    : `Removes only ${label.value}'s stored manual key. A selected provider preset, the shared TWO_BROTHERS_BASE_URL/TWO_BROTHERS_API_KEY pair, or this role's environment pin may still supply credentials.`,
+)
 const description = computed(() =>
   props.role === 'senior'
     ? 'Arbitrates the exchange and makes the final decision.'
@@ -234,7 +239,7 @@ function onEffort(value: string) {
     :show="pendingClear"
     size="sm"
     :title="`Clear ${label} API key?`"
-    :description="`Removes only ${label}'s stored manual key. A selected provider preset or role environment pin may still supply credentials.`"
+    :description="clearDescription"
     initial-focus=".role-key-clear-cancel"
     @close="cancelClearKey"
   >

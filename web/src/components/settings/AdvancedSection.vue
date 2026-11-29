@@ -215,6 +215,7 @@ function onInput(key: CompactionFieldKey, event: Event) {
             :value="props.acceptanceInputs?.command ?? ''"
             :aria-invalid="props.acceptanceErrors.command ? 'true' : undefined"
             :aria-describedby="'acceptance-command-help'"
+            :disabled="props.acceptance.pinned"
             placeholder='["node", "scripts/verify.mjs"]'
             @input="onAcceptanceCommand"
           />
@@ -239,6 +240,7 @@ function onInput(key: CompactionFieldKey, event: Event) {
             :value="props.acceptanceInputs?.timeoutMs ?? ''"
             :aria-invalid="props.acceptanceErrors.timeoutMs ? 'true' : undefined"
             aria-describedby="acceptance-timeout-help"
+            :disabled="props.acceptance.pinned"
             @input="onAcceptanceTimeout"
           />
           <p id="acceptance-timeout-help" class="acceptance-help">
@@ -251,6 +253,7 @@ function onInput(key: CompactionFieldKey, event: Event) {
 
         <n-checkbox
           :checked="props.acceptanceInputs?.required ?? false"
+          :disabled="props.acceptance.pinned"
           @update:checked="emit('update:acceptance-required', $event)"
         >
           Require acceptance for every work run
@@ -260,22 +263,22 @@ function onInput(key: CompactionFieldKey, event: Event) {
           to work runs without a workspace; a missing or non-passing verifier withholds the decision.
         </p>
         <p v-if="acceptanceMissingCommand" class="acceptance-error" role="alert">
-          No verifier command is configured. Required work runs will be unverified and end without a
-          decision.
+          No verifier command is configured for these settings. Required work runs will be
+          unverified and end without a decision.
         </p>
         <p class="acceptance-effective">
           Effective command: <code>{{ effectiveAcceptanceCommandText(props.acceptance) }}</code>
         </p>
         <p v-if="props.acceptance.pinned" class="acceptance-pinned" role="status">
           Pinned by this server process's startup options. The displayed command, timeout and
-          required flag are the effective overlay. Saving can store different values for a future
-          unpinned start, but this process keeps using its overlay.
+          required flag are the effective overlay and are read-only. Remove the startup overlay and
+          restart the server to edit the saved acceptance settings.
         </p>
         <div class="acceptance-actions">
           <n-button
             attr-type="button"
             size="small"
-            :disabled="!acceptanceDirty"
+            :disabled="props.acceptance.pinned || !acceptanceDirty"
             @click="emit('reset-acceptance')"
           >
             Reset to displayed values

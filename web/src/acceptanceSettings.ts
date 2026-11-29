@@ -194,10 +194,10 @@ export function acceptanceFormOf(inputs: AcceptanceInputs): AcceptanceForm {
 }
 
 export function acceptancePatch(
-  state: Pick<AcceptanceState, 'supported'>,
+  state: Pick<AcceptanceState, 'supported' | 'pinned'>,
   form: AcceptanceForm,
 ): AcceptanceSettingsPatch {
-  if (!state.supported) return {}
+  if (!state.supported || state.pinned) return {}
   return {
     acceptance: {
       command: form.command === null ? null : [...form.command],
@@ -216,6 +216,7 @@ export function acceptanceInputsDirty(
   inputs: AcceptanceInputs,
   state: AcceptanceState,
 ): boolean {
+  if (state.pinned) return false
   const form = acceptanceFormOf(inputs)
   if (!form.ok) return true
   return (

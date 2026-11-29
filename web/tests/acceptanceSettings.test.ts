@@ -158,7 +158,7 @@ test('the whole form reports inline errors and blocks invalid saves', () => {
 test('save payload is omitted for old backends and complete otherwise', () => {
   const state = acceptanceSettingsOf({ acceptance: SAVED })
   const form = acceptanceFormOf(inputs({ required: true }))
-  assert.deepEqual(acceptancePatch({ supported: false }, form), {})
+  assert.deepEqual(acceptancePatch({ supported: false, pinned: false }, form), {})
   assert.deepEqual(acceptancePatch(state, form), {
     acceptance: {
       command: SAVED.command,
@@ -170,6 +170,13 @@ test('save payload is omitted for old backends and complete otherwise', () => {
     acceptancePatch(state, acceptanceFormOf(inputs({ command: '' }))).acceptance?.command,
     null,
   )
+})
+
+test('partial edits can never persist an effective startup overlay', () => {
+  const state = acceptanceSettingsOf({ acceptance: { ...SAVED, pinned: true } })
+  const changed = acceptanceFormOf(inputs({ required: true }))
+  assert.equal(acceptanceInputsDirty(inputs({ required: true }), state), false)
+  assert.deepEqual(acceptancePatch(state, changed), {})
 })
 
 test('dirty tracking compares parsed values and treats invalid input as dirty', () => {

@@ -704,6 +704,7 @@ async function save() {
         ? compactionPatch(compaction.value, compactionForm.values)
         : {}),
       ...(acceptance.value !== null &&
+        !acceptance.value.pinned &&
         acceptanceForm !== null &&
         acceptanceInputs.value !== null &&
         acceptanceInputsDirty(acceptanceInputs.value, acceptance.value)

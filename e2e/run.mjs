@@ -7342,6 +7342,20 @@ async function scenarioSettingsAdvanced(runner) {
     assert.equal(pinnedCommand[0], process.execPath, 'the startup verifier executable is effective')
     assert.match(await pane.innerText(), /Pinned by this server process's startup options/)
     assert.equal(await pane.locator('#acceptance-timeout').inputValue(), '30000')
+    assert.equal(await pane.locator('#acceptance-command').isDisabled(), true)
+    assert.equal(await pane.locator('#acceptance-timeout').isDisabled(), true)
+    assert.match(
+      await pane.locator('#advanced-acceptance-heading').locator('..').locator('.n-checkbox').getAttribute('class'),
+      /n-checkbox--disabled/,
+    )
+    assert.equal(
+      await pane.getByRole('button', { name: 'Reset to displayed values' }).isDisabled(),
+      true,
+    )
+    await pane.locator('#acceptance-timeout').evaluate((el) => {
+      el.value = '45000'
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     const labels = (await pane.locator('.compaction-field label').allInnerTexts()).map((text) =>
       text.trim(),
     )
@@ -8234,6 +8248,9 @@ async function scenarioSettingsAcceptance(runner) {
     await commandInput.waitFor({ state: 'visible' })
     assert.equal(await commandInput.inputValue(), '')
     assert.equal(await timeoutInput.inputValue(), '30000')
+    assert.equal(await commandInput.isDisabled(), false)
+    assert.equal(await timeoutInput.isDisabled(), false)
+    assert.doesNotMatch(await requiredInput.getAttribute('class'), /n-checkbox--disabled/)
     assert.equal(await requiredInput.getAttribute('aria-checked'), 'false')
     assert.doesNotMatch(await card.innerText(), /Pinned by this server process/)
 
@@ -8357,6 +8374,11 @@ async function scenarioSettingsKeyClear(runner) {
     await clearButton.click()
     let confirmation = page.getByRole('dialog', { name: 'Clear Senior API key?' })
     await confirmation.waitFor({ state: 'visible' })
+    assert.match(
+      await confirmation.innerText(),
+      /TWO_BROTHERS_BASE_URL\/TWO_BROTHERS_API_KEY/,
+      'clearance copy names the shared environment pair',
+    )
     await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
     await confirmation.waitFor({ state: 'hidden' })
     assert.equal(puts.length, 1, 'cancelling clearance must not send a settings patch')
@@ -8578,6 +8600,11 @@ async function scenarioSettingsProviderSetup(runner) {
     await discDetail.getByRole('button', { name: 'Clear saved key', exact: true }).click()
     const clearDialog = page.getByRole('dialog', { name: 'Clear e2e-disc API key?' })
     await clearDialog.waitFor({ state: 'visible' })
+    assert.match(
+      await clearDialog.innerText(),
+      /Shared or role-specific environment pairs still take precedence/,
+      'provider clearance copy preserves environment precedence',
+    )
     await clearDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await clearDialog.waitFor({ state: 'hidden' })
     assert.equal(

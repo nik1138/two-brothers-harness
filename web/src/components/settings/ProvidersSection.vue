@@ -1755,7 +1755,7 @@ async function submitAdd(): Promise<void> {
       :show="pendingClearKey"
       size="sm"
       :title="`Clear ${openProvider?.name ?? 'provider'} API key?`"
-      description="Removes the stored provider key and its preset environment-key reference. Role-specific environment pins still apply."
+      description="Removes the stored provider key and its preset environment-key reference. Shared or role-specific environment pairs still take precedence for Senior and Junior."
       initial-focus=".provider-key-clear-cancel"
       @close="cancelClearKey"
     >
