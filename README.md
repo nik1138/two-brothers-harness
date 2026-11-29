@@ -175,13 +175,22 @@ Full flags and per-command detail: [docs/cli-reference.md](docs/cli-reference.md
 ## Status
 
 Deterministic harness validation is not real-model benchmark evidence; the
-proposed real-model P0/P1 gate remains pending. The five reviewed hardening
-lanes, fail-safe review, budget CLI flags, benchmark and asymmetric onboarding
-are integrated in `integrate-reviewed-lanes`; the latest full merged package
-gate passes 3003 tests / 2993 pass / 10 skip / 0 fail. Executable acceptance is
-independently accepted at `835dd18` and integrated; the cross-lane focused gate
-passes 165 tests / 162 pass / 3 POSIX skips / 0 fail. Final full-package, browser
-E2E, WSL and independent release-gate reruns remain; see
+real-model marginal-value gate remains pending. Current candidate `58ee51d`
+has the following Windows rerun evidence:
+
+- `npm test` and `npm run test:spawn`: each 3052 total / 3039 pass / 0 fail /
+  13 skip.
+- Package typecheck, build, selftest and dependency checks: PASS.
+- Hermetic CLI E2E: source 19/19 and dist 19/19; loopback fault injection:
+  7/7; hermetic server E2E: source 4/4 and dist 4/4.
+- Independent review: ACCEPT at `cd45492` for normal-exit Windows verifier
+  process-tree cleanup.
+- Companion browser-fixture lane `92e5e0f`: 44 pass / 0 fail / 1 expected real
+  skip; freshness 14/14 and skip registry 6/6.
+
+An integrated browser E2E rerun, WSL, tarball/pack, reference/web/smoke and the
+final independent release matrix have not yet been rerun on a merged candidate;
+this is not a full final gate or publish approval. See
 [Distribution readiness](docs/distribution-readiness.md) for the exact state.
 Contributor gates remain in [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -95,6 +95,23 @@ project guidance — it never overrides the system/operator instructions or
 grants permissions. Set `TWO_BROTHERS_PROJECT_INSTRUCTIONS=off` to disable it.
 See [Workspace instructions](cli-reference.md#workspace-instructions-ts-package).
 
+**Workspace-bound `work` requires executable acceptance.** Configure the
+verifier before starting work through `--accept-command` or
+`TWO_BROTHERS_ACCEPT_COMMAND` on `tui`/`serve`, the persisted `acceptance`
+section through `PUT /api/settings`, or a per-run `acceptance` object on
+`POST /api/runs`. The command is a JSON argv array, not a shell string:
+
+```powershell
+node dist/cli.js tui --workspace ./repo --accept-command '["node","verify.mjs"]'
+```
+
+Every actual deliverable revision must report `passed` before a final decision.
+No verifier means `unverified` with `cause: "not_configured"`: the run fails and
+no final decision is produced. Non-workspace work keeps legacy behavior unless
+a verifier or `--accept-required` is configured; that flag extends the same
+requirement beyond workspace-bound work. See
+[Executable work acceptance](cli-reference.md#executable-work-acceptance-ts-package).
+
 ## 4. A real model
 
 ```powershell

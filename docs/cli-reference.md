@@ -1765,14 +1765,17 @@ junior must touch the workspace.
 
 ## Executable work acceptance (TS package)
 
-An opt-in executable gate checks every actual `work` deliverable revision
-before senior verification/review. The verifier runs exactly once per revision;
-`consult` runs and work runs without a configured gate keep their existing
-behavior. A report has exactly three states: `passed`, `failed`, or
-`unverified`. Only `passed` for the latest revision permits a final decision.
-A non-passed gate forces `revise`; when no revision remains it withholds the
-decision and fails the run. Model review cannot overrule the normalized report
-or forge a passing aggregate.
+Workspace-bound `work` runs require an executable acceptance gate. Every actual
+`work` deliverable revision is checked before senior verification/review, and
+the verifier runs exactly once per revision. With no verifier configured, the
+report is `unverified` with `cause: "not_configured"`; the review is forced to
+`revise`, and the run withholds the final decision and fails when no revision
+remains. Non-workspace `work` runs keep legacy behavior unless a verifier or
+`--accept-required` is configured. A report has exactly three states: `passed`,
+`failed`, or `unverified`. Only `passed` for the latest revision permits a final
+decision. A non-passed gate forces `revise`; when no revision remains it
+withholds the decision and fails the run. Model review cannot overrule the
+normalized report or forge a passing aggregate.
 
 ### Configuration and precedence
 
@@ -1788,8 +1791,9 @@ or forge a passing aggregate.
   values clamp). Timeout terminates the verifier process tree and records
   `unverified` with `cause: "timeout"`; operator cancellation terminates the
   same tree and records `cause: "cancelled"`.
-- `--accept-required` / `TWO_BROTHERS_ACCEPT_REQUIRED`: fail closed when no
-  command is configured. The result is `unverified` with
+- `--accept-required` / `TWO_BROTHERS_ACCEPT_REQUIRED`: extend the executable
+  acceptance requirement beyond workspace-bound `work`, which already requires
+  it. Fail closed when no command is configured: the result is `unverified` with
   `cause: "not_configured"`, not a silent pass. The env spelling accepts
   `true`, `1`, `yes`, or `on` to enable the requirement and `false`, `0`, `no`,
   or `off` as a no-op; the switch only enables the requirement. Empty or
@@ -1862,8 +1866,11 @@ Timeout, abort, spawn/output failure and normal completion share one
 idempotent cleanup path. On POSIX the verifier is detached into its own process
 group: cleanup sends SIGTERM, then SIGKILL after a 500 ms grace. On Windows an
 active tree is terminated with `taskkill /PID <numeric-pid> /T /F` (argv,
-`shell: false`) under a 5 s helper bound. Stdin is destroyed, stdout/stderr
-draining is bounded at 1 s, and all cleanup timers are cleared.
+`shell: false`) under a 5 s helper bound. Windows cleanup also starts when the
+verifier leader exits normally rather than leaving its descendants running;
+a passed report waits for the bounded tree cleanup and stdout/stderr draining
+(1 s bound) to finish before it is returned. Stdin is destroyed and all cleanup
+timers are cleared.
 
 ### Outcomes
 

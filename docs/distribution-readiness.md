@@ -42,30 +42,43 @@ operator-controlled data policy, not automatic injection prevention.
 
 ## Current status
 
-Updated 2026-11-28. The independently reviewed trust-boundary, fail-safe,
-whole-run budget, equal-budget benchmark, asymmetric onboarding and executable
-acceptance work is integrated in the isolated `integrate-reviewed-lanes`
-worktree at final candidate `85a6e2f`. Post-audit remediations include the
-absolute acceptance `taskkill` path (`687eb9d`), integrated threat-model tests
-(`255c05e`, merged at `717c516`), whitespace-only credential-patch handling
-(`e878ac3`, merged at `85a6e2f`), CLI reference corrections (`ce5d1dc`, merged
-as `ec50b112`), and keyless-local onboarding corrections (`b0be162`,
-`a4a8caa`). The integration has no release side effects: nothing is pushed,
-tagged or published.
+Updated 2026-11-29. The current candidate is `58ee51d`, with mandatory
+executable acceptance for workspace-bound work. The follow-up normal-exit
+Windows verifier-tree cleanup change has independent review ACCEPT at
+`cd45492`. The Windows rerun below is a partial candidate gate, not a full
+release gate; the previous `85a6e2f` full-gate evidence is retained as
+historical. There are no release side effects: nothing is pushed, tagged or
+published.
 
 | Priority | Concern | Lane state | Evidence |
 |---|---|---|---|
-| P0 | Shared-context data and tool trust boundaries | integrated; threat-model tests complete | independent review ACCEPT-WITH-NOTES; integrated tests ACCEPT at `255c05e`; final candidate gate below |
-| P0 | Tool mutation authorization (boundary-scoped approvals) | integrated | independent review ACCEPT-WITH-NOTES; final candidate gate below |
+| P0 | Shared-context data and tool trust boundaries | integrated; threat-model tests complete | independent review ACCEPT-WITH-NOTES; integrated tests ACCEPT at `255c05e`; current candidate evidence below |
+| P0 | Tool mutation authorization (boundary-scoped approvals) | integrated | independent review ACCEPT-WITH-NOTES; current candidate evidence below |
 | P1 | Credential origin binding | integrated; blank API-key patches fixed | independent review ACCEPT-WITH-NOTES; whitespace fix ACCEPT at `e878ac3` |
-| P1 | Helper-subagent context preflight | integrated | independent review ACCEPT; final candidate gate below |
-| P1 | Whole-run cross-role budget | integrated | independent review ACCEPT-WITH-NOTES; final candidate gate below |
-| P0 | Fail-safe review and explicit terminal failure | integrated | independent review ACCEPT-WITH-NOTES; final candidate gate below |
-| P0 | Executable acceptance and observable surfaces | integrated; taskkill and docs remediations complete | independent review ACCEPT at `835dd18`; taskkill ACCEPT at `687eb9d`; `clidocs` 10/10 |
-| P0 | Equal-budget blind benchmark harness | integrated; real-model value unproven | independent review ACCEPT at `3385dfa`; fixtures reconciled in `c71cd0e`; final candidate gate below |
+| P1 | Helper-subagent context preflight | integrated | independent review ACCEPT; current candidate evidence below |
+| P1 | Whole-run cross-role budget | integrated | independent review ACCEPT-WITH-NOTES; current candidate evidence below |
+| P0 | Fail-safe review and explicit terminal failure | integrated | independent review ACCEPT-WITH-NOTES; current candidate evidence below |
+| P0 | Executable acceptance and observable surfaces | integrated; mandatory for workspace work; normal-exit cleanup accepted | independent review ACCEPT at `835dd18`; taskkill ACCEPT at `687eb9d`; normal-exit cleanup ACCEPT at `cd45492`; current candidate evidence below |
+| P0 | Equal-budget blind benchmark harness | integrated; real-model value unproven | independent review ACCEPT at `3385dfa`; fixtures reconciled in `c71cd0e`; current candidate evidence below |
 | P1 | Reproducible asymmetric onboarding | integrated; credential-clearance docs corrected | independent review ACCEPT at `850a3a0`; docs ACCEPT at `b0be162` and `a4a8caa`; `clidocs` 10/10 |
 
-**Final candidate gate (`85a6e2f`):**
+**Current candidate Windows rerun (`58ee51d`; partial gate):**
+
+- Package `npm test`: 3052 total / 3039 pass / 0 fail / 13 skip;
+  `npm run test:spawn`: 3052 total / 3039 pass / 0 fail / 13 skip.
+- Package typecheck, build, selftest and dependency checks: PASS.
+- Hermetic CLI E2E: source 19/19 and dist 19/19. Loopback fault injection:
+  7/7. Hermetic server E2E: source 4/4 and dist 4/4.
+- Independent review: ACCEPT at `cd45492` for normal-exit Windows verifier
+  process-tree cleanup.
+- Companion browser-fixture lane `92e5e0f`: 44 pass / 0 fail / 1 expected real
+  skip; freshness 14/14 and skip registry 6/6.
+
+An integrated browser E2E rerun, WSL, tarball/pack, reference/web/smoke and the
+final independent release matrix have not yet been rerun on a merged candidate.
+This partial evidence is not a full final gate or publish approval.
+
+**Historical full candidate gate (`85a6e2f`; prior evidence):**
 
 - Windows package `npm test`: 3046 total / 3033 pass / 0 fail / 13 skip;
   `npm run test:spawn`: 3046 total / 3033 pass / 0 fail / 13 skip.
@@ -81,24 +94,27 @@ tagged or published.
   POSIX process-cleanup cases (26 total / 25 pass / 0 fail / 1 Windows-only
   skip).
 
-The main Windows run used Node `v24.22.1`; the independent CLI lane reported
-`v24.13.0`. WSL used the installed `Ubuntu-24.04` distro with Node `v24.16.0`
-because no distro named `Ubuntu` is installed. Its pre-existing
-`package-lock.json` peer-field drift remained unchanged with SHA-256
+For the historical `85a6e2f` full gate, the main Windows run used Node
+`v24.22.1`; the independent CLI lane reported `v24.13.0`. WSL used the installed
+`Ubuntu-24.04` distro with Node `v24.16.0` because no distro named `Ubuntu` is
+installed. Its pre-existing `package-lock.json` peer-field drift remained
+unchanged with SHA-256
 `9b21b279ddd4606246aae74defb359806d54b6b3d2a263c061c4a0b3b7e51c53`.
 `attw` warned only about ignored Node 10/CJS profiles; ESM and bundler profiles
 passed. The web build emitted a non-fatal chunk-size warning.
 
-All post-audit code remediations are included in this candidate. The CLI
-reference corrections `ce5d1dc` were independently accepted with `clidocs`
-10/10 and merged as `ec50b112`. These results establish executable safety and
-benchmark infrastructure, not real-model marginal cooperation value or publish
-approval. No publish-readiness claim is made.
+The `85a6e2f` historical gate included all post-audit code remediations known at
+that point. The CLI reference corrections `ce5d1dc` were independently accepted
+with `clidocs` 10/10 and merged as `ec50b112`. Those historical results establish
+executable safety and benchmark infrastructure, not real-model marginal
+cooperation value or publish approval. The current `58ee51d` candidate still
+needs the unrun gates listed above; no publish-readiness claim is made.
 
 **Still open.** (1) *Marginal cooperation value is not yet demonstrated on
-real models.* LM Studio was reachable at `127.0.0.1:1234/v1/models` on
-2026-11-28 with only `lfm3-1.7b`; Ollama at `127.0.0.1:11434/v1/models` was
-down. A fresh six-arm `off-by-one` smoke used a 2048 output cap, 200 000 token /
+real models.* A 2026-11-29 probe again found only `lfm3-1.7b` at
+`127.0.0.1:1234/v1/models`; Ollama at `127.0.0.1:11434/v1/models` was down and
+no supported provider API-key environment variables were configured. A fresh
+six-arm `off-by-one` smoke used a 2048 output cap, 200 000 token /
 4 000 000 000 nano-USD equal allowance and distinct role prices (senior
 3 000/15 000, junior 100/400): 6 runs, 1 valid and correct (`auto`, realized as
 `solo`), 5 errors, 0 cooperative runs, 0 false accepts, 20 junior calls, 1
@@ -243,21 +259,29 @@ review output is forced to `revise`, and terminal reject or max-rounds revise
 fails explicitly without a forced decision. Executable acceptance is committed
 as `fc53a65` with argv-only execution, CLI/env configuration, persisted and
 per-run server settings, run-record/SSE/sidecar observability, and failed-run
-status. Executable acceptance is independently accepted at `835dd18` and
-integrated: argv-only execution, a 1 MiB stdin bound, fail-closed CLI/env
-configuration, bounded process-tree cleanup, exactly-once verification,
-decision withholding, and CLI/API/settings/run-record/SSE/session observability
-all carry focused tests. The absolute Windows cleanup executable is resolved
-from a trusted system path rather than PATH or the current directory. Dedicated
-web settings controls remain follow-up work; the core fail-safe/executable P0
-is implemented and included in the final candidate gate recorded above.
+status. It is independently accepted at `835dd18` and integrated with a 1 MiB
+stdin bound, fail-closed CLI/env configuration, bounded process-tree cleanup,
+exactly-once verification, decision withholding, and
+CLI/API/settings/run-record/SSE/session observability. The absolute Windows
+cleanup executable is resolved from a trusted system path rather than PATH or
+the current directory. Workspace-bound `work` now always requires the gate: a
+missing verifier reports `unverified` with `cause: "not_configured"`, forces
+`revise`, fails the run and withholds the final decision. Non-workspace work
+keeps legacy behavior unless a verifier or `--accept-required` is configured.
+Windows tree cleanup also runs after the verifier leader exits normally, and a
+passed report waits for bounded cleanup; independent review is ACCEPT at
+`cd45492`. Candidate `58ee51d` has the partial Windows rerun recorded above,
+not a full final release gate. Dedicated web settings controls remain
+follow-up work.
 
 **Done when:** malformed, missing, or degraded review output cannot silently
-become acceptance; a work-mode acceptance is tied to executable verification
-of the claimed artifact; failed verification forces revision or an explicit
-failure; a terminal reject or max-rounds revise ends in explicit failure rather
-than a forced decision; and tests cover bad advice, forged evidence, malformed
-payloads, provider failures, and tool failures.
+become acceptance; every workspace-bound work-mode acceptance is tied to
+executable verification of the claimed artifact; missing or failed verification
+forces revision or an explicit failure; a passed report is not returned before
+bounded process-tree cleanup finishes; a terminal reject or max-rounds revise
+ends in explicit failure rather than a forced decision; and tests cover bad
+advice, forged evidence, malformed payloads, provider failures, and tool
+failures.
 
 **Why:** a cooperative system can amplify a bad proposal when agreement is
 mistaken for verification. The senior must be able to reject, and the run must
@@ -318,9 +342,10 @@ accepted at `850a3a0`, including the shared-context data boundary, safe
 reference corrections (`ce5d1dc`, `clidocs` 10/10) and keyless-local onboarding
 corrections (`b0be162`, `a4a8caa`) are independently accepted. Cross-origin
 credential borrowing is refused, explicit clearance is documented, and a
-whitespace-only API-key patch preserves the saved key. The final candidate gate
-is recorded above. Dedicated web clear-key controls remain follow-up work; no
-wider release or publish-readiness claim is made.
+whitespace-only API-key patch preserves the saved key. The current `58ee51d`
+partial Windows rerun and the historical `85a6e2f` full gate are recorded above;
+the final independent release rerun remains. Dedicated web clear-key controls
+remain follow-up work; no wider release or publish-readiness claim is made.
 
 **Done when:** a clean install can configure a frontier senior and a
 small/local/task-adapted junior without editing internals; the quickstart
