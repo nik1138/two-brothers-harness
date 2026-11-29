@@ -175,24 +175,25 @@ Full flags and per-command detail: [docs/cli-reference.md](docs/cli-reference.md
 ## Status
 
 Deterministic harness validation is not real-model benchmark evidence; the
-real-model marginal-value gate remains pending. Current candidate `58ee51d`
-has the following Windows rerun evidence:
+real-model marginal-value gate remains pending. The engineering hardening and
+integrated offline/release gates are complete at validation candidate `1dd28f4`:
 
+- Windows release rehearsal: 7/7 steps, clean before and after.
 - `npm test` and `npm run test:spawn`: each 3052 total / 3039 pass / 0 fail /
-  13 skip.
-- Package typecheck, build, selftest and dependency checks: PASS.
-- Hermetic CLI E2E: source 19/19 and dist 19/19; loopback fault injection:
-  7/7; hermetic server E2E: source 4/4 and dist 4/4.
-- Independent review: ACCEPT at `cd45492` for normal-exit Windows verifier
-  process-tree cleanup.
-- Companion browser-fixture lane `92e5e0f`: 44 pass / 0 fail / 1 expected real
-  skip; freshness 14/14 and skip registry 6/6.
+  13 skip; typecheck, build, selftest and dependency checks passed.
+- Hermetic CLI E2E: source 19/19 and dist 19/19; loopback fault injection: 7/7;
+  hermetic server E2E: 4/4.
+- Independent browser gate: freshness 14/14, skip registry 6/6, browser matrix
+  44 pass / 0 fail / 1 expected real-model skip.
+- WSL Ubuntu-24.04 on Node 22 and 24: each 3052 package tests / 3048 pass /
+  0 fail / 4 Windows-only skips; reference tests 35/35 on each.
+- Tarball smoke: 7/7; publint and attw packaging checks passed.
 
-An integrated browser E2E rerun, WSL, tarball/pack, reference/web/smoke and the
-final independent release matrix have not yet been rerun on a merged candidate;
-this is not a full final gate or publish approval. See
-[Distribution readiness](docs/distribution-readiness.md) for the exact state.
-Contributor gates remain in [CONTRIBUTING.md](CONTRIBUTING.md).
+All gate worktrees remained clean. These results establish executable safety and
+benchmark infrastructure, not real-model marginal cooperation value or publish
+approval. See [Distribution readiness](docs/distribution-readiness.md) for the
+exact evidence and residual gaps. Contributor gates remain in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository layout
 

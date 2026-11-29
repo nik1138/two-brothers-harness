@@ -42,13 +42,13 @@ operator-controlled data policy, not automatic injection prevention.
 
 ## Current status
 
-Updated 2026-11-29. The current candidate is `58ee51d`, with mandatory
-executable acceptance for workspace-bound work. The follow-up normal-exit
-Windows verifier-tree cleanup change has independent review ACCEPT at
-`cd45492`. The Windows rerun below is a partial candidate gate, not a full
-release gate; the previous `85a6e2f` full-gate evidence is retained as
-historical. There are no release side effects: nothing is pushed, tagged or
-published.
+Updated 2026-11-29. The current validation candidate is `1dd28f4`, with mandatory
+executable acceptance for workspace-bound work. All planned engineering,
+offline and independent release gates below passed on that SHA; the previous
+`85a6e2f` full-gate evidence is retained as historical. The engineering portion
+of the pre-distribution program is complete. The overall objective remains open
+at P0 because real-model marginal cooperation value is still unproven. There
+are no release side effects: nothing is pushed, tagged or published.
 
 | Priority | Concern | Lane state | Evidence |
 |---|---|---|---|
@@ -62,21 +62,52 @@ published.
 | P0 | Equal-budget blind benchmark harness | integrated; real-model value unproven | independent review ACCEPT at `3385dfa`; fixtures reconciled in `c71cd0e`; current candidate evidence below |
 | P1 | Reproducible asymmetric onboarding | integrated; credential-clearance docs corrected | independent review ACCEPT at `850a3a0`; docs ACCEPT at `b0be162` and `a4a8caa`; `clidocs` 10/10 |
 
-**Current candidate Windows rerun (`58ee51d`; partial gate):**
+### Program closure audit
 
-- Package `npm test`: 3052 total / 3039 pass / 0 fail / 13 skip;
-  `npm run test:spawn`: 3052 total / 3039 pass / 0 fail / 13 skip.
-- Package typecheck, build, selftest and dependency checks: PASS.
-- Hermetic CLI E2E: source 19/19 and dist 19/19. Loopback fault injection:
-  7/7. Hermetic server E2E: source 4/4 and dist 4/4.
-- Independent review: ACCEPT at `cd45492` for normal-exit Windows verifier
-  process-tree cleanup.
-- Companion browser-fixture lane `92e5e0f`: 44 pass / 0 fail / 1 expected real
-  skip; freshness 14/14 and skip registry 6/6.
+- **Complete — safety and executability:** fail-safe review, mandatory
+  workspace-work acceptance, whole-run cross-role budgets, shared-context and
+  tool trust boundaries, and reproducible asymmetric onboarding.
+- **Complete — evidence infrastructure:** the six-arm equal-budget blind
+  benchmark, real-model runner, non-vacuous scoring and focused regression/E2E
+  gates are integrated.
+- **Complete — delivery discipline:** changes landed in isolated reviewed lanes;
+  the merged candidate passed the full package and independent release matrix;
+  `main` was not changed and no release side effects were taken.
+- **Open — empirical value:** repeated capable real-model
+  frontier-plus-small/local/task-adapted evaluations are still required. The
+  current environment cannot run them.
+- **Deferred — architectural refactoring:** no architectural refactor is
+  justified by the current integration and real-model evidence.
 
-An integrated browser E2E rerun, WSL, tarball/pack, reference/web/smoke and the
-final independent release matrix have not yet been rerun on a merged candidate.
-This partial evidence is not a full final gate or publish approval.
+**Final candidate gate (`1dd28f4`):**
+
+- Windows release rehearsal: 7/7 steps passed in 603.9 s; the detached worktree
+  was clean before and after.
+- Package `npm test` and `npm run test:spawn`: each 3052 total / 3039 pass /
+  0 fail / 13 skip. Typecheck, build, package selftest and pinned/runtime
+  dependency checks passed.
+- Offline smoke: PASS — hermetic CLI E2E 19/19, loopback fault injection 7/7,
+  hermetic server E2E 4/4, reference selftest passed, web tests 780/780 and web
+  build passed.
+- Independent CLI/tarball lane: CLI source 19/19 and dist 19/19; tarball smoke
+  7/7; publint `All good!`; attw ESM/bundler profiles passed with only ignored
+  CJS/Node 10 profile warnings.
+- Independent browser lane: freshness 14/14, skip registry 6/6, browser matrix
+  44 pass / 0 fail / 1 expected real-model skip (64 pass / 0 fail / 1 skip in
+  aggregate). The Windows rehearsal independently passed the same 44-scenario
+  matrix.
+- WSL Ubuntu-24.04 on Node `v22.23.5` and `v24.16.0`: each passed typecheck,
+  package `npm test` (3052 total / 3048 pass / 0 fail / 4 Windows-only skips),
+  focused acceptance (29 total / 27 pass / 0 fail / 2 Windows-only skips),
+  reference selftest and reference tests (35/35). Both root lockfiles retained
+  SHA-256 `c6c5473ed65622fb23dc1f29168d109832cdac6b5adad90eea00936df354bbac`.
+
+The main Windows gates used Node `v24.13.0` and npm `11.21.2`; the independent
+browser lane used Playwright `1.64.1` with headless Edge `158.0.4370.45`. The
+Windows web build required the documented worktree-local `TEMP`/`TMP` workaround
+for an ambient esbuild `Access is denied`; no source or lockfile change remained.
+All planned offline and integration gates passed. This is not real-model
+marginal-value evidence or publish approval.
 
 **Historical full candidate gate (`85a6e2f`; prior evidence):**
 
@@ -105,10 +136,9 @@ passed. The web build emitted a non-fatal chunk-size warning.
 
 The `85a6e2f` historical gate included all post-audit code remediations known at
 that point. The CLI reference corrections `ce5d1dc` were independently accepted
-with `clidocs` 10/10 and merged as `ec50b112`. Those historical results establish
-executable safety and benchmark infrastructure, not real-model marginal
-cooperation value or publish approval. The current `58ee51d` candidate still
-needs the unrun gates listed above; no publish-readiness claim is made.
+with `clidocs` 10/10 and merged as `ec50b112`. Those historical results are
+superseded for current code by the `1dd28f4` gate above; neither gate establishes
+real-model marginal cooperation value or publish approval.
 
 **Still open.** (1) *Marginal cooperation value is not yet demonstrated on
 real models.* A 2026-11-29 probe again found only `lfm3-1.7b` at
@@ -144,14 +174,14 @@ larger local model. No capable endpoint or API-key environment variables are
 currently available. Across the recorded runs there are zero valid cooperative
 runs; valid solo results do not establish cooperation, so marginal cooperation
 value remains unproven.
-**Other residual gaps.** The evidence-backed architectural refactor remains
-deferred until integration and real-model evidence justify one. Dedicated web
-acceptance settings controls and a visible clear-key control in web Settings or
-the current TUI `/provider` form remain follow-up work; the supported CLI, env,
-API and TUI save-layer clearance paths are documented. Cross-origin credential
-borrowing remains refused, same-origin inheritance remains allowed, and a
-keyless role on a different origin requires explicit clearance when the other
-role has a key. A blank API-key field means unchanged, not clearance.
+**Other residual gaps.** No architectural refactor was implemented because the
+integration and real-model evidence did not justify one. Dedicated web acceptance
+settings controls and a visible clear-key control in web Settings or the current
+TUI `/provider` form remain follow-up work; the supported CLI, env, API and TUI
+save-layer clearance paths are documented. Cross-origin credential borrowing
+remains refused, same-origin inheritance remains allowed, and a keyless role on
+a different origin requires explicit clearance when the other role has a key.
+A blank API-key field means unchanged, not clearance.
 
 ## Proposed benchmark gate
 
@@ -270,9 +300,9 @@ missing verifier reports `unverified` with `cause: "not_configured"`, forces
 keeps legacy behavior unless a verifier or `--accept-required` is configured.
 Windows tree cleanup also runs after the verifier leader exits normally, and a
 passed report waits for bounded cleanup; independent review is ACCEPT at
-`cd45492`. Candidate `58ee51d` has the partial Windows rerun recorded above,
-not a full final release gate. Dedicated web settings controls remain
-follow-up work.
+`cd45492`. The hermetic browser acceptance fixture is integrated at `92e5e0f`,
+and candidate `1dd28f4` passed the full final gate recorded above. Dedicated
+web settings controls remain follow-up work.
 
 **Done when:** malformed, missing, or degraded review output cannot silently
 become acceptance; every workspace-bound work-mode acceptance is tied to
@@ -342,10 +372,10 @@ accepted at `850a3a0`, including the shared-context data boundary, safe
 reference corrections (`ce5d1dc`, `clidocs` 10/10) and keyless-local onboarding
 corrections (`b0be162`, `a4a8caa`) are independently accepted. Cross-origin
 credential borrowing is refused, explicit clearance is documented, and a
-whitespace-only API-key patch preserves the saved key. The current `58ee51d`
-partial Windows rerun and the historical `85a6e2f` full gate are recorded above;
-the final independent release rerun remains. Dedicated web clear-key controls
-remain follow-up work; no wider release or publish-readiness claim is made.
+whitespace-only API-key patch preserves the saved key. Candidate `1dd28f4`
+passed the full Windows, browser, CLI/tarball/pack and WSL matrix recorded above;
+the `85a6e2f` gate remains historical. Dedicated web clear-key controls remain
+follow-up work; no wider release or publish-readiness claim is made.
 
 **Done when:** a clean install can configure a frontier senior and a
 small/local/task-adapted junior without editing internals; the quickstart
