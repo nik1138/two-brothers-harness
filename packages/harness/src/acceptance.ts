@@ -623,6 +623,7 @@ export function createCommandAcceptanceVerifier(
       let drainTimer: NodeJS.Timeout | undefined;
       let taskkillTimer: NodeJS.Timeout | undefined;
       let taskkillStarted = false;
+      let windowsCleanupPromise: Promise<void> | undefined;
 
       const signalProcessGroup = (signal: NodeJS.Signals): boolean => {
         if (child?.pid === undefined) return false;
@@ -645,42 +646,52 @@ export function createCommandAcceptanceVerifier(
       const killDirectChild = (signal: NodeJS.Signals): void => {
         if (child?.exitCode === null && child.signalCode === null) child.kill(signal);
       };
-      const terminateWindowsTree = (): void => {
+      const terminateWindowsTree = (): Promise<void> | undefined => {
         const pid = child?.pid;
         if (pid === undefined || taskkillStarted) return;
         taskkillStarted = true;
-        let killer: ChildProcess | undefined;
         let fallbackTried = false;
         const fallback = (): void => {
           if (fallbackTried) return;
           fallbackTried = true;
           killDirectChild("SIGKILL");
         };
-        try {
-          const { file, args } = acceptanceTaskkillCommand(pid);
-          killer = spawn(file, args, {
-            shell: false,
-            windowsHide: true,
-            stdio: "ignore",
+        return new Promise<void>((resolve) => {
+          let killer: ChildProcess | undefined;
+          let finished = false;
+          const finish = (): void => {
+            if (finished) return;
+            finished = true;
+            if (taskkillTimer !== undefined) clearTimeout(taskkillTimer);
+            taskkillTimer = undefined;
+            resolve();
+          };
+          try {
+            const { file, args } = acceptanceTaskkillCommand(pid);
+            killer = spawn(file, args, {
+              shell: false,
+              windowsHide: true,
+              stdio: "ignore",
+            });
+          } catch {
+            fallback();
+            finish();
+            return;
+          }
+          taskkillTimer = setTimeout(() => {
+            taskkillTimer = undefined;
+            killer?.kill();
+            fallback();
+            finish();
+          }, ACCEPTANCE_TASKKILL_TIMEOUT_MS);
+          killer.once("error", () => {
+            fallback();
+            finish();
           });
-        } catch {
-          fallback();
-          return;
-        }
-        taskkillTimer = setTimeout(() => {
-          taskkillTimer = undefined;
-          killer?.kill();
-          fallback();
-        }, ACCEPTANCE_TASKKILL_TIMEOUT_MS);
-        killer.once("error", () => {
-          if (taskkillTimer !== undefined) clearTimeout(taskkillTimer);
-          taskkillTimer = undefined;
-          fallback();
-        });
-        killer.once("close", (code) => {
-          if (taskkillTimer !== undefined) clearTimeout(taskkillTimer);
-          taskkillTimer = undefined;
-          if (code !== 0) fallback();
+          killer.once("close", (code) => {
+            if (code !== 0) fallback();
+            finish();
+          });
         });
       };
       const cleanup = (): void => {
@@ -694,7 +705,7 @@ export function createCommandAcceptanceVerifier(
           return;
         }
         if (process.platform === "win32") {
-          if (child.exitCode === null && child.signalCode === null) terminateWindowsTree();
+          windowsCleanupPromise = terminateWindowsTree();
         } else {
           if (!signalProcessGroup("SIGTERM")) killDirectChild("SIGTERM");
           killGraceTimer = setTimeout(() => {
@@ -763,7 +774,7 @@ export function createCommandAcceptanceVerifier(
       // The leader exiting does not prove its descendants exited. Start cleanup
       // on exit, then keep draining stdout/stderr until close or the hard bound.
       child.on("exit", () => cleanup());
-      child.on("close", (code, signal) => {
+      child.on("close", async (code, signal) => {
         cleanup();
         if (drainTimer !== undefined) clearTimeout(drainTimer);
         drainTimer = undefined;
@@ -775,6 +786,8 @@ export function createCommandAcceptanceVerifier(
           clearTimeout(killGraceTimer);
           killGraceTimer = undefined;
         }
+        if (settled) return;
+        if (windowsCleanupPromise !== undefined) await windowsCleanupPromise;
         if (settled) return;
         settled = true;
         if (code !== 0) {

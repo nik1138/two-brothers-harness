@@ -843,6 +843,9 @@ async function exerciseProcessTreeCleanup(mode: "timeout" | "abort" | "normal"):
     const execution = await pending;
     if (mode === "normal") {
       assert.equal(execution.report.status, "passed");
+      if (process.platform === "win32") {
+        assert.equal(verifierPidRunning(pids.descendant), false, "passed acceptance must not leave a live descendant");
+      }
     } else {
       assert.equal(execution.report.status, "unverified");
       assert.equal(execution.report.cause, mode === "timeout" ? "timeout" : "cancelled");
@@ -892,11 +895,13 @@ for (const mode of ["timeout", "abort", "normal"] as const) {
   );
 }
 
-test(
-  "Windows command acceptance abort terminates the verifier process tree with taskkill",
-  { skip: process.platform === "win32" ? false : "Windows taskkill regression", timeout: 20_000 },
-  async () => exerciseProcessTreeCleanup("abort"),
-);
+for (const mode of ["abort", "normal"] as const) {
+  test(
+    `Windows command acceptance ${mode} terminates the verifier process tree with taskkill`,
+    { skip: process.platform === "win32" ? false : "Windows taskkill regression", timeout: 20_000 },
+    async () => exerciseProcessTreeCleanup(mode),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // bounded persistence + legacy compatibility
