@@ -319,6 +319,17 @@ export const mcpServers = {
   `junior` scopes, so namespacing (`mcp__<server>__<tool>`), the 20 KiB
   result clip and the per-call timeout apply unchanged. A missing configured
   file warns and keeps the plugin-contributed servers.
+- **Default role asymmetry.** Plugin tools are `shared` by default (an
+  `add_tool` call with no `scope`; see [Scopes](#scopes-shared-by-default-per-tool-opt-in)),
+  but a plugin-contributed MCP server defaults to `role: "junior"` when `role`
+  is omitted (applied in `packages/harness/src/mcp.ts` `loadMcpTools` as
+  `spec.role ?? "junior"`; `packages/harness/src/plugins.ts` `add_mcp_server`
+  validates and stores the declaration). MCP servers are role-scoped
+  declarations, so the conservative default keeps a contributed server off the
+  Senior unless the author opts in. To make a contributed server visible to both
+  roles, set `role: "shared"`; to restrict it to the Senior, set
+  `role: "senior"`. The `role` field accepts `shared`, `senior`, or `junior`;
+  there is no separate opt-up mechanism beyond setting `role`.
 
 ## Per-plugin options
 

@@ -2138,3 +2138,19 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   Tests: `tests/runbudget.test.ts`, `tests/budgetsurfaces.test.ts`,
   `tests/cliwiring.test.ts`, `tests/clidocs.test.ts`, `tests/adapters.test.ts`
   (per-attempt settlement), `tests/streamingtokens.test.ts`.
+
+## Decisions recorded 2026-12-01
+
+- **B11 preset seed windows — leave as-is.** The pinned "seeds never invent a
+  window" choice stays; adding windows needs sourced per-model numbers.
+- **C2 CLI writer lock — keep the documented advisory contract.** CLI writes
+  are not refused while a live writer owns the store; the docs remain the
+  contract; revisit only if the contract changes.
+- **C4 mouse-wheel scrolling — deferred** for this release; an SGR
+  mouse-tracking slice needs an enter/leave restoration proof.
+- **A3 workspace enforcement — keep the web client as the only enforcement
+  point for now.** The 43-file `.tmp/workspace-enforcement-wip.patch` is not
+  resumed; direct API and CLI/TUI runs may still omit a workspace.
+- **B7 — the plugin MCP default-role asymmetry is documented** (see
+  [Plugin system — Contributed MCP servers](plugins.md#contributed-mcp-servers)),
+  not changed; a v2 change would be a deliberate break.
