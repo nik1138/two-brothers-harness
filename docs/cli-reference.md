@@ -564,9 +564,10 @@ context, and the server applies the same rules to `POST /api/runs` /
   `MENTION_MAX_FILE_CHARS` per file with a truncation marker, at most
   `MENTION_MAX_FILES` (5), total attached content ≤
   `MENTION_MAX_TOTAL_CHARS` (100 000) chars). Requires `workspace_id`;
-  absolute paths, `..` escapes, sensitive files, binaries and missing files
-  are a 400. Web root-level files serialize as `@./README.md` so they stay
-  unambiguous.
+  absolute paths, `..` escapes, sensitive files, missing files, and
+  binary or otherwise non-UTF-8 text files are a 400 (refused with a clear
+  detail instead of injecting garbled bytes). Web root-level files serialize
+  as `@./README.md` so they stay unambiguous.
 
 Mention tokens stay in the task text (traceability); the attached blocks are
 separate `message` envelopes persisted in the session JSONL before the task.

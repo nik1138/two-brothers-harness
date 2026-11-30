@@ -630,13 +630,12 @@ test("file mention: an over-long file is attached truncated with the standard ma
   }
 });
 
-test("file mention errors: workspace requirement, missing/sensitive/absolute/traversal/binary", async () => {
+test("file mention errors: workspace requirement, missing/sensitive/absolute/traversal", async () => {
   const server = await startServer();
   try {
     const ws = await registerWorkspace(server);
     writeWorkspaceFile(server, "docs/note.md", "# Note\nhello");
     writeWorkspaceFile(server, "secrets/.env", "TOKEN=secret");
-    writeWorkspaceFile(server, "assets/blob.bin", Buffer.from([0x61, 0x00, 0x62]));
 
     expectDetail(
       await post<{ detail?: string }>(server.base, "/api/runs", { task: "Read @docs/note.md" }),
@@ -684,15 +683,68 @@ test("file mention errors: workspace requirement, missing/sensitive/absolute/tra
       400,
       'cannot attach file "@../outside.txt": path escapes the workspace: ../outside.txt',
     );
-    expectDetail(
-      await post<{ detail?: string }>(server.base, "/api/runs", {
-        task: "Read @assets/blob.bin",
-        workspace_id: ws.id,
-      }),
-      400,
-      'cannot attach file "@assets/blob.bin": not a text file',
-    );
     await assertNothingCreated(server);
+  } finally {
+    await server.close();
+  }
+});
+
+test("file mention: binary/non-UTF-8 files are refused with a clear detail and no garbled block", async () => {
+  const server = await startServer();
+  try {
+    const ws = await registerWorkspace(server);
+    writeWorkspaceFile(server, "docs/note.md", "# Note\nhello");
+    // NUL-containing bytes (defense-in-depth case).
+    writeWorkspaceFile(server, "assets/blob.bin", Buffer.from([0x61, 0x00, 0x62]));
+    // UTF-16LE BOM + text: not safe UTF-8 text.
+    writeWorkspaceFile(
+      server,
+      "assets/utf16le.txt",
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("hello", "utf16le")]),
+    );
+    // Invalid UTF-8 bytes with no NUL.
+    writeWorkspaceFile(server, "assets/invalid.bin", Buffer.from([0xc3, 0x28, 0x80, 0xff]));
+
+    const cases: Array<[string, string]> = [
+      [
+        "@assets/blob.bin",
+        'cannot attach file "@assets/blob.bin": @file mentions only attach UTF-8 text files; assets/blob.bin is binary',
+      ],
+      [
+        "@assets/utf16le.txt",
+        'cannot attach file "@assets/utf16le.txt": @file mentions only attach UTF-8 text files; assets/utf16le.txt is binary',
+      ],
+      [
+        "@assets/invalid.bin",
+        'cannot attach file "@assets/invalid.bin": @file mentions only attach UTF-8 text files; assets/invalid.bin is binary',
+      ],
+    ];
+    for (const [mention, detail] of cases) {
+      const res = await post<{ detail?: string }>(server.base, "/api/runs", {
+        task: `Read ${mention}`,
+        workspace_id: ws.id,
+      });
+      expectDetail(res, 400, detail);
+    }
+    await assertNothingCreated(server);
+
+    // Control: a normal UTF-8 text file still attaches byte-identically.
+    const run = await runToEnd(server, {
+      task: "Read @docs/note.md",
+      workspace_id: ws.id,
+    });
+    assert.equal(run.record.status, "completed");
+    const events = readSession(server, run.session);
+    assert.equal(taskText(events[0] ?? ""), '<file path="docs/note.md">\n# Note\nhello\n</file>');
+    const detail = await get<Record<string, any>>(
+      server.base,
+      `/api/sessions/${encodeURIComponent(run.session)}`,
+    );
+    assert.equal(detail.status, 200);
+    const transcriptText = JSON.stringify(detail.body);
+    for (const bad of ["assets/blob.bin", "assets/utf16le.txt", "assets/invalid.bin"]) {
+      assert.equal(transcriptText.includes(bad), false, `garbled/binary path leaked: ${bad}`);
+    }
   } finally {
     await server.close();
   }
