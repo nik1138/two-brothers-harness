@@ -413,6 +413,7 @@ import { mcpStatusFromToolSet, type McpStatusSnapshot } from "./mcpstatus.ts";
 import type { Toast, ToastLevel } from "./view/toast.ts";
 import {
   latestTranscriptScroll,
+  homeTranscriptScroll,
   scrollToBlock,
   scrollTranscript,
   type TranscriptScroll,
@@ -5816,6 +5817,21 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         return true;
       case "panel":
         toggleSidePanel();
+        return true;
+      case "transcript-home":
+        // Transcript-only navigation: do not steal Home/End from text editing.
+        // Overlay/find/mention/approval are already guarded above; an empty
+        // composer has no cursor movement to preserve.
+        if (editor.text !== "") return false;
+        scroll = homeTranscriptScroll(
+          model,
+          replayedReasoning.length > 0 ? replayedReasoning : undefined,
+        );
+        return true;
+      case "transcript-end":
+        // Transcript-only navigation: do not steal Home/End from text editing.
+        if (editor.text !== "") return false;
+        scroll = latestTranscriptScroll();
         return true;
       case "cancel":
       case "exit":

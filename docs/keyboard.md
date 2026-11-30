@@ -480,6 +480,7 @@ a turn/compaction runs or an overlay, find bar or approval owns the keyboard.
 | Keys | Action |
 |---|---|
 | `PgUp` / `PgDn` | Page the transcript without moving the composer cursor. A window parked above the newest content marks its lowest blank or continuation gutter row `⋯ n more` (the visual rows below that marked row); scrolling back to the newest row clears the mark. |
+| `Home` / `End` | Jump the transcript to the top / latest position. While the composer has text, or while a picker, find bar, dialog or approval overlay owns input, Home/End keep their existing behavior. |
 | (streaming) | A live `THINKING` block (dim, bounded to the last six content rows with a `… +N lines` marker) appears above the streaming response while the provider emits reasoning; it clears when the reply/envelope arrives. Reasoning is live-only and never persisted. |
 | `Ctrl+F` | Find in the transcript: an inline bar above the status rows. Typing filters live (case-insensitive literal text), `Enter`/`Down` jumps to the next match and `Shift+Enter`/`Up` to the previous one (both wrap); the bar shows `current/total`, marks the active match and scrolls its block into view. `Esc` closes it and restores the composer draft and scroll position exactly. `/find [query]` opens it with a query already typed. |
 | `Ctrl+T` | Expand or collapse the most recent tool result: collapsed shows the first six result rows after width-aware wrapping plus a `… +N more lines` marker (N counts hidden visual rows), expanded shows the whole result. The model always keeps the full text. |
