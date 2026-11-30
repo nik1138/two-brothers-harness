@@ -83,7 +83,7 @@ import {
   steerAvailability,
   steerFailureNotice,
   steerTextError,
-  terminalSteeringDropNotice,
+  steeringDropNotice as steeringDropNoticeForRun,
 } from './steering'
 import {
   operatorTurnIndexes,
@@ -903,11 +903,9 @@ const activity = computed(() => {
 const runError = computed(() =>
   selected.value ? (runErrorBySession.value[selected.value] ?? null) : null,
 )
-/** One terminal notice from the newest run record; live/replay events cannot duplicate it. */
+/** One notice from the newest run record: "so far" while non-terminal, final when terminal. */
 const steeringDropNotice = computed(() =>
-  terminalSteeringDropNotice({
-    live: activeRun.value !== null,
-    queued: queueView.value.current !== null,
+  steeringDropNoticeForRun({
     lastRun: selectedLastRun.value,
   }),
 )
