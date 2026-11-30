@@ -141,13 +141,16 @@ export function runFinishedAtMs(run: Pick<RunRecord, 'finished'> | null | undefi
   return finished * 1000
 }
 
-/** Identity, response order and terminal status retained for projections. */
+/** Identity, response order and observed status retained for projections. */
 export interface RunRecordOrder {
   run_id: string
   created: number
   finished: number
   request: number
-  /** Terminal status of the record that wrote this entry. */
+  /**
+   * The status the record was observed with — `running`/`queued` as well as a
+   * terminal one; the equal-stamp ordering rule cares whether it is terminal.
+   */
   status: RunStatus
 }
 
@@ -170,9 +173,9 @@ export function runRecordOrder(
  * one-second resolution, so records from the same newest-first snapshot keep the
  * first run on an equal stamp instead of letting an older sibling replace it.
  *
- * Same-run rules: an EARLIER-issued reply may still deliver a strictly newer
- * state of the SAME run (a newest-first snapshot can cache the run while it is
- * still running; the finished record arrives on a read issued before it). An
+ * Same-run rules: an EARLIER-issued reply may still deliver a newer state of
+ * the SAME run (a newest-first snapshot can cache the run while it is still
+ * running; the finished record arrives on a read issued before it). An
  * equal-stamp same-run update is accepted only when it is the terminal
  * transition — a backend second can hold both the running and the finished
  * record of one run, and a later running snapshot must never regress a
@@ -188,7 +191,11 @@ export function shouldRecordRun(
   const stamp = next.finished || next.created || 0
   const prevStamp = prev.finished || prev.created || 0
   if (request < prev.request) {
-    if (prev.run_id !== next.run_id || stamp <= prevStamp) return false
+    // An earlier-issued reply may not swap runs or deliver an older state of
+    // the same run. A same-run equal stamp is the legitimate running ->
+    // terminal transition inside one backend second, so the status-aware rule
+    // below (not this request-order guard) decides it.
+    if (prev.run_id !== next.run_id || stamp < prevStamp) return false
   }
   if (stamp < prevStamp) return false
   if (stamp === prevStamp) {
@@ -200,7 +207,6 @@ export function shouldRecordRun(
 
 /** Newest known run record of one session (sidebar status + drop notice source). */
 export interface LastRunInfo extends RunRecordOrder {
-  status: RunStatus
   error?: string
   /** Additive auto-mode routing fields (absent on non-auto runs/old backends). */
   route?: 'solo' | 'consult' | 'work'
@@ -496,6 +502,12 @@ export class RunRecordLedger {
 
   private markDeleted(session: string, extraRunIds?: Iterable<string>): void {
     const incarnation = this.incarnationOf(session) + 1
+    // Re-insert the incarnation too (delete-then-set, exactly like the
+    // tombstone and cutoff below): a delete -> recreate -> delete-again name
+    // must move to the back of the eviction order, or its incarnation entry is
+    // evicted while the freshly re-inserted tombstone/cutoff survive — which
+    // would disarm the stale-record filter once the tombstone ages out.
+    this.incarnations.delete(session)
     this.incarnations.set(session, incarnation)
     // re-insert so Map order stays "least recently deleted first" for eviction
     this.tombstones.delete(session)
@@ -739,19 +751,22 @@ export class RunRecordLedger {
     const issued = this.issued.get(session)
     if (issued !== undefined && token < issued) {
       // An older-issued reply may only UPDATE the run the session already
-      // shows, and only with a strictly newer state of it: a newest-first
-      // snapshot can cache the run while it is still running, and the
-      // finished record (authoritative usage/cost/identity and the terminal
-      // fields) arrives on a read issued before that snapshot. Anything
-      // else stays refused: a different run, any tie, and in particular an
-      // EMPTY cache — `supersedeRun` clears it, so a pre-submission reply
-      // for the previous run must not repopulate it. The per-cache
-      // `shouldRecordRun` ordering still decides each write below.
+      // shows, and only with a state at least as new as the projected one: a
+      // newest-first snapshot can cache the run while it is still running, and
+      // the finished record (authoritative usage/cost/identity and the terminal
+      // fields) arrives on a read issued before that snapshot — often created
+      // and finished within the SAME backend second, so an equal stamp must
+      // reach the status-aware ordering below. Strictly older stamps, a
+      // different run and an EMPTY cache stay refused (`supersedeRun` clears
+      // the cache, so a pre-submission reply for the previous run must not
+      // repopulate it). The per-cache `shouldRecordRun` rule then decides each
+      // write: it takes running -> terminal on an equal stamp and refuses
+      // terminal -> running.
       const prev = this.lastRunCache[session]
       if (prev === undefined || prev.run_id !== runId) return 'stale-order'
       const stamp = run.finished || run.created || 0
       const prevStamp = prev.finished || prev.created || 0
-      if (stamp <= prevStamp) return 'stale-order'
+      if (stamp < prevStamp) return 'stale-order'
     }
     return 'ok'
   }
@@ -783,23 +798,29 @@ export class RunRecordLedger {
 
   /** Hard caps, applied oldest-first (Map iteration order is insertion order). */
   private evictBounded(): void {
+    // The tombstone layer may release a name before its cutoff (an existence
+    // proof clears the tombstone but keeps filtering that incarnation's
+    // records), so it is bounded on its own.
     while (this.tombstones.size > this.maxTombstones) {
       const oldest = this.tombstones.keys().next()
       if (oldest.done === true) break
       this.tombstones.delete(oldest.value)
     }
+    // A cutoff and its incarnation are one eviction unit: while any cutoff
+    // exists its incarnation entry must too, or the stale-record filter
+    // (`cutoff.incarnation !== incarnationOf(name)`) skips silently and
+    // imports a dead incarnation's run. Evicting them together (plus the
+    // tombstone, if still present) releases the name's WHOLE deletion layer at
+    // once — the "deleted" refusal, the stale-record filter and the scoped-read
+    // incarnation check — and only for the oldest names past the cap, i.e.
+    // exactly when the bound releases that state; the name then reads as a
+    // normal session again. Tombstone keys are a subsequence of the cutoffs in
+    // insertion order, so the layers cannot desync here.
     while (this.cutoffs.size > this.maxTombstones) {
       const oldest = this.cutoffs.keys().next()
       if (oldest.done === true) break
       this.cutoffs.delete(oldest.value)
-    }
-    // Incarnation counters only exist for deleted/recreated names (live names
-    // read as 0); the tombstone/cutoff state carries the same incarnation, so
-    // evicting the oldest entry past the cap only weakens the scoped-read
-    // staleness check for names the tombstone layer has already released.
-    while (this.incarnations.size > this.maxTombstones) {
-      const oldest = this.incarnations.keys().next()
-      if (oldest.done === true) break
+      this.tombstones.delete(oldest.value)
       this.incarnations.delete(oldest.value)
     }
   }

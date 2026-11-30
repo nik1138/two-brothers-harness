@@ -2,10 +2,12 @@
 //   node --import ./tests/register-ts.mjs tests/sessionStatus.test.ts
 // The derivation is pure; the lastSeen persistence takes an injected
 // Storage-like backend. The deletion/recreation races drive the REAL poll
-// helpers (`pollSessionList`, `pollRunSnapshot`) over inline delayed
-// fetchers through the ledger, and assert the resulting shell projections
-// (caches, dropped-steering notice, live runs, undo target) — never
-// internal counters.
+// helpers (`pollSessionList`, `pollRunSnapshot`) through the ledger with
+// immediate (non-delayed) fetchers and assert the resulting shell projections
+// (caches, dropped-steering notice, live runs, undo target). The cap/bound
+// tests deliberately read the ledger's public count getters (`pendingReadCount`,
+// `tombstoneCount`, `capturedWorkspaceCount`, `incarnationOf`) — those are part
+// of the module's API, not internals.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -13,8 +15,6 @@ import { test } from 'node:test'
 import {
   MAX_CAPTURED_WORKSPACES,
   MAX_LAST_SEEN,
-  MAX_PENDING_RUN_READS,
-  MAX_SESSION_TOMBSTONES,
   RUN_READ_TIMEOUT_MS,
   RunRecordLedger,
   SESSION_SEEN_STORAGE_KEY,
@@ -172,8 +172,18 @@ test('read: no runs, or malformed run input, yields the inert state', () => {
 })
 
 test('run ordering: delayed equal-second siblings cannot restore an older notice', () => {
-  const older = { run_id: 'run-a', created: FINISHED_SEC, finished: FINISHED_SEC }
-  const newer = { run_id: 'run-b', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const older = {
+    run_id: 'run-a',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    status: 'completed' as const,
+  }
+  const newer = {
+    run_id: 'run-b',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    status: 'completed' as const,
+  }
   const prev = runRecordOrder(newer, 2)
   assert.equal(shouldRecordRun(prev, older, 1), false, 'an older request is ignored')
   assert.equal(shouldRecordRun(prev, older, 2), false, 'the first run in one snapshot wins the tie')
@@ -196,8 +206,18 @@ test('run ordering: delayed equal-second siblings cannot restore an older notice
 })
 
 test('completed cache: a newer non-authoritative equal-stamp predecessor cannot replace it', () => {
-  const predecessor = { run_id: 'run-predecessor', created: FINISHED_SEC, finished: FINISHED_SEC }
-  const newest = { run_id: 'run-newest', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const predecessor = {
+    run_id: 'run-predecessor',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    status: 'completed' as const,
+  }
+  const newest = {
+    run_id: 'run-newest',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    status: 'completed' as const,
+  }
   const prev = runRecordOrder(newest, 2)
   assert.equal(
     shouldRecordRun(prev, predecessor, 3),
@@ -212,8 +232,18 @@ test('completed cache: a newer non-authoritative equal-stamp predecessor cannot 
 })
 
 test('completed cache: a local terminal read wins an equal-second predecessor tie', () => {
-  const predecessor = { run_id: 'run-predecessor', created: FINISHED_SEC, finished: FINISHED_SEC }
-  const localCompletion = { run_id: 'run-local', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const predecessor = {
+    run_id: 'run-predecessor',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    status: 'completed' as const,
+  }
+  const localCompletion = {
+    run_id: 'run-local',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    status: 'cancelled' as const,
+  }
   const prev = runRecordOrder(predecessor, 2)
   assert.equal(
     shouldRecordRun(prev, localCompletion, 3),
@@ -526,6 +556,69 @@ test('run-record requests: a late terminal record reaches the shell after a newe
   ledger.finishRunRead(terminalRead)
 })
 
+test('run-record requests: an earlier-issued equal-stamp terminal record still lands after a newer snapshot', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  // The terminal read is issued first; a newest-first snapshot issued later
+  // caches the same run while it is still running.
+  const terminalRead = ledger.beginRunRead('s')
+  const snapToken = ledger.beginGlobalRunRead()
+  const running = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'running',
+    created: FINISHED_SEC,
+    finished: 0,
+  })
+  assert.equal(ledger.acceptSnapshot([running], snapToken)?.accepted.length, 1)
+  ledger.finishRunRead(snapToken)
+
+  // Both records share one backend second. The earlier-issued reply carries the
+  // finished record with the authoritative usage/cost fields — the gate must let
+  // it through so the shell's finalize path (the only source of `rec.cost` and
+  // record usage) runs, and the cache must keep the terminal record.
+  const done = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+    cost: { currency: 'USD', total: 0.25, model: 'mock' },
+  })
+  const accepted = ledger.acceptRun(done, terminalRead)
+  assert.equal(accepted.accepted, true, 'the equal-stamp terminal tie passes the gate')
+  assert.equal(accepted.recordedLast, true, 'the terminal record finalizes the newest-run cache')
+  assert.equal(accepted.recordedCompleted, true, 'the completed/undo target is recorded too')
+  assert.equal(ledger.lastRuns.s.status, 'completed')
+  assert.equal(ledger.lastRuns.s.finished, FINISHED_SEC)
+  assert.equal(ledger.completedRuns.s?.run_id, 'run-1')
+
+  // The inverse stays refused on the same earlier-issued path: a running tie may
+  // not regress the terminal projection (`shouldRecordRun` refuses the write).
+  const regressed = ledger.acceptRun(running, terminalRead)
+  assert.equal(regressed.recordedLast, false, 'a running tie never overwrites the terminal projection')
+  assert.equal(regressed.recordedCompleted, false)
+  assert.equal(ledger.lastRuns.s.status, 'completed')
+
+  // A different run on an equal stamp is a cross-run swap, not a same-run tie.
+  const swapped = ledger.acceptRun(
+    runRecord({ run_id: 'run-2', session: 's', created: FINISHED_SEC, finished: FINISHED_SEC }),
+    terminalRead,
+  )
+  assert.equal(swapped.accepted, false)
+  assert.equal(swapped.reason, 'stale-order', 'an earlier-issued cross-run tie stays refused')
+
+  // Nor can a later-issued running snapshot (equal stamp) regress it.
+  const laterSnapshot = ledger.beginRunRead('s')
+  const laterRunning = ledger.acceptRun(running, laterSnapshot)
+  assert.equal(laterRunning.recordedLast, false)
+  assert.equal(ledger.lastRuns.s.status, 'completed')
+  ledger.finishRunRead(laterSnapshot)
+  ledger.finishRunRead(terminalRead)
+})
+
 test('run-record requests: an older-issued reply still cannot displace a newer record', () => {
   const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
   const listToken = ledger.beginSessionList()
@@ -583,6 +676,16 @@ test('run ordering: an equal-stamp running snapshot never regresses a terminal r
     shouldRecordRun(runRecordOrder(done, 5), runningAgain, 9),
     false,
     'a later running snapshot must not regress the terminal state of the same run',
+  )
+  assert.equal(
+    shouldRecordRun(runRecordOrder(done, 5), runningAgain, 3),
+    false,
+    'an earlier-issued running tie is refused by the same status-aware rule',
+  )
+  assert.equal(
+    shouldRecordRun(runRecordOrder(runningAgain, 5), done, 3),
+    true,
+    'an earlier-issued running -> terminal tie inside one backend second is accepted',
   )
   assert.equal(
     shouldRecordRun(runRecordOrder(runningAgain, 5), done, 9),
@@ -671,6 +774,68 @@ test('bounds: incarnations are capped like tombstones', () => {
     0,
     'the oldest incarnation entry was evicted with its tombstone layer',
   )
+})
+
+test('run-record requests: a re-deleted incarnation stays armed with its cutoff after eviction', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS, maxTombstones: 2 })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['x']), true)
+
+  // Pin the tombstones so they cannot age out before the acceptance below: a
+  // tombstone is releasable as soon as no older read is in flight.
+  const pinned = ledger.beginGlobalRunRead()
+
+  // delete -> recreate -> delete again. The second tombstone/cutoff layer is
+  // re-inserted, so the incarnation entry must move with it; three names past
+  // `maxTombstones: 2` then force the oldest layer out.
+  ledger.deleteSession('x')
+  ledger.proveSession('x') // recreate
+  ledger.deleteSession('y')
+  ledger.deleteSession('x') // delete again
+  ledger.deleteSession('z')
+  assert.equal(ledger.tombstoneCount, 2)
+  assert.equal(
+    ledger.incarnationOf('x'),
+    2,
+    'the incarnation entry survives while the fresh tombstone/cutoff exist',
+  )
+  assert.equal(ledger.incarnationOf('y'), 0, 'the oldest layer is released whole')
+
+  const deadRun = runRecord({
+    run_id: 'run-dead',
+    session: 'x',
+    status: 'running',
+    created: FINISHED_SEC - 5,
+    finished: 0,
+  })
+
+  // While the fresh tombstone exists, the dead incarnation's record is refused.
+  const whileDeleted = ledger.beginRunRead('x')
+  assert.equal(ledger.acceptRun(deadRun, whileDeleted).reason, 'deleted')
+  ledger.finishRunRead(whileDeleted)
+
+  // The tombstone ages out once no older read can still deliver pre-delete
+  // replies, but the cutoff must keep filtering the dead incarnation's run.
+  ledger.finishRunRead(pinned)
+  ledger.proveSession('x') // recreate again: the tombstone clears, the cutoff stays
+  const armed = ledger.beginRunRead('x')
+  const stale = ledger.acceptRun(deadRun, armed)
+  assert.equal(stale.accepted, false, 'the stale-record filter stays armed after the tombstone ages out')
+  assert.equal(stale.reason, 'stale-record')
+  assert.equal(ledger.lastRuns.x, undefined)
+  ledger.finishRunRead(armed)
+
+  // Only when the bound releases the name's cutoff+incarnation entries may the
+  // filter release; from then on the name reads as a normal session again.
+  ledger.deleteSession('w')
+  ledger.deleteSession('v')
+  assert.equal(ledger.incarnationOf('x'), 0)
+  const released = ledger.beginRunRead('x')
+  const accepted = ledger.acceptRun(deadRun, released)
+  assert.equal(accepted.accepted, true)
+  assert.equal(accepted.recordedLast, true)
+  assert.equal(ledger.lastRuns.x?.run_id, 'run-dead')
+  ledger.finishRunRead(released)
 })
 
 test('helpers: finishedAtMs and isRunUnread agree with the derivation', () => {

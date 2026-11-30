@@ -2060,6 +2060,10 @@ function reconcileDroppedStream(runId: string) {
       } else if (accepted.accepted) {
         finalizeRun(runId, rec.status, rec.error ?? null)
       }
+      // A terminal record the ledger gate rejected is intentionally left alone:
+      // no finalize and no reconnect timer. The 5 s run-record poll recovers the
+      // run once a record of the current incarnation arrives; finalizing from a
+      // dead incarnation's record would resurrect a deleted session's state.
     })
     .catch(() => {
       if (activeRun.value?.run_id !== runId) return
