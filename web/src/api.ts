@@ -249,14 +249,19 @@ export async function forkSession(
  * last `turns` operator tasks and everything after them from the JSONL. The
  * backend validates the depth (1..100), refuses while the session has an
  * active run, and returns the applied cut with an honest clamp reason.
+ *
+ * `revision` is the opaque token from the exact session-detail snapshot that
+ * produced the preview. Omitting it preserves the legacy tokenless API body;
+ * the web confirmation deliberately fails closed instead of omitting it.
  */
 export async function rewindSession(
   name: string,
   turns: number,
+  revision?: string,
 ): Promise<SessionRewindResult> {
   return request<SessionRewindResult>(
     `/api/sessions/${encodeURIComponent(name)}/rewind`,
-    json('POST', { turns }),
+    json('POST', revision === undefined ? { turns } : { turns, expected_revision: revision }),
   )
 }
 

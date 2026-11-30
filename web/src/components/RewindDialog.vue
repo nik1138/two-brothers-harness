@@ -13,16 +13,18 @@
 import { computed, ref } from 'vue'
 import { NButton } from 'naive-ui'
 import { ApiError, rewindSession } from '../api'
-import { rewindConfirmation, rewindFailureNotice } from '../sessionRewind'
-import type { RewindPreview } from '../sessionRewind'
+import {
+  rewindConfirmation,
+  rewindFailureNotice,
+  rewindRevisionBlockReason,
+} from '../sessionRewind'
+import type { RewindConfirmationTarget } from '../sessionRewind'
 import type { SessionRewindResult } from '../types'
 import AppDialog from './AppDialog.vue'
 
 const props = defineProps<{
-  /** Canonical session file name the rewrite targets. */
-  session: string
-  /** The pre-request preview the operator is confirming. */
-  preview: RewindPreview
+  /** Frozen session/revision/preview coordinates captured when this opened. */
+  target: RewindConfirmationTarget
 }>()
 
 const emit = defineEmits<{
@@ -36,8 +38,10 @@ const emit = defineEmits<{
 const busy = ref(false)
 const serverError = ref<string | null>(null)
 
-const body = computed(() => rewindConfirmation(props.preview))
-const taskQuote = computed(() => props.preview.taskText.trim())
+const body = computed(() => rewindConfirmation(props.target.preview))
+const taskQuote = computed(() => props.target.preview.taskText.trim())
+const revisionBlockReason = computed(() => rewindRevisionBlockReason(props.target.revision))
+const confirmDisabled = computed(() => busy.value || revisionBlockReason.value !== null)
 
 function errText(e: unknown): string {
   return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
@@ -49,11 +53,13 @@ function requestClose(): void {
 }
 
 async function submit(): Promise<void> {
-  if (busy.value) return
+  if (busy.value || revisionBlockReason.value !== null) return
+  const { session, revision, preview } = props.target
+  if (revision === null) return
   serverError.value = null
   busy.value = true
   try {
-    const result = await rewindSession(props.session, props.preview.turns)
+    const result = await rewindSession(session, preview.turns, revision)
     emit('rewound', result)
   } catch (e) {
     const message = rewindFailureNotice({
@@ -73,7 +79,7 @@ async function submit(): Promise<void> {
     :show="true"
     size="sm"
     title="Rewind conversation to here?"
-    :description="`Session ${session}`"
+    :description="`Session ${target.session}`"
     :persistent="busy"
     initial-focus=".rewind-cancel"
     @close="requestClose"
@@ -83,6 +89,7 @@ async function submit(): Promise<void> {
       <p v-if="taskQuote" class="rewind-selected">
         Selected task: <q>{{ taskQuote }}</q>
       </p>
+      <p v-if="revisionBlockReason" class="rewind-error" role="alert">{{ revisionBlockReason }}</p>
       <p v-if="serverError" class="rewind-error" role="alert">{{ serverError }}</p>
     </div>
 
@@ -95,6 +102,7 @@ async function submit(): Promise<void> {
         type="error"
         class="rewind-confirm"
         :loading="busy"
+        :disabled="confirmDisabled"
         @click="submit"
       >
         {{ busy ? 'Rewinding…' : 'Rewind and delete' }}

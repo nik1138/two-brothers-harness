@@ -28,7 +28,7 @@ import { test } from "node:test";
 
 import { COMPACTION_SUMMARY_PREFIX } from "../src/compaction.ts";
 import { SessionStore } from "../src/session.ts";
-import { createServer, type ServerHandle } from "../src/server.ts";
+import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -42,10 +42,10 @@ interface RunningServer {
   close(): Promise<void>;
 }
 
-async function startServer(): Promise<RunningServer> {
+async function startServer(extraOptions: ServerOptions = {}): Promise<RunningServer> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-srv-sessionapi-"));
   const sessionsDir = path.join(root, "sessions");
-  const handle = createServer({ webDist: null, sessionsDir });
+  const handle = createServer({ webDist: null, sessionsDir, ...extraOptions });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
   return {
@@ -148,6 +148,36 @@ function writeRuntimeSidecar(sessionsDir: string, name: string, line: string): s
 
 function sha256(file: string): string {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+/** Independent pin of the opaque name + exact-byte revision contract. */
+function revisionFor(name: string, bytes: Buffer | string): string {
+  const hash = createHash("sha256");
+  hash.update("two-brothers-session-revision-v1\0", "utf-8");
+  hash.update(name, "utf-8");
+  hash.update("\0", "utf-8");
+  hash.update(bytes);
+  return `rev1:${hash.digest("hex")}`;
+}
+
+function directorySessionPaths(sessionsDir: string, name: string): { file: string; sidecar: string } {
+  const dir = path.join(sessionsDir, "_global", name.replace(/\.jsonl$/, ""));
+  return { file: path.join(dir, "session.jsonl"), sidecar: path.join(dir, "events.jsonl") };
+}
+
+function writeDirectorySession(
+  sessionsDir: string,
+  name: string,
+  events: Array<Record<string, unknown>>,
+): string {
+  fs.writeFileSync(
+    path.join(sessionsDir, ".layout.json"),
+    JSON.stringify({ version: 1, layout: "dirs" }),
+    "utf-8",
+  );
+  const paths = directorySessionPaths(sessionsDir, name);
+  writeSession(path.dirname(paths.file), "session.jsonl", events);
+  return paths.file;
 }
 
 function seqsOf(file: string): number[] {
@@ -520,6 +550,11 @@ test("a torn final line stays listed/detail-readable; rewind refuses 422", async
       (detail.body.events as Array<Record<string, unknown>>).map((event) => event.seq),
       [1, 2],
     );
+    assert.equal(
+      detail.body.revision,
+      revisionFor("torn.jsonl", beforeBytes),
+      "the revision hashes the exact full buffer, including the tolerated torn fragment",
+    );
 
     // Read-only routes never rewrite the torn file.
     assert.deepEqual(fs.readFileSync(file), beforeBytes);
@@ -539,6 +574,327 @@ test("a torn final line stays listed/detail-readable; rewind refuses 422", async
 // ---------------------------------------------------------------------------
 // rewind
 // ---------------------------------------------------------------------------
+
+test("GET session detail: revision binds the name and exact bytes, not coarse stat identity", async () => {
+  const srv = await startServer();
+  try {
+    const name = "revision.jsonl";
+    const file = writeSession(srv.sessionsDir, name, [
+      ...turn(1, "first task"),
+      ...turn(3, "second task"),
+    ]);
+    const initialBytes = fs.readFileSync(file);
+    const first = await request<Record<string, unknown>>(srv.base, `/api/sessions/${name}`);
+    assert.equal(first.status, 200, first.text);
+    assert.equal(first.body.revision, revisionFor(name, initialBytes));
+    assert.match(String(first.body.revision), /^rev1:[0-9a-f]{64}$/);
+
+    // An append changes the token even after restoring the original timestamps.
+    const stat = fs.statSync(file);
+    fs.appendFileSync(
+      file,
+      JSON.stringify(envelope(5, "user", "senior", "message", { text: "late task" })) + "\n",
+      "utf-8",
+    );
+    fs.utimesSync(file, stat.atime, stat.mtime);
+    const appendedBytes = fs.readFileSync(file);
+    const appended = await request<Record<string, unknown>>(srv.base, `/api/sessions/${name}`);
+    assert.equal(appended.status, 200, appended.text);
+    assert.equal(appended.body.revision, revisionFor(name, appendedBytes));
+    assert.notEqual(appended.body.revision, first.body.revision);
+
+    // A same-size in-place rewrite also changes the exact-byte token while the
+    // size and restored mtime stay identical (the Windows coarse-stat hazard).
+    const currentText = appendedBytes.toString("utf-8");
+    const rewrittenText = currentText.replace("second task", "second TASK");
+    assert.notEqual(rewrittenText, currentText);
+    assert.equal(Buffer.byteLength(rewrittenText), appendedBytes.length);
+    fs.writeFileSync(file, rewrittenText, "utf-8");
+    fs.utimesSync(file, stat.atime, stat.mtime);
+    const rewrittenBytes = fs.readFileSync(file);
+    const rewritten = await request<Record<string, unknown>>(srv.base, `/api/sessions/${name}`);
+    assert.equal(rewritten.status, 200, rewritten.text);
+    assert.equal(rewritten.body.revision, revisionFor(name, rewrittenBytes));
+    assert.notEqual(rewritten.body.revision, appended.body.revision);
+    assert.ok(
+      (rewritten.body.events as Array<Record<string, unknown>>).some(
+        (event) => event.payload && (event.payload as Record<string, unknown>).text === "second TASK",
+      ),
+      "the returned events come from the rewritten snapshot",
+    );
+
+    // A read miss cannot materialize a flat file or a ghost project directory.
+    const beforeMiss = listNames(srv.sessionsDir);
+    const miss = await request(srv.base, "/api/sessions/missing.jsonl");
+    assert.equal(miss.status, 404, miss.text);
+    assert.deepEqual(listNames(srv.sessionsDir), beforeMiss);
+    assert.equal(fs.existsSync(path.join(srv.sessionsDir, "_global")), false);
+  } finally {
+    await srv.close();
+  }
+});
+
+for (const layout of ["flat", "dirs"] as const) {
+  test(`POST rewind: a matching revision succeeds in the ${layout} layout`, async () => {
+    const srv = await startServer();
+    try {
+      const name = "matching.jsonl";
+      const file =
+        layout === "flat"
+          ? writeSession(srv.sessionsDir, name, [...turn(1, "one"), ...turn(3, "two")])
+          : writeDirectorySession(srv.sessionsDir, name, [...turn(1, "one"), ...turn(3, "two")]);
+      const sidecar =
+        layout === "flat"
+          ? writeRuntimeSidecar(srv.sessionsDir, name, '{"type":"run_status","status":"completed"}')
+          : directorySessionPaths(srv.sessionsDir, name).sidecar;
+      if (layout === "dirs") {
+        fs.mkdirSync(path.dirname(sidecar), { recursive: true });
+        fs.writeFileSync(sidecar, '{"type":"run_status","status":"completed"}\n', "utf-8");
+      }
+      const detail = await request<Record<string, unknown>>(srv.base, `/api/sessions/${name}`);
+      assert.equal(detail.status, 200, detail.text);
+      const revision = detail.body.revision;
+      assert.equal(revision, revisionFor(name, fs.readFileSync(file)));
+
+      const response = await request(srv.base, `/api/sessions/${name}/rewind`, {
+        method: "POST",
+        body: { turns: 1, expected_revision: revision },
+      });
+      assert.equal(response.status, 200, response.text);
+      const body = response.body as Record<string, unknown>;
+      assert.equal(body.rewritten, true);
+      assert.equal(body.removed, 2);
+      assert.equal(body.kept, 2);
+      assert.deepEqual(seqsOf(file), [1, 2]);
+      assert.equal(fs.existsSync(sidecar), false, "success still clears the runtime sidecar");
+    } finally {
+      await srv.close();
+    }
+  });
+
+  for (const mutation of ["append", "rewrite", "delete"] as const) {
+    test(`POST rewind: ${mutation} after preview is a no-write 409 in the ${layout} layout`, async () => {
+      const srv = await startServer();
+      try {
+        const name = `${mutation}.jsonl`;
+        const file =
+          layout === "flat"
+            ? writeSession(srv.sessionsDir, name, [...turn(1, "one"), ...turn(3, "two")])
+            : writeDirectorySession(srv.sessionsDir, name, [...turn(1, "one"), ...turn(3, "two")]);
+        const sidecar =
+          layout === "flat"
+            ? writeRuntimeSidecar(srv.sessionsDir, name, '{"type":"run_status","status":"completed"}')
+            : directorySessionPaths(srv.sessionsDir, name).sidecar;
+        if (layout === "dirs") {
+          fs.mkdirSync(path.dirname(sidecar), { recursive: true });
+          fs.writeFileSync(sidecar, '{"type":"run_status","status":"completed"}\n', "utf-8");
+        }
+        const sidecarBytes = fs.readFileSync(sidecar);
+        const detail = await request<Record<string, unknown>>(srv.base, `/api/sessions/${name}`);
+        assert.equal(detail.status, 200, detail.text);
+        const revision = detail.body.revision;
+        const before = fs.readFileSync(file);
+
+        if (mutation === "append") {
+          fs.appendFileSync(
+            file,
+            JSON.stringify(envelope(5, "user", "senior", "message", { text: "late" })) + "\n",
+            "utf-8",
+          );
+        } else if (mutation === "rewrite") {
+          const stat = fs.statSync(file);
+          const changed = before.toString("utf-8").replace("done: two", "done: TWO");
+          assert.notEqual(changed, before.toString("utf-8"), "the rewrite must change real bytes");
+          assert.equal(Buffer.byteLength(changed), before.length);
+          fs.writeFileSync(file, changed, "utf-8");
+          fs.utimesSync(file, stat.atime, stat.mtime);
+        } else {
+          fs.rmSync(file);
+        }
+        const afterMutation = fs.existsSync(file) ? fs.readFileSync(file) : null;
+        const entriesBeforeConfirm = fs.readdirSync(path.dirname(file)).sort();
+
+        const response = await request(srv.base, `/api/sessions/${name}/rewind`, {
+          method: "POST",
+          body: { turns: 1, expected_revision: revision },
+        });
+        assert.equal(response.status, 409, response.text);
+        assert.equal(
+          (response.body as Record<string, unknown>).detail,
+          "session changed since preview; refresh the session and preview again",
+        );
+        if (afterMutation === null) assert.equal(fs.existsSync(file), false);
+        else assert.deepEqual(fs.readFileSync(file), afterMutation, "JSONL bytes must not change");
+        assert.deepEqual(fs.readFileSync(sidecar), sidecarBytes, "sidecar bytes must not change");
+        assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), entriesBeforeConfirm);
+      } finally {
+        await srv.close();
+      }
+    });
+  }
+}
+
+test("POST rewind: a mutation between route verification and the guarded rewrite is a no-write 409", async () => {
+  // Regression for the detached-verification defect: the `beforeRewindRewrite`
+  // seam fires INSIDE the route after the expected_revision snapshot has been
+  // verified and the cut computed, immediately before the guarded rewrite —
+  // the window where the old code reloaded the file and rewrote whatever it
+  // found there. The rewrite-path CAS must catch the mutation: 409, and both
+  // the JSONL and the runtime sidecar stay byte-identical.
+  let hookCalls = 0;
+  let mutate: () => void = () => {};
+  const srv = await startServer({
+    beforeRewindRewrite: () => {
+      hookCalls += 1;
+      mutate();
+    },
+  });
+  try {
+    const lateLine =
+      JSON.stringify(envelope(5, "user", "senior", "message", { text: "late" })) + "\n";
+    for (const mutation of ["append", "same-size-rewrite", "delete"] as const) {
+      const name = `race-${mutation}.jsonl`;
+      const file = writeSession(srv.sessionsDir, name, [...turn(1, "one"), ...turn(3, "two")]);
+      const sidecar = writeRuntimeSidecar(
+        srv.sessionsDir,
+        name,
+        '{"type":"run_status","status":"completed"}',
+      );
+      const sidecarBytes = fs.readFileSync(sidecar);
+      const detail = await request<Record<string, unknown>>(srv.base, `/api/sessions/${name}`);
+      assert.equal(detail.status, 200, detail.text);
+      const revision = detail.body.revision;
+      assert.equal(revision, revisionFor(name, fs.readFileSync(file)));
+      const previewed = fs.readFileSync(file);
+
+      // The exact bytes the seam mutation must leave behind (computed before
+      // the request so the assertions cannot re-read what they expect).
+      let expectedAfterMutation: Buffer | null;
+      if (mutation === "append") {
+        mutate = () => fs.appendFileSync(file, lateLine, "utf-8");
+        expectedAfterMutation = Buffer.concat([previewed, Buffer.from(lateLine, "utf-8")]);
+      } else if (mutation === "same-size-rewrite") {
+        const changedText = previewed.toString("utf-8").replace("done: two", "done: TWO");
+        assert.notEqual(changedText, previewed.toString("utf-8"));
+        assert.equal(Buffer.byteLength(changedText), previewed.length);
+        mutate = () => {
+          const stat = fs.statSync(file);
+          fs.writeFileSync(file, changedText, "utf-8");
+          fs.utimesSync(file, stat.atime, stat.mtime);
+        };
+        expectedAfterMutation = Buffer.from(changedText, "utf-8");
+      } else {
+        mutate = () => fs.rmSync(file);
+        expectedAfterMutation = null;
+      }
+      hookCalls = 0;
+
+      const response = await request(srv.base, `/api/sessions/${name}/rewind`, {
+        method: "POST",
+        body: { turns: 1, expected_revision: revision },
+      });
+      assert.equal(hookCalls, 1, `the seam must fire once inside the ${mutation} request`);
+      assert.equal(response.status, 409, response.text);
+      assert.equal(
+        (response.body as Record<string, unknown>).detail,
+        "session changed since preview; refresh the session and preview again",
+      );
+      if (expectedAfterMutation === null) {
+        assert.equal(fs.existsSync(file), false, "a refused rewind never recreates the file");
+      } else {
+        assert.deepEqual(
+          fs.readFileSync(file),
+          expectedAfterMutation,
+          `${mutation}: the mid-request mutation survives; nothing was rewritten`,
+        );
+      }
+      assert.deepEqual(fs.readFileSync(sidecar), sidecarBytes, "the sidecar is never cleared");
+      assert.deepEqual(
+        fs.readdirSync(srv.sessionsDir).filter((entry) => entry.includes(".tmp-")),
+        [],
+        "the staged temp file is removed on refusal",
+      );
+    }
+  } finally {
+    await srv.close();
+  }
+});
+
+test("POST rewind: malformed revision tokens are 400 and write nothing", async () => {
+  const srv = await startServer();
+  try {
+    const name = "malformed.jsonl";
+    const file = writeSession(srv.sessionsDir, name, [...turn(1, "one"), ...turn(3, "two")]);
+    const sidecar = writeRuntimeSidecar(srv.sessionsDir, name, '{"type":"run_status"}');
+    const fileBytes = fs.readFileSync(file);
+    const sidecarBytes = fs.readFileSync(sidecar);
+    const malformed = [
+      "",
+      "rev1:abc",
+      `rev1:${"A".repeat(64)}`,
+      `rev2:${"0".repeat(64)}`,
+      42,
+      null,
+      {},
+      [],
+    ];
+    for (const expectedRevision of malformed) {
+      const response = await request(srv.base, `/api/sessions/${name}/rewind`, {
+        method: "POST",
+        body: { turns: 1, expected_revision: expectedRevision },
+      });
+      assert.equal(response.status, 400, `${String(expectedRevision)} -> ${response.text}`);
+      assert.match(String((response.body as Record<string, unknown>).detail), /expected_revision/);
+      assert.deepEqual(fs.readFileSync(file), fileBytes);
+      assert.deepEqual(fs.readFileSync(sidecar), sidecarBytes);
+    }
+  } finally {
+    await srv.close();
+  }
+});
+
+test("POST rewind: revision tokens are name-bound; tokenless missing-session behavior stays 404", async () => {
+  const srv = await startServer();
+  try {
+    const events = [...turn(1, "same bytes")];
+    const a = writeSession(srv.sessionsDir, "a.jsonl", events);
+    const b = writeSession(srv.sessionsDir, "b.jsonl", events);
+    const sidecar = writeRuntimeSidecar(srv.sessionsDir, "a.jsonl", '{"type":"run_status"}');
+    const aBytes = fs.readFileSync(a);
+    const bBytes = fs.readFileSync(b);
+    const sidecarBytes = fs.readFileSync(sidecar);
+    const detailA = await request<Record<string, unknown>>(srv.base, "/api/sessions/a.jsonl");
+    const detailB = await request<Record<string, unknown>>(srv.base, "/api/sessions/b.jsonl");
+    assert.equal(detailA.status, 200, detailA.text);
+    assert.equal(detailB.status, 200, detailB.text);
+    assert.notEqual(detailA.body.revision, detailB.body.revision, "identical bytes under another name need a new token");
+
+    const wrongName = await request(srv.base, "/api/sessions/b.jsonl/rewind", {
+      method: "POST",
+      body: { turns: 1, expected_revision: detailA.body.revision },
+    });
+    assert.equal(wrongName.status, 409, wrongName.text);
+    assert.match(wrongName.text, /refresh the session and preview again/);
+    assert.deepEqual(fs.readFileSync(a), aBytes);
+    assert.deepEqual(fs.readFileSync(b), bBytes);
+    assert.deepEqual(fs.readFileSync(sidecar), sidecarBytes);
+
+    fs.rmSync(b);
+    const legacyMissing = await request(srv.base, "/api/sessions/b.jsonl/rewind", {
+      method: "POST",
+      body: { turns: 1 },
+    });
+    assert.equal(legacyMissing.status, 404, legacyMissing.text);
+    const staleDeleted = await request(srv.base, "/api/sessions/b.jsonl/rewind", {
+      method: "POST",
+      body: { turns: 1, expected_revision: detailB.body.revision },
+    });
+    assert.equal(staleDeleted.status, 409, staleDeleted.text);
+    assert.match(staleDeleted.text, /refresh the session and preview again/);
+  } finally {
+    await srv.close();
+  }
+});
 
 test("POST rewind: honest cut fields, dense seq after rewrite, sidecar cleared only for that session", async () => {
   const srv = await startServer();

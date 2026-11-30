@@ -394,9 +394,14 @@ import {
 } from "./sessionsearch.ts";
 import {
   computeRewindCut,
+  isSessionRevision,
+  readSessionRevisionSnapshot,
   rewindSession,
+  rewindSessionFromVerifiedBytes,
+  SESSION_REWIND_STALE_DETAIL,
   sessionFileSignature,
   validateRewindTurns,
+  type RewindSessionResult,
 } from "./sessionrewind.ts";
 import {
   PROVIDER_KIND_DEFAULT,
@@ -1048,6 +1053,14 @@ export interface ServerOptions {
   /** Test hook: provider overrides wired into every run (like Python's
    *  `mock.patch` on `build_responder`). */
   providerOverrides?: { senior?: Provider; junior?: Provider };
+  /**
+   * Test seam (never set in production; not a product behavior): runs inside
+   * the token-bound rewind path after the expected-revision snapshot has been
+   * verified and the cut computed, immediately before the guarded rewrite.
+   * Hermetic tests use it to mutate the session file mid-request and prove
+   * the rewrite-path compare-and-swap refuses with a no-write 409.
+   */
+  beforeRewindRewrite?: (name: string) => void;
   /**
    * Pinned approval mode for every run this server starts (the `serve`
    * `--approval-mode` flag / `TWO_BROTHERS_APPROVAL_MODE` env). Takes
@@ -2714,9 +2727,15 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const name = sessionFileName(ctx.params.name);
       const store = storeFor(name);
       if (!store.exists()) throw new HttpError(404, "not found");
+      // Parse and hash one exact byte buffer: the revision must describe the
+      // events in this response, never a second read of a concurrently changed
+      // file. Unknown names stay side-effect free (`storeFor` is read-only).
+      const snapshot = readSessionRevisionSnapshot(name, store);
+      if (snapshot === null) throw new HttpError(404, "not found");
       const detail: Record<string, unknown> = {
         name,
-        events: store.load(),
+        events: snapshot.events,
+        revision: snapshot.revision,
       };
       const meta = state.metadata.get(name);
       if (meta !== null) {
@@ -3346,31 +3365,67 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
 
   /**
    * Rewind (wave 23): drop the last `turns` operator turns (`{turns}` strict
-   * 1..100) from one quiescent session. Only a session with no queued/running/
-   * waiting run and no manual compaction is rewound, and the write takes the
-   * same `state.compactions` reservation the compact route uses, so run
-   * admission and the rewrite cannot interleave. A size+mtime+inode CAS is
-   * taken around the read: a file that changed between the load and the rewrite
-   * (a second `serve`/CLI sharing the directory) is an honest 409 "session
-   * changed; retry" and nothing is written. The helper's rewrite is atomic
-   * (temp + rename) and keeps the kept prefix's dense `seq`, so resume works;
-   * a cut that removes nothing is a 200 with `rewritten: false` and an honest
-   * `reason`. A successful rewrite also clears the session's runtime-event
-   * sidecar (`state.runtimeEvents.delete`): tool/approval history for the
-   * removed runs is gone, while the transcript (the kept envelopes) remains;
+   * 1..100) from one quiescent session. The web additionally sends the opaque
+   * `expected_revision` returned with its preview; the token-bound path then
+   * consumes ONE verified byte snapshot end to end (`rewindSessionFromVerifiedBytes`):
+   * the name-bound exact-byte revision check, the strict parse, the cut and the
+   * kept prefix that is rewritten all come from the same single read, and the
+   * guarded rewrite (`SessionStore.rewriteVerified`) re-verifies the revision
+   * against a fresh exact read immediately before the rename. An append,
+   * same-size in-place rewrite or deletion after preview — at any point up to
+   * that final read — is therefore a no-write 409 with an actionable refresh
+   * message, and the JSONL plus runtime sidecars stay byte-identical.
+   * Tokenless legacy callers keep the original semantics (signature CAS +
+   * `rewindSession`) unchanged.
+   *
+   * Only a session with no queued/running/waiting run and no manual compaction
+   * is rewound, and the write takes the same `state.compactions` reservation
+   * the compact route uses, so run admission and the rewrite cannot interleave.
+   * The rewrite is atomic (temp + rename) and keeps the kept prefix's dense
+   * `seq`, so resume works; a cut that removes nothing is a 200 with
+   * `rewritten: false` and an honest `reason`. A successful rewrite also clears
+   * the session's runtime-event sidecar (`state.runtimeEvents.delete`): tool/
+   * approval history for the removed runs is gone, while the transcript remains;
    * the response says whether the sidecar was cleared. A corrupt file is 422
    * before any rewrite and a failed rewrite is 500.
+   *
+   * Residual race (the only one, inherent without OS-level CAS): a
+   * cross-process write landing AFTER the rewrite guard's final verified read
+   * and BEFORE the atomic rename cannot be observed. This is deliberately not
+   * a full cross-process CAS claim; everything up to that final read is
+   * exact-byte verified.
    */
   routes.push(
     compileRoute("POST", "/api/sessions/{name}/rewind", async (ctx) => {
       const name = sessionFileName(ctx.params.name);
       const store = storeFor(name);
-      if (!store.exists()) throw new HttpError(404, "not found");
+      const existedAtStart = store.exists();
       // Capture the file identity BEFORE the body upload: a session rewritten
       // by another process while the request was in flight is stale, even if
       // it settles before our synchronous read below.
       const initialSignature = sessionFileSignature(store.path);
-      const body = await ctx.json();
+      let body: Record<string, unknown>;
+      try {
+        body = await ctx.json();
+      } catch (exc) {
+        // Preserve the legacy unknown-session 404 even for a malformed body.
+        if (!existedAtStart) throw new HttpError(404, "not found");
+        throw exc;
+      }
+      let expectedRevision: string | undefined;
+      if (body.expected_revision !== undefined) {
+        if (!isSessionRevision(body.expected_revision)) {
+          throw new HttpError(400, "expected_revision must be a rev1 SHA-256 session revision");
+        }
+        expectedRevision = body.expected_revision;
+      }
+      if (!existedAtStart) {
+        // A token proves the client previewed a real session. If it is gone by
+        // confirmation time, report the same refreshable conflict as any other
+        // stale preview rather than the tokenless legacy 404.
+        if (expectedRevision !== undefined) throw new HttpError(409, SESSION_REWIND_STALE_DETAIL);
+        throw new HttpError(404, "not found");
+      }
       const parsed = validateRewindTurns(body.turns);
       if (!parsed.ok) throw new HttpError(400, parsed.error);
       assertSessionQuiescent(name, "rewind");
@@ -3381,32 +3436,68 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       }
       state.compactions.add(name);
       try {
-        const before = sessionFileSignature(store.path);
-        if (initialSignature === null || before !== initialSignature) {
-          throw new HttpError(409, "session changed while rewinding; retry");
-        }
-        let events;
-        try {
-          events = store.loadStrict();
-        } catch {
-          throw new HttpError(422, "session file cannot be read; it may be corrupt");
-        }
-        // Read-side CAS: compute the planned cut, then re-stat. A mismatch
-        // means another process touched the file between our load and the
-        // helper's reload below; refuse instead of rewriting a stale read.
-        computeRewindCut(events, parsed.turns);
-        const after = sessionFileSignature(store.path);
-        if (before === null || after !== before) {
-          throw new HttpError(409, "session changed while rewinding; retry");
-        }
-        let result;
-        try {
-          result = rewindSession(store, parsed.turns);
-        } catch (exc) {
-          if (exc instanceof SessionError) {
-            throw new HttpError(500, "cannot rewrite the session file");
+        let result: RewindSessionResult;
+        if (expectedRevision !== undefined) {
+          // One verified snapshot feeds every step: the exact-byte revision
+          // check, the strict parse, the cut and the rewritten prefix all
+          // consume the same buffer, and the guarded rewrite re-verifies the
+          // revision immediately before the rename. Nothing here reloads the
+          // file to decide what to write.
+          let outcome;
+          try {
+            outcome = rewindSessionFromVerifiedBytes(
+              store,
+              name,
+              expectedRevision,
+              parsed.turns,
+              options.beforeRewindRewrite === undefined
+                ? {}
+                : { beforeRewrite: () => options.beforeRewindRewrite?.(name) },
+            );
+          } catch (exc) {
+            // The only throw left is a failed temp-write/rename (an invalid
+            // depth cannot reach here: `parsed` was validated above).
+            if (exc instanceof SessionError) {
+              throw new HttpError(500, "cannot rewrite the session file");
+            }
+            throw exc;
           }
-          throw exc;
+          if (outcome.status === "corrupt") {
+            throw new HttpError(422, "session file cannot be read; it may be corrupt");
+          }
+          if (outcome.status !== "ok") {
+            // `stale` / `missing` / `unreadable` all fail closed: no strict
+            // load, no rewrite and no runtime-sidecar clear has happened.
+            throw new HttpError(409, SESSION_REWIND_STALE_DETAIL);
+          }
+          result = outcome.result;
+        } else {
+          const before = sessionFileSignature(store.path);
+          if (initialSignature === null || before !== initialSignature) {
+            throw new HttpError(409, "session changed while rewinding; retry");
+          }
+          let events;
+          try {
+            events = store.loadStrict();
+          } catch {
+            throw new HttpError(422, "session file cannot be read; it may be corrupt");
+          }
+          // Read-side CAS: compute the planned cut, then re-stat. A mismatch
+          // means another process touched the file between our load and the
+          // helper's reload below; refuse instead of rewriting a stale read.
+          computeRewindCut(events, parsed.turns);
+          const after = sessionFileSignature(store.path);
+          if (before === null || after !== before) {
+            throw new HttpError(409, "session changed while rewinding; retry");
+          }
+          try {
+            result = rewindSession(store, parsed.turns);
+          } catch (exc) {
+            if (exc instanceof SessionError) {
+              throw new HttpError(500, "cannot rewrite the session file");
+            }
+            throw exc;
+          }
         }
         // The transcript rewrite and the sidecar clear are one operator action:
         // stale runtime evidence for removed runs must not survive it. A clear

@@ -55,6 +55,15 @@ export interface SessionStoreOptions {
   beforeRename?: () => void;
 }
 
+/**
+ * Compare-and-swap guard for `SessionStore.rewriteVerified()`. The check runs
+ * after the temp file is fully written and immediately before the rename; a
+ * throw aborts the rewrite and leaves the live file byte-identical.
+ */
+export interface RewriteGuard {
+  assertUnchanged(): void;
+}
+
 /** Additive torn-tail recovery detail returned by the load helpers. */
 export interface SessionRecovery {
   /** True when only the final non-empty JSONL fragment was unparseable. */
@@ -75,13 +84,23 @@ export interface RestoreContextResult extends SessionRecovery {
   context: SharedContext;
 }
 
-/** Internal scan result: the public fields plus the raw bytes and offsets. */
-interface SessionScan extends SessionLoadResult {
-  buffer: Buffer;
+/**
+ * Result of parsing one already-read JSONL buffer: the public load fields
+ * plus the byte offsets the repair path needs. Shared by `SessionStore` and
+ * the revision-bound rewind snapshot readers (`sessionrewind.ts`) so every
+ * reader agrees on the exact parse semantics — there is deliberately no
+ * second copy of this parser.
+ */
+export interface SessionBufferScan extends SessionLoadResult {
   /** Exclusive byte offset just past the last `\n` (0 when there is none). */
   lastCompleteEnd: number;
-  /** True when the file is empty or its final byte is `\n`. */
+  /** True when the buffer is empty or its final byte is `\n`. */
   endsWithNewline: boolean;
+}
+
+/** Internal scan result: the buffer parse plus the raw bytes and identity. */
+interface SessionScan extends SessionBufferScan {
+  buffer: Buffer;
   /** File identity captured BEFORE the content read; `null` when unavailable. */
   signature: FileSignature | null;
 }
@@ -128,6 +147,97 @@ function sameFileSignature(a: FileSignature | null, b: FileSignature | null): bo
     a.mtimeMs === b.mtimeMs &&
     a.ino === b.ino
   );
+}
+
+/**
+ * Parse one already-read JSONL buffer with the store's exact read semantics,
+ * byte-addressed so a torn final fragment can be measured and truncated
+ * exactly. Empty lines and whitespace-only trailing lines are skipped (not
+ * corruption). Any unparseable / non-object line other than an unterminated
+ * final fragment raises a line-numbered `SessionError` naming `filePath`.
+ *
+ * `recoverFinal` selects the two sanctioned modes: `true` drops exactly one
+ * unparseable FINAL fragment in memory (read-only/append paths), `false` is
+ * the strict form used by destructive operations (`loadStrict()` and the
+ * revision-bound rewind) which refuses that fragment too. Pure: the buffer is
+ * never mutated and no file is touched — callers that read the bytes
+ * themselves (the revision snapshot) provably parse the same snapshot they
+ * hashed.
+ */
+export function scanSessionBuffer(
+  filePath: string,
+  buffer: Buffer,
+  recoverFinal = true,
+): SessionBufferScan {
+  const events: Message[] = [];
+  let lineNumber = 1;
+  let start = 0;
+  let lastCompleteEnd = 0;
+  const parseLine = (raw: Buffer): Message | null => {
+    const line = raw.toString("utf-8").trim();
+    if (!line) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch (exc) {
+      throw new SessionError(`corrupt session file ${filePath}, line ${lineNumber}: ${exc}`);
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new SessionError(`corrupt session file ${filePath}, line ${lineNumber}: expected a JSON object`);
+    }
+    return parsed as Message;
+  };
+  for (;;) {
+    const newline = buffer.indexOf(0x0a, start);
+    if (newline === -1) break;
+    const msg = parseLine(buffer.subarray(start, newline));
+    if (msg !== null) events.push(msg);
+    lastCompleteEnd = newline + 1;
+    start = newline + 1;
+    lineNumber += 1;
+  }
+
+  let recovered = false;
+  let droppedBytes = 0;
+  let droppedLine = 0;
+  const fragment = buffer.subarray(start);
+  const fragmentText = fragment.toString("utf-8").trim();
+  if (fragmentText) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fragmentText);
+    } catch (exc) {
+      // The only recoverable defect: the final fragment has no terminator
+      // and no parseable object (a crash wrote part of one envelope).
+      if (!recoverFinal) {
+        throw new SessionError(
+          `corrupt session file ${filePath}, line ${lineNumber}: ${exc}`,
+        );
+      }
+      recovered = true;
+      droppedBytes = buffer.length - start;
+      droppedLine = lineNumber;
+      parsed = undefined;
+    }
+    if (recovered) {
+      // Nothing to add; the prefix already ends at the last complete line.
+    } else if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new SessionError(
+        `corrupt session file ${filePath}, line ${lineNumber}: expected a JSON object`,
+      );
+    } else {
+      events.push(parsed as Message);
+    }
+  }
+
+  return {
+    events,
+    recovered,
+    droppedBytes,
+    droppedLine,
+    lastCompleteEnd,
+    endsWithNewline: buffer.length === 0 || buffer[buffer.length - 1] === 0x0a,
+  };
 }
 
 export class SessionStore {
@@ -226,10 +336,9 @@ export class SessionStore {
   }
 
   /**
-   * Scan the file once, byte-addressed so the torn fragment can be measured
-   * and truncated exactly. Empty lines and whitespace-only trailing lines are
-   * skipped (not corruption). Any unparseable/ non-object line other than an
-   * unterminated final fragment raises a line-numbered `SessionError`.
+   * Scan the file once through the shared {@link scanSessionBuffer} parser
+   * (the exact semantics every reader of this store agrees on), plus the raw
+   * bytes and the pre-read file identity the repair CAS needs.
    */
   private scan(recoverFinal = true): SessionScan {
     if (!this.exists()) {
@@ -262,80 +371,7 @@ export class SessionStore {
     } catch (exc) {
       throw new SessionError(`cannot read session file ${this.path}: ${exc}`);
     }
-
-    const events: Message[] = [];
-    let lineNumber = 1;
-    let start = 0;
-    let lastCompleteEnd = 0;
-    for (;;) {
-      const newline = buffer.indexOf(0x0a, start);
-      if (newline === -1) break;
-      const msg = this.parseLine(buffer.subarray(start, newline), lineNumber);
-      if (msg !== null) events.push(msg);
-      lastCompleteEnd = newline + 1;
-      start = newline + 1;
-      lineNumber += 1;
-    }
-
-    let recovered = false;
-    let droppedBytes = 0;
-    let droppedLine = 0;
-    const fragment = buffer.subarray(start);
-    const fragmentText = fragment.toString("utf-8").trim();
-    if (fragmentText) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(fragmentText);
-      } catch (exc) {
-        // The only recoverable defect: the final fragment has no terminator
-        // and no parseable object (a crash wrote part of one envelope).
-        if (!recoverFinal) {
-          throw new SessionError(
-            `corrupt session file ${this.path}, line ${lineNumber}: ${exc}`,
-          );
-        }
-        recovered = true;
-        droppedBytes = buffer.length - start;
-        droppedLine = lineNumber;
-        parsed = undefined;
-      }
-      if (recovered) {
-        // Nothing to add; the prefix already ends at the last complete line.
-      } else if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new SessionError(
-          `corrupt session file ${this.path}, line ${lineNumber}: expected a JSON object`,
-        );
-      } else {
-        events.push(parsed as Message);
-      }
-    }
-
-    return {
-      events,
-      recovered,
-      droppedBytes,
-      droppedLine,
-      buffer,
-      lastCompleteEnd,
-      endsWithNewline: buffer.length === 0 || buffer[buffer.length - 1] === 0x0a,
-      signature,
-    };
-  }
-
-  /** Parse one newline-terminated line; blank lines return `null`. */
-  private parseLine(raw: Buffer, lineNumber: number): Message | null {
-    const line = raw.toString("utf-8").trim();
-    if (!line) return null;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch (exc) {
-      throw new SessionError(`corrupt session file ${this.path}, line ${lineNumber}: ${exc}`);
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      throw new SessionError(`corrupt session file ${this.path}, line ${lineNumber}: expected a JSON object`);
-    }
-    return parsed as Message;
+    return { ...scanSessionBuffer(this.path, buffer, recoverFinal), buffer, signature };
   }
 
   /**
@@ -410,10 +446,29 @@ export class SessionStore {
    * contract: dense `seq`, one envelope per line.
    */
   rewrite(messages: Message[]): void {
+    this.rewriteVerified(messages, { assertUnchanged: () => {} });
+  }
+
+  /**
+   * `rewrite()` with a caller-provided compare-and-swap guard: the new
+   * content is staged in a temp file, `guard.assertUnchanged()` runs after
+   * the temp write and immediately before the rename, and a throwing guard
+   * aborts the rewrite — the temp file is removed, the live file stays
+   * byte-identical and the error propagates (a `SessionError` unchanged, so
+   * a guard can raise a typed refusal; anything else is wrapped as a write
+   * failure). Used by the revision-bound rewind
+   * (`sessionrewind.ts::rewindSessionFromVerifiedBytes`), whose guard
+   * re-hashes the exact live bytes there, so no caller of that path can
+   * reach the rename with unverified content. Residual by design: a change
+   * landing after the guard's final read and before the rename is not
+   * observable without OS-level CAS support.
+   */
+  rewriteVerified(messages: Message[], guard: RewriteGuard): void {
     const text = messages.map((msg) => JSON.stringify(msg)).join("\n") + "\n";
     const tmpPath = `${this.path}.tmp-${process.pid}-${Math.random().toString(16).slice(2, 8)}`;
     try {
       fs.writeFileSync(tmpPath, text, "utf-8");
+      guard.assertUnchanged();
       fs.renameSync(tmpPath, this.path);
     } catch (exc) {
       try {
@@ -421,6 +476,7 @@ export class SessionStore {
       } catch {
         // best-effort temp cleanup
       }
+      if (exc instanceof SessionError) throw exc;
       throw new SessionError(`cannot rewrite session file ${this.path}: ${exc}`);
     }
   }

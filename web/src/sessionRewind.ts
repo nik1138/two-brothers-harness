@@ -252,6 +252,28 @@ export interface RewindPreview {
   taskText: string
 }
 
+/**
+ * Immutable confirmation snapshot. The session name, exact-byte revision and
+ * locally derived preview are captured together so later selection or event
+ * updates cannot retarget an already-open destructive dialog.
+ */
+export interface RewindConfirmationTarget {
+  readonly session: string
+  readonly revision: string | null
+  readonly preview: Readonly<RewindPreview>
+}
+
+/** Actionable fail-closed copy for a backend that did not supply a revision. */
+export const REWIND_REVISION_REQUIRED =
+  'This preview has no session revision. Refresh the session and preview again before rewinding.'
+
+/** Null when confirmation may send the token; otherwise why it must not. */
+export function rewindRevisionBlockReason(revision: unknown): string | null {
+  return typeof revision === 'string' && revision.trim() !== ''
+    ? null
+    : REWIND_REVISION_REQUIRED
+}
+
 /** Longest task snippet quoted in the confirmation (never a full transcript). */
 export const REWIND_QUOTE_MAX_CHARS = 160
 

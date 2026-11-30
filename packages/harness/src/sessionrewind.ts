@@ -49,9 +49,12 @@
  *
  * The kept prefix preserves the original envelopes — and therefore their dense
  * `seq` numbering — byte for byte; nothing is renumbered here. Callers rewrite
- * through `SessionStore.rewrite()` (temp file + rename), so the persisted file
- * keeps the session invariant "dense seq, one envelope per line" as a
- * consequence of removing a *suffix* of a dense log. Malformed but parseable
+ * through `SessionStore.rewrite()` (temp file + rename) — or, for the
+ * revision-bound web preview path, through {@link rewindSessionFromVerifiedBytes},
+ * which parses/cuts one verified byte snapshot and rewrites via the guarded
+ * `SessionStore.rewriteVerified()` — so the persisted file keeps the session
+ * invariant "dense seq, one envelope per line" as a consequence of removing a
+ * *suffix* of a dense log. Malformed but parseable
  * records are tolerated by the pure helpers (they are simply not turn
  * boundaries); a torn/corrupt JSONL line surfaces through
  * `SessionStore.loadStrict()` as `SessionError` before anything is rewritten.
@@ -68,13 +71,14 @@
  * opencode `packages/core/src/session/revert.ts` (cut at a message boundary).
  * Here the anchors and markers are the Two Brothers protocol envelopes.
  */
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 
 import { isCompactionSummary } from "./compaction.ts";
 import { AUTO_ROUTE_PREFIX, STEERING_PREFIX } from "./harness.ts";
 import { REPAIR_REQUEST_PREFIX } from "./payloads.ts";
 import type { Message } from "./protocol.ts";
-import { SessionError, type SessionStore } from "./session.ts";
+import { SessionError, scanSessionBuffer, type SessionStore } from "./session.ts";
 
 /** Smallest accepted rewind depth. */
 export const MIN_REWIND_TURNS = 1;
@@ -97,6 +101,199 @@ export function sessionFileSignature(filePath: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Opaque web-preview revision format: version plus a lowercase SHA-256 digest. */
+export const SESSION_REVISION_PREFIX = "rev1:";
+const SESSION_REVISION_RE = /^rev1:[0-9a-f]{64}$/;
+
+/** Actionable refusal shared by every token-bound stale-preview path. */
+export const SESSION_REWIND_STALE_DETAIL =
+  "session changed since preview; refresh the session and preview again";
+
+/** True only for the exact opaque revision shape this release emits. */
+export function isSessionRevision(value: unknown): value is string {
+  return typeof value === "string" && SESSION_REVISION_RE.test(value);
+}
+
+/**
+ * Bind one exact session-file byte snapshot to its public session name.
+ *
+ * The NUL separator is unambiguous because API session names cannot contain it.
+ * Hashing bytes (not size/mtime/inode) detects same-size in-place rewrites and
+ * appends even when Windows reports coarse timestamps. The digest is opaque to
+ * clients; the name binding prevents a token from one session authorizing an
+ * identical file under another name.
+ */
+export function sessionRevisionForBytes(name: string, bytes: Uint8Array): string {
+  const hash = createHash("sha256");
+  hash.update("two-brothers-session-revision-v1\0", "utf-8");
+  hash.update(name, "utf-8");
+  hash.update("\0", "utf-8");
+  hash.update(bytes);
+  return `${SESSION_REVISION_PREFIX}${hash.digest("hex")}`;
+}
+
+/** Exact-byte session read plus the revision derived from that same buffer. */
+export interface SessionRevisionSnapshot {
+  events: Message[];
+  revision: string;
+}
+
+/**
+ * Read one session exactly once and return its tolerant event view plus the
+ * name-bound exact-byte revision. `null` means the file is absent; no directory
+ * or session is ever materialized. Other read/parse failures are `SessionError`.
+ *
+ * The parse runs through the store's own shared buffer scanner
+ * (`session.ts::scanSessionBuffer`, tolerant mode) on the exact bytes that
+ * were hashed — there is no second parser and no second read, so the returned
+ * events and revision provably describe one snapshot.
+ */
+export function readSessionRevisionSnapshot(
+  name: string,
+  store: SessionStore,
+): SessionRevisionSnapshot | null {
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(store.path);
+  } catch (exc) {
+    if ((exc as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new SessionError(`cannot read session file ${store.path}: ${exc}`);
+  }
+  const events = scanSessionBuffer(store.path, bytes).events;
+  return { events, revision: sessionRevisionForBytes(name, bytes) };
+}
+
+/**
+ * Outcome of {@link rewindSessionFromVerifiedBytes}. Everything except `ok`
+ * is a no-write refusal the boundary maps to an actionable HTTP status:
+ *
+ * - `stale` — the exact bytes no longer hash to `expectedRevision` (an
+ *   append, a same-size in-place rewrite, a deletion or a wrong-session
+ *   token), detected either at the snapshot verification or at the
+ *   rewrite-path CAS immediately before the rename;
+ * - `missing` — the session file was gone at the snapshot read;
+ * - `unreadable` — the snapshot read or the CAS re-read failed (fail closed:
+ *   bytes that cannot be verified are never rewritten);
+ * - `corrupt` — the verified snapshot failed the strict parse (a torn final
+ *   fragment or interior corruption), matching `loadStrict()` semantics.
+ */
+export type VerifiedRewindOutcome =
+  | { status: "ok"; result: RewindSessionResult }
+  | { status: "stale" }
+  | { status: "missing" }
+  | { status: "unreadable" }
+  | { status: "corrupt" };
+
+/** Options for {@link rewindSessionFromVerifiedBytes}. */
+export interface VerifiedRewindOptions {
+  /**
+   * Internal test seam (non-default; production callers omit it and this is
+   * not a product behavior): runs after the snapshot verification and cut
+   * computation and immediately before the guarded rewrite, so a test can
+   * deterministically mutate the session file inside the exact window the
+   * rewrite-path CAS protects.
+   */
+  beforeRewrite?: () => void;
+}
+
+/**
+ * Internal sentinel for the rewrite-path CAS refusal. Extends `SessionError`
+ * so `SessionStore.rewriteVerified()` propagates it unwrapped; never exported
+ * from the public API — callers see the `stale` outcome instead.
+ */
+class SessionRewindStaleError extends SessionError {}
+
+/**
+ * Rewind one persisted session from a single verified byte snapshot:
+ * read once → hash once → strict-parse that same buffer → compute the cut →
+ * rewrite the kept prefix from those same events.
+ *
+ * Unlike {@link rewindSession} (the tokenless legacy form), nothing here ever
+ * reloads the file to decide what to write: the revision check, the strict
+ * parse, the cut and the written bytes all consume one buffer. The rewrite
+ * itself is guarded — `SessionStore.rewriteVerified()` re-reads and re-hashes
+ * the live file after the temp write and immediately before the rename, so a
+ * change at ANY point up to that final read is a no-write `stale` refusal and
+ * the live file (and every sidecar) stays byte-identical. The check lives
+ * inside the rewrite path; no caller of this helper can bypass it.
+ *
+ * Residual (the only one, and inherent without OS-level CAS): a cross-process
+ * write landing after the guard's final verified read and before the atomic
+ * rename. This is not a full cross-process CAS claim.
+ *
+ * An invalid depth throws `SessionError` like `rewindSession`; a failed
+ * rewrite (temp write / rename IO) propagates the store's `SessionError`.
+ */
+export function rewindSessionFromVerifiedBytes(
+  store: SessionStore,
+  name: string,
+  expectedRevision: string,
+  turns: unknown,
+  options: VerifiedRewindOptions = {},
+): VerifiedRewindOutcome {
+  const parsed = validateRewindTurns(turns);
+  if (!parsed.ok) throw new SessionError(parsed.error);
+
+  // One exact read: the revision verification, the strict parse, the cut and
+  // the kept prefix that is ultimately rewritten all consume this buffer.
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(store.path);
+  } catch (exc) {
+    if ((exc as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing" };
+    return { status: "unreadable" };
+  }
+  if (sessionRevisionForBytes(name, bytes) !== expectedRevision) return { status: "stale" };
+
+  let events: Message[];
+  try {
+    // Strict mode (`recoverFinal = false`) through the store's shared scanner:
+    // a torn final fragment refuses here exactly like `loadStrict()`.
+    events = scanSessionBuffer(store.path, bytes, false).events;
+  } catch (exc) {
+    if (exc instanceof SessionError) return { status: "corrupt" };
+    throw exc;
+  }
+
+  const cut = computeRewindCut(events, parsed.turns);
+  if (cut.removedCount === 0) {
+    return { status: "ok", result: { cut, rewritten: false, path: store.path } };
+  }
+
+  // Internal test seam; see VerifiedRewindOptions.beforeRewrite.
+  options.beforeRewrite?.();
+
+  // The kept prefix is an unchanged prefix of the verified dense log, so its
+  // `seq` values stay dense and resume keeps working; nothing is renumbered.
+  const stale = (): SessionRewindStaleError =>
+    new SessionRewindStaleError(
+      `session file ${store.path} changed since preview; refusing to rewind`,
+      { retryable: true },
+    );
+  try {
+    store.rewriteVerified(events.slice(0, cut.cutIndex), {
+      assertUnchanged: () => {
+        // Final verified read, immediately before the rename: the same
+        // name-bound exact-byte revision must still hold, or nothing is
+        // written (the temp file is removed by `rewriteVerified`).
+        let current: Buffer;
+        try {
+          current = fs.readFileSync(store.path);
+        } catch {
+          // Fail closed: bytes that cannot be re-verified are never renamed
+          // over (a deletion here is the `stale` deletion case).
+          throw stale();
+        }
+        if (sessionRevisionForBytes(name, current) !== expectedRevision) throw stale();
+      },
+    });
+  } catch (exc) {
+    if (exc instanceof SessionRewindStaleError) return { status: "stale" };
+    throw exc;
+  }
+  return { status: "ok", result: { cut, rewritten: true, path: store.path } };
 }
 
 /** Opening tag of an attached skill block (`mentions.ts` renderer). */
