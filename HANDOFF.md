@@ -6,33 +6,33 @@ file is the current state for the next session. The previous refresh
 (2026-11-30) is superseded — its detail stays in git history; release
 mechanics and evidence live in `docs/release.md`.
 
-Last updated: **2026-12-01**. **Checkpoint: `952056d`** — the three unmerged
-acceptance lanes were merged into the integration line, `main` was
-fast-forwarded to that merge tip and **pushed** (`origin/main` updated). This
-docs refresh is the tracked commit on top of `952056d`. **No tag, publish or
-version bump.**
+Last updated: **2026-12-01** (second checkpoint of the day). **Checkpoint:
+`763cd02`** — the 2026-12-01 improvement program (seven feature/fix lanes plus
+a compaction test-alignment and a web typing lane) is merged into `main` and
+**pushed**; this docs/changelog refresh is the tracked commit on top. **No
+tag, publish or version bump.**
 
-Evidence for every claim below: the gate logs
-(`.tmp/smoke-gate-952056d.log`, `.tmp/browser-e2e-952056d.log`,
-`.tmp/npm-check-952056d.log`), `.tmp/review/lane-evidence-2026-11-30.md`,
-`.tmp/review/fleet-inventory-2026-11-30.md`, and this session's independent
-review / content-audit reports. Machine: Windows, Node v24.13.0, system Edge
-headless.
+Evidence for every claim below: `.tmp/smoke-gate-763cd02.log`,
+`.tmp/browser-e2e-763cd02.log`, the earlier
+`.tmp/smoke-gate-952056d.log`, `.tmp/browser-e2e-952056d.log` and
+`.tmp/npm-check-952056d.log`, `.tmp/review/lane-evidence-2026-11-30.md`,
+`.tmp/review/fleet-inventory-2026-11-30.md`, and both sessions' independent
+lane reviews. Machine: Windows, Node v24.13.0, system Edge headless.
 
 ## Current state
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` = **`952056d`** + this docs refresh. The integration base was `dev-reviewed` = `3badd69` (77 commits ahead of the previous `main` `6cfbdf1`); this session merged the three lanes into it (`98bfae3`, `1c7aad5`, `952056d`) and fast-forwarded `main` to the result |
+| Branch / HEAD | `main` = `origin/main` = **`763cd02`** + this docs/changelog refresh. The 2026-12-01 improvement program merged eight reviewed lanes on top of `952056d`; `main` was pushed. **199 commits since `v0.0.2`** |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
-| This session | Merged the three lanes, obtained the missing independent sign-off on `1f0ff39`, re-audited every other unmerged worktree/branch (no unique work found), ran the full merged-tree gate, fast-forwarded and pushed `main`. **Nothing removed, no branch deleted.** |
+| This session | Implemented, independently reviewed and merged the improvement program: binary `@file` refusal, cost sibling guard, degraded-compaction notice, TUI Home/End, honest bundle toggles, live dropped-steering notice, toast fitting; recorded the B7/B11/C2/C4/A3 decisions; ran the full merged-tree gates and pushed `main`. **Nothing removed, no branch deleted.** |
 | CI | The push triggered the GitHub workflow for the new `main`; results were **not observed** in this session (no `gh` CLI). The last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Smoke **PASS**: package **3 079 tests / 3 066 pass / 0 fail / 13 skipped**; typecheck PASS; build PASS; dist selftest PASS; hermetic CLI E2E **19/19**; real-socket faults **7/7**; hermetic server E2E **PASS** (real-model suites skipped — no endpoint); reference selftest PASS; web **832 / 832 pass / 0 fail**; web build PASS; root `npm run check` **PASS** (pinned + runtime deps, 110 dist files) |
-| Browser E2E | **46 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in **335.7 s** on the merged tree; wrapper helpers **20 / 20** (web-freshness 14, skip-registry 6); no leftover backend/Edge processes |
-| Packaging | Unchanged — no `package.json` edit, no rehearsal / tarball smoke / `pack:check` this session. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked** |
+| Merged-tree package gate | Smoke **PASS**: package **3 095 tests / 3 082 pass / 0 fail / 13 skipped**; typecheck PASS; build PASS; dist selftest PASS; hermetic CLI E2E **19/19**; real-socket faults **7/7**; hermetic server E2E **PASS** (real-model suites skipped — no endpoint); reference selftest PASS; web **845 / 845 pass / 0 fail**; web build PASS; root `npm run check` **PASS** (pinned + runtime deps, 110 dist files) |
+| Browser E2E | **46 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in **358.4 s** on `763cd02`; wrapper helpers **20 / 20** (web-freshness 14, skip-registry 6); no Node backend/fixture processes left; the check listed headless `msedge` PIDs (not killed — not targeted by the wrapper, and could belong to the user) |
+| Packaging | Unchanged — no `package.json` dependency/version edit, no rehearsal / tarball smoke / `pack:check` this session. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked** |
 | Live serve | **Not running** — no listener on `:8600`. `packages/harness/sessions/.writer.json` is still a **stale lock** (`owner: serve`, `pid 85188`, `created 2026-11-26T13:51:03Z`; PID dead). Clear or deliberately own the lock before restarting |
 | Provider settings | Unchanged: one encrypted provider key plus the local `lmstudio` provider and role settings in `packages/harness/sessions/settings.json`. The pre-incident store remains unrecoverable; the owner should still confirm the re-created key/roles are the intended ones |
-| Worktrees | **84** registered; **nothing removed** this session. The three lane worktrees now hold merged commits; the 9 superseded WIP worktrees and 5 earlier decision worktrees were content-audited against `3badd69` and contain **no unique work**. Cleanup is owner-gated (D1) |
+| Worktrees | **94** registered; **nothing removed** this session. The 11 new lane worktrees hold merged commits; the earlier 3 lane worktrees, the 9 superseded WIP worktrees, the 5 earlier decision worktrees and the orphan `dev` branch remain cleanup candidates (D1) |
 
 ## Integration session (2026-12-01)
 
@@ -89,6 +89,39 @@ pinned `3badd69` (not the moving ref):
   `main`) — obsolete, not integrable.
 
 **No unique work found.** Nothing was deleted; the removal call is D1.
+
+## Improvement program (2026-12-01, second session)
+
+Seven feature/fix slices plus a test-alignment and a web-typing lane, each in
+its own worktree/branch, independently reviewed, merged with `--no-ff`:
+
+| Slice | Lane / tip | What landed |
+|---|---|---|
+| Binary `@file` mentions | `fix-mention-binary` @ `edb7591` | Server and TUI refuse NUL/invalid-UTF-8 files with one bounded detail; TUI probes the whole file in 64 KiB chunks; valid/truncated text unchanged |
+| Cost sibling guard | `fix-cost-prefix` @ `deba9eb` | `priceForModel` no longer prices `-lite`/`-mini`/`-nano`/`tiny`/`micro`/`small` siblings as their bigger model; dated/preview suffixes still resolve |
+| Degraded compaction notice | `feat-compaction-notice` @ `0db2d82` | Additive `warnings` on run results/records/`run_end`; manual compact summarizer failure is a 200 `{degraded:true, warning}` (session unchanged); typed `CompactionSummarizationError` keeps abort/budget errors propagating and internal errors 5xx; one bounded web notice |
+| TUI Home/End | `feat-tui-home-end` @ `0ab329e` | Fixed structural Home/End jump to top/latest when the composer is empty; editor/overlay/find/picker/approval precedence preserved |
+| Honest bundle toggles | `feat-bundle-toggle` @ `e907922` | Bundles are read-only "Always on"; the enabled multiselect, count and save payload cover code plugins only |
+| Live dropped steering | `feat-steering-live` @ `8044f61` | One bounded "so far" notice during a followed run; terminal wording replaces it; no duplicate |
+| Toast fitting | `fix-toast-fit` @ `d9915ad` | Whole oldest toast boxes drop to fit the frame; newest retained; last-resort clip only for a single too-tall toast |
+| Compaction test alignment | `fix-compaction-tests` @ `befa003` | The two stale tests now pin the new degraded contract (wrapper + cause identity; 200 degraded + byte-identical session) |
+| Web plugin option typing | `fix-web-build-type` @ `9c7c788` | `PluginToggleOption` is a type alias so `vue-tsc -b` accepts naive-ui `SelectMixedOption[]` |
+
+Gate history: the first smoke on `a8374f4` caught the two stale compaction
+tests (fixed in `befa003`); the second on `eb742ec` caught the `vue-tsc -b`
+typing failure that `vue-tsc --noEmit` had missed (fixed in `9c7c788`); the
+final smoke on `763cd02` is **PASS** (package 3 095 / 3 082 / 0 / 13; web
+845/845; CLI E2E 19/19; faults 7/7; server E2E PASS; check PASS) and the
+browser matrix is **46 / 0 / 1** (358.4 s). Independent reviews accepted every
+slice after the fixes above (the compaction lane needed two review rounds plus
+the test alignment).
+
+**Decisions recorded 2026-12-01:** B7 plugin-MCP role asymmetry is documented
+(not changed); B11 preset seed windows stay absent (no sourced numbers); C2
+keeps the documented advisory writer-lock contract; C4 mouse-wheel scrolling
+is deferred; A3 workspace enforcement stays web-client-only for now (the
+43-file `.tmp/workspace-enforcement-wip.patch` is not resumed). See
+`docs/backlog.md` "Decisions recorded 2026-12-01" and `docs/plugins.md`.
 
 ## What is on `main` now
 
@@ -205,41 +238,39 @@ one.
 
 ## Next moves
 
-The safe autonomous integration queue is exhausted again; everything below is
-owner-gated:
+The safe autonomous queue is exhausted again; everything below is owner-gated:
 
 1. **Release decisions (A1–A2)** — the next version (`0.1.0` recommended:
-   **178 commits** since `v0.0.2`) and go-ahead; prep is not started. The
+   **199 commits** since `v0.0.2`) and go-ahead; prep is not started. The
    manual GitHub Release page for `v0.0.2` is still unverified.
-2. **Deferred enforcement (A3)** — resume
-   `.tmp/workspace-enforcement-wip.patch` as its own slice (`--workspace` for
-   CLI `run`/`chat`, tool-less TUI refusal, serve-side 400), stay web-only, or
-   stop. The web client is still the only enforcement point.
-3. **Behavior decisions (B5–B11)** — bundle toggle authority, `-lite`/`-mini`
-   cost prefix matching, plugin MCP default role, compaction truncation
-   notice, remaining dropped-steering UX gap, `@file` binary marker, preset
-   seed windows.
-4. **UX decisions (C1–C4)** — toast stack geometry, CLI writer lock, Home/End
-   transcript jump, mouse-wheel scrolling.
-5. **Housekeeping (D1–D2)** — the three merged lane worktrees, the five
-   audited decision worktrees, the 9 superseded WIP worktrees and the orphan
-   `dev` branch (merge/abandon/remove; nothing was removed this session), and
-   a session-store backup policy.
-6. **Design shelf (owner-gated):**
+2. **Remaining decisions** — A3 stays web-client-only per the recorded
+   2026-12-01 call; B11 (preset seed windows) stays absent; C2 keeps the
+   advisory writer-lock contract; C4 (mouse wheel) is deferred. Reopen only
+   with new evidence.
+3. **Housekeeping (D1–D2)** — **94** registered worktrees: the 11 new merged
+   lane worktrees, the three earlier lane worktrees, the five audited decision
+   worktrees, the 9 superseded WIP worktrees and the orphan `dev` branch
+   (merge/abandon/remove; nothing was removed this session), plus a
+   session-store backup policy. Removal is evidence-backed but owner-gated;
+   enumerate reparse points first.
+4. **Design shelf (owner-gated):**
    `.tmp/web-wiring-consolidation-design.md`,
    `.tmp/keybinding-surfaces-design.md`, `.tmp/test-audit-report.md`,
    `.tmp/backlog-triage.md`.
-7. **OAuth — deferred by the owner; do not propose.** `.tmp/oauth-design.md`
+5. **OAuth — deferred by the owner; do not propose.** `.tmp/oauth-design.md`
    stays reference only.
 
 ## Handoff checklist
 
 - [ ] Read `AGENTS.md`, `docs/backlog.md`, this file, and `todo.md`.
 - [ ] Confirm `git status` is clean and `git log -1` matches the pushed
-      `main` (the code checkpoint is `952056d`; this docs refresh is the
-      commit on top).
-- [ ] Confirm `dev-reviewed` points at the same merge tip (`952056d`) and the
-      three lane branches still point at `0bb773e` / `e484165` / `1f0ff39`.
+      `main` (the code checkpoint is `763cd02`; this docs/changelog refresh is
+      the commit on top).
+- [ ] Confirm the 2026-12-01 lane branches still exist (`fix-cost-prefix`
+      `deba9eb`, `fix-mention-binary` `edb7591`, `feat-compaction-notice`
+      `0db2d82`, `feat-tui-home-end` `0ab329e`, `feat-bundle-toggle`
+      `e907922`, `feat-steering-live` `8044f61`, `fix-toast-fit` `d9915ad`)
+      until the owner decides the D1 cleanup.
 - [ ] Check the CI run for the pushed `main`; report PASS/FAIL counts.
 - [ ] The live `:8600` serve is **not** running and
       `packages/harness/sessions/.writer.json` is a stale lock (pid 85188,

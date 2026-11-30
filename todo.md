@@ -6,16 +6,14 @@ Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 2026-11-14 risk-ranked findings queue is fully resolved; its full table
 stays in git history, and the deferral register is condensed below.
 
-Last updated: **2026-12-01**.
+Last updated: **2026-12-01** (improvement program merged).
 
 ## Current state
 
-- `main` = `origin/main` = **`952056d`** + this docs refresh, **pushed**.
-  The three acceptance lanes were merged into the local integration base
-  `dev-reviewed` (`3badd69`, 77 commits ahead of the previous `main`
-  `6cfbdf1`) as `98bfae3`, `1c7aad5`, `952056d`, and `main` was
-  fast-forwarded to that result. **178 commits since `v0.0.2`.** No merge,
-  push or cleanup happened on any other branch.
+- `main` = `origin/main` = **`763cd02`** + this docs/changelog refresh,
+  **pushed**. The 2026-12-01 improvement program merged eight reviewed lanes
+  on top of the earlier integration tip `952056d`. **199 commits since
+  `v0.0.2`.** No merge, push or cleanup happened on any other branch.
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
   **No tag, publish, or version bump this session.** The GitHub Release
   *page* remains the one owner-manual step.
@@ -24,21 +22,22 @@ Last updated: **2026-12-01**.
   observed green runs remain `6ba53ed` (run 45813789753) and `2347d7c`
   (run 45821219237): `harness (22)`, `harness (24)`, `harness-windows`,
   each with a green **"Dependency checks"** step.
-- **The three lanes are merged and independently signed off** (M1 + M2
-  done): `fix-api-browser-regressions` `0bb773e` → `98bfae3`;
-  `fix-web-rewind-preview-revision` `e484165` → `1c7aad5`;
-  `feat-web-steering-drop-notice` `1f0ff39` → `952056d` after a fresh
-  independent **ACCEPT** (focused 33/33, `vue-tsc` exit 0, no P0/P1).
+- **The improvement program is merged and independently reviewed:**
+  binary `@file` refusal, cost sibling guard, degraded-compaction notice,
+  TUI Home/End, honest bundle toggles, live dropped-steering notice and toast
+  fitting, plus a compaction test-alignment and a web typing lane. Every
+  slice was accepted after its review round; the two gate failures (stale
+  compaction tests, `vue-tsc -b` typing) were fixed and re-gated.
 - **Every other unmerged worktree/branch was re-audited against `3badd69`
   and contains no unique work** (9 superseded WIP worktrees, 6 old branches,
   detached `9a96b9d`, `C:/code/tb-lane-touch`; `dev` is an unrelated
   pre-rewrite history line). Nothing was removed — cleanup is D1.
-- **Merged-tree gates (on `952056d`)** — smoke **PASS**: package
-  **3 079 tests / 3 066 pass / 0 fail / 13 skipped**, typecheck + build PASS,
+- **Merged-tree gates (on `763cd02`)** — smoke **PASS**: package
+  **3 095 tests / 3 082 pass / 0 fail / 13 skipped**, typecheck + build PASS,
   selftest PASS, hermetic CLI E2E **19/19**, faults **7/7**, hermetic server
   E2E PASS (real suites skipped — no endpoint), reference selftest PASS, web
-  **832/832**, web build PASS, root `npm run check` PASS. Browser E2E
-  **46 PASS / 0 FAIL / 1 opt-in SKIP** in **335.7 s**; wrapper helpers
+  **845/845**, web build PASS, root `npm run check` PASS. Browser E2E
+  **46 PASS / 0 FAIL / 1 opt-in SKIP** in **358.4 s**; wrapper helpers
   **20/20**.
 - Packaging metadata unchanged since `8baae35`: tarball **428 files /
   1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures are current;
@@ -87,6 +86,13 @@ same merge tip. Worktree cleanup has **not** started.
       9 superseded WIP worktrees, 6 old branches, detached `9a96b9d` and
       `C:/code/tb-lane-touch` all content-audited against `3badd69`; `dev` is
       unrelated/orphan. No salvage candidates. Nothing removed.
+- [x] **B5–B11 / C1–C4 improvement slices.** Shipped, reviewed and merged:
+      B5 honest bundle toggles, B6 cost sibling guard, B8 degraded-compaction
+      notice, B9 live dropped-steering notice, B10 binary `@file` refusal,
+      C1 toast fitting, C3 TUI Home/End. Decisions recorded: B7 documented,
+      B11 left as-is, C2 keeps the advisory contract, C4 deferred, A3 stays
+      web-only. Evidence: `HANDOFF.md` "Improvement program (2026-12-01,
+      second session)" and `docs/backlog.md`.
 
 ## Owner items
 
@@ -100,13 +106,13 @@ same merge tip. Worktree cleanup has **not** started.
 ### Earlier open items (numbering unchanged)
 
 3. [ ] **A1 — next release version + go-ahead.** `0.1.0` recommended
-       (**178 commits** on `main` since `v0.0.2`); `0.0.3` if treated as
+       (**199 commits** on `main` since `v0.0.2`); `0.0.3` if treated as
        incremental; or hold and keep shipping `next`. Prep is **not started**
        (no bump commit, notes or rehearsal on this tip); publishing is
        owner-run via tag → `publish.yml` → promote.
 4. [ ] **A2 — GitHub Release page for `v0.0.2`.** Manual (no `gh` CLI); npm
        side complete; still unverified.
-5. [ ] **A3 — resume the deferred workspace-enforcement slice
+5. [x] **A3 — resume the deferred workspace-enforcement slice
        (CLI/TUI/serve)?** A broad attempt was reverted and preserved as
        `.tmp/workspace-enforcement-wip.patch` (≈370 KB; 43 files, including
        40+ server/CLI test files): `--workspace` required for CLI
@@ -117,40 +123,40 @@ same merge tip. Worktree cleanup has **not** started.
        is why it did not land in one step; a dedicated lane can absorb it,
        but the CLI change is a visible contract break and should be timed
        with the next release decision.
-6. [ ] **B5 — bundle enable/disable is not authoritative** (`plugins.ts`,
+6. [x] **B5 — bundle enable/disable is not authoritative** (`plugins.ts`,
        web "Enabled plugins" multiselect): make the selection authoritative,
        exclude bundles from the toggle list and label them "always on", or
        leave it.
-7. [ ] **B6 — cost prefix matching prices a sibling model**
+7. [x] **B6 — cost prefix matching prices a sibling model**
        (`gemini-2.5-flash-lite` → the flash price): refuse a `-lite`/`-mini`/
        `-nano` prefix cross, add the missing rows, or leave it.
-8. [ ] **B7 — plugin-contributed MCP servers default to `role: "junior"`**
+8. [x] **B7 — plugin-contributed MCP servers default to `role: "junior"`**
        while plugin tools are shared-by-default: document the asymmetry
        (default), change it as a deliberate v2 break, or leave it.
-9. [ ] **B8 — a degraded compaction gives the operator no truncation
+9. [x] **B8 — a degraded compaction gives the operator no truncation
        notice**: add one `result.warnings`/notice line, stay silent, or stamp
        the summary envelope.
-10. [ ] **B9 — the web UI never shows dropped steering** — the terminal-run
+10. [x] **B9 — the web UI never shows dropped steering** — the terminal-run
         notice + unread dot shipped with `1f0ff39`; the remaining gap (notice
         during a followed run) is a decision: address it or leave it.
-11. [ ] **B10 — `@file` mention injection drops the `binary` marker**: one
+11. [x] **B10 — `@file` mention injection drops the `binary` marker**: one
         `binary="true"` attribute on the tag, refuse a non-UTF-8 `@file`
         mention, or leave it.
-12. [ ] **B11 — preset seed window values.** Reverses the pinned "seeds never
+12. [x] **B11 — preset seed window values.** Reverses the pinned "seeds never
         invent a window" choice; product call needing sourced per-model
         numbers.
-13. [ ] **C1 — a full toast stack loses head and tail symmetrically**
+13. [x] **C1 — a full toast stack loses head and tail symmetrically**
         (320-char ceiling, centered overlay): top-align toasts, cap the stack
         to 2, or lower the ceiling.
-14. [ ] **C2 — CLI write paths bypass the advisory writer lock.** A check
+14. [x] **C2 — CLI write paths bypass the advisory writer lock.** A check
         would turn today-succeeding invocations into refusals and contradict
         a documented contract unless the docs change too: keep the docs as
         the contract, or make CLI writes refuse while a live writer owns the
         store.
-15. [ ] **C3 — no Home/End transcript jump.** Bind Home/End to top/latest, a
+15. [x] **C3 — no Home/End transcript jump.** Bind Home/End to top/latest, a
         chorded form, or leave it (fixed structural keys are the keybinding
         design's area).
-16. [ ] **C4 — no mouse-wheel scrolling.** Defer for this release (default),
+16. [x] **C4 — no mouse-wheel scrolling.** Defer for this release (default),
         or add SGR mouse tracking + wheel with an enter/leave restoration
         proof.
 17. [ ] **D1 — decide the unmerged worktrees** (merge/abandon/remove; never
@@ -165,7 +171,13 @@ same merge tip. Worktree cleanup has **not** started.
         incorporated via `a850b54`), `C:/code/tb-lane-touch` (`dbf0c2f`).
         The **9 superseded WIP worktrees** at `main` also contain no unique
         work, and `dev` (`715275f`) is an unrelated orphan history.
-        `git worktree list` reports **84** worktrees. Removal is now
+        The 11 improvement-program lane worktrees are now merged too
+        (`fix-cost-prefix` `deba9eb`, `fix-mention-binary` `edb7591`,
+        `feat-compaction-notice` `0db2d82`, `feat-tui-home-end` `0ab329e`,
+        `feat-bundle-toggle` `e907922`, `feat-steering-live` `8044f61`,
+        `fix-toast-fit` `d9915ad`, `fix-compaction-tests` `befa003`,
+        `fix-web-build-type` `9c7c788` and the docs lane).
+        `git worktree list` reports **94** worktrees. Removal is now
         evidence-backed but still owner-gated (and must enumerate reparse
         points first).
 18. [ ] **D2 — session-store backup policy** (the gitignored store was lost
@@ -183,9 +195,11 @@ same merge tip. Worktree cleanup has **not** started.
 
 ## Next engineering work
 
-The safe integration queue is exhausted again. The immediate sequence is
-owner-gated: release decisions A1–A2 → the deferred enforcement call A3 →
-B5–B11 / C1–C4 / D1–D2 as approved → the design shelf. Do not start OAuth.
+The safe integration queue is exhausted. The immediate sequence is
+owner-gated: release decisions A1–A2 → D1 worktree cleanup / D2 backup policy
+→ the design shelf. The A3/B11/C2/C4 decisions are recorded (web-only, leave,
+advisory, defer) and need no further work unless the owner reopens them. Do
+not start OAuth.
 The recorded lane P2s (steering: `finalizeRun` gate-vs-ordering cost write,
 cross-run stamp inversion, expired-snapshot teardown, cross-tab delete,
 same-second cutoff, browser delete/recreate coverage; rewind: `unreadable`→409
@@ -195,9 +209,9 @@ nits) are optional polish, not blockers.
 ## Deferred register (technical reasons; do not start without a payoff)
 
 - **Workspace enforcement (CLI/TUI/serve)** — reverted broad attempt
-  preserved at `.tmp/workspace-enforcement-wip.patch` (≈370 KB, 43 files);
-  do not resume without the A3 owner call. The web gate + PATCH binder are
-  landed.
+  preserved at `.tmp/workspace-enforcement-wip.patch` (≈370 KB, 43 files).
+  **A3 decision recorded 2026-12-01: stay web-client-only for now; the patch
+  is not resumed.** The web gate + PATCH binder are landed.
 - **F forked-context children / D depth > 1** — own designs required.
 - **Structural candidates** TUI-R1–R5/R7, CHAT-R1–R4, SET-S1/S2/S4/S5,
   BE-R1–R5 — broad extraction risk not justified without a concrete payoff
@@ -252,11 +266,12 @@ nits) are optional polish, not blockers.
       `.tmp/wt-temp` KEPT (owner choice). Earlier merged lane worktrees +
       branches were removed in junction-guarded passes (`-d`/cherry `-D`),
       ≈3.0 GiB; keep-set intact (23/23).
-- [ ] **2026-12-01: nothing was removed or pruned.** The three lane
-      worktrees now hold merged commits; the five earlier decision worktrees
-      and the 9 superseded WIP worktrees were content-audited and contain no
-      unique work (D1). Full inventory in
-      `.tmp/review/fleet-inventory-2026-11-30.md` (84 worktrees).
+- [ ] **2026-12-01: nothing was removed or pruned.** The 11
+      improvement-program lane worktrees and the earlier three lane worktrees
+      now hold merged commits; the five earlier decision worktrees and the 9
+      superseded WIP worktrees were content-audited and contain no unique work
+      (D1). Full inventory in `.tmp/review/fleet-inventory-2026-11-30.md`
+      (now **94** worktrees).
 - [ ] This window's merged lane/acceptance worktrees are still present
       (`.tmp/wt-default-workspace`, `.tmp/wt-provider-model-picker`,
       `.tmp/wt-web-workspace`, `.tmp/accept-provider-picker`,

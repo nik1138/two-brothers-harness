@@ -271,9 +271,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prompt instead of a toast; the bound workspace is named in the composer
   status seats plus the existing hero/`/status` surfaces. Tests:
   `web/tests/workspaceStart.test.ts`, the `hero-starters` browser scenario.
+- **TUI Home/End transcript jump:** plain `Home`/`End` now jump the transcript
+  to the top/latest when the composer is empty and no overlay, find bar,
+  mention picker or approval owns input; with text in the composer the editor
+  keeps its own Home/End behavior, and `Ctrl+Home/End` are unchanged. The keys
+  are fixed structural transcript commands (not in the palette, not
+  rebindable). Tests: `tests/tuikeymap.test.ts`,
+  `tests/tuiintegration.test.ts`; docs: `docs/keyboard.md`.
+- **Live dropped-steering notice on the web:** a followed run now shows one
+  bounded notice as soon as its polled/folded run record carries
+  `steering_dropped > 0` ("N steering messages were dropped so far in this
+  run."), and the existing final wording replaces it when the run becomes
+  terminal — one status article, no duplicate. Display-only; no protocol or
+  backend change. Tests: `web/tests/steering.test.ts`,
+  `web/tests/sessionStatus.test.ts`.
+- **Degraded compaction is surfaced to the operator (additive):** a run whose
+  compaction fails fail-soft now carries `warnings?: string[]` on
+  `RunJobResult`/`RunRecord` and the terminal `run_end` event (omitted when
+  empty), and a manual `POST /api/sessions/{name}/compact` summarizer failure
+  answers `200 {compacted:false, degraded:true, warning, reason:"compaction
+  failed"}` instead of a bare 502 (the session stays byte-identical;
+  unexpected internal errors remain 5xx). The web renders one bounded notice
+  for either path. Tests: `tests/server.test.ts`,
+  `tests/compaction.test.ts`, `web/tests/compactionNotice.test.ts`.
+- **Honest plugin bundle toggles (web):** declarative bundles are always on
+  and are no longer offered as disableable "Enabled plugins" rows; the
+  multiselect and its "N of M discovered" feedback cover code plugins only,
+  bundle names are filtered from the saved selection, and the section lists
+  the bundles in a read-only "Always on" list. No backend change. Tests:
+  `web/tests/pluginSelection.test.ts`; docs: `docs/plugins.md`.
+
+### Changed
+
+- **Manual compaction of a summarizer failure is a degraded 200, not a 502:**
+  the summarizer-phase failure class (`CompactionSummarizationError`, with the
+  original error as `cause`) is now the machine-readable signal for a
+  fail-soft compaction; control-flow errors (operator abort, budget stops)
+  still propagate unchanged, and unexpected internal rewrite/IO errors keep
+  the previous 5xx behavior. Existing 409/404/422/499 semantics are
+  unchanged. The response gains the additive `degraded`/`warning` fields; old
+  clients that special-cased 502 for this case must read them.
 
 ### Fixed
 
+- **Cost matching never prices a `-lite`/`-mini`/`-nano` sibling as its
+  bigger model:** the longest-prefix fallback in `priceForModel` now rejects
+  a candidate when the requested id continues with a sibling size segment
+  (`lite`, `mini`, `nano`, `tiny`, `micro`, `small`), so
+  `gemini-2.5-flash-lite` is honestly unknown instead of inheriting the
+  `gemini-2.5-flash` rate. Legitimate dated/preview suffixes
+  (`gpt-4o-mini-2024-07-18`, `claude-sonnet-4-20250514`,
+  `gemini-2.5-flash-preview-05-20`) still resolve. Tests:
+  `tests/cost.test.ts`.
+- **Binary/non-UTF-8 `@file` mentions are refused instead of injected:** the
+  server and TUI mention paths now check the whole file for NUL bytes or
+  invalid UTF-8 (the TUI probes in 64 KiB chunks, so late invalid bytes are
+  caught) and return one clear bounded detail — `@file mentions only attach
+  UTF-8 text files; <rel> is binary` — before rendering any `<file>` block;
+  valid text files, including truncated large ones, keep their existing
+  behavior. Tests: `tests/mentionswiring.test.ts`,
+  `tests/tuiworkspace.test.ts`.
+- **TUI toast stacks fit whole boxes on short terminals:** toast overlays are
+  now fitted to the frame height by dropping whole oldest boxes (newest
+  retained) instead of letting the centred overlay slice the head and tail of
+  the stack; only a single toast taller than the frame is clipped as a last
+  resort. The 320-char text ceiling is unchanged. Tests:
+  `tests/tuiviewlane.test.ts`.
 - **Plugin deadline timers stay ref'd while pending (Node 22):** the plugin
   `register(ctx)` deadline timer introduced with the lifecycle hardening was
   `unref`'d, so on Node 22 a plugin whose `register()` returns a promise that
