@@ -839,6 +839,8 @@ export type RunEvent =
       usage?: RunUsage | null
       /** Additive per-role split; omitted/absent on older backends. */
       usage_by_role?: RunUsageByRole | null
+      /** Additive fail-soft warnings (e.g. degraded compaction). */
+      warnings?: string[]
       run_id: string
       at: number
     }
@@ -1006,6 +1008,10 @@ export interface SessionCompactResult {
   after_events?: number
   /** Why nothing was compacted (`compacted: false`). */
   reason?: string
+  /** True when compaction degraded fail-soft and the session was left unchanged. */
+  degraded?: boolean
+  /** Bounded operator-facing warning for a degraded fail-soft compaction. */
+  warning?: string
 }
 
 /** One workspace file from GET /api/workspaces/{id}/files. */

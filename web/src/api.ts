@@ -455,6 +455,8 @@ export async function compactSession(name: string): Promise<SessionCompactResult
   if (typeof record.before_events === 'number') result.before_events = record.before_events
   if (typeof record.after_events === 'number') result.after_events = record.after_events
   if (typeof record.reason === 'string' && record.reason) result.reason = record.reason
+  if (record.degraded === true) result.degraded = true
+  if (typeof record.warning === 'string' && record.warning) result.warning = record.warning
   return result
 }
 

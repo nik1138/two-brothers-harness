@@ -16,6 +16,7 @@ import { resolveConfig } from "../src/config.ts";
 import { SharedContext, type ChatMessage } from "../src/context.ts";
 import {
   COMPACTION_SUMMARY_PREFIX,
+  CompactionSummarizationError,
   compactContext,
   isCompactionSummary,
   selectCut,
@@ -23,7 +24,8 @@ import {
   serializeEnvelope,
 } from "../src/compaction.ts";
 import { TwoBrothersHarness, type HarnessOptions } from "../src/harness.ts";
-import { MockProvider, type Provider } from "../src/provider.ts";
+import { MockProvider, ProviderAbortError, type Provider } from "../src/provider.ts";
+import { RunBudgetExceededError, RunBudgetUsageError } from "../src/budget.ts";
 import { createMessage, validateMessage, type Message } from "../src/protocol.ts";
 import { restoreContext, SessionStore } from "../src/session.ts";
 
@@ -255,6 +257,78 @@ test("compactContext throws on an empty summary and changes nothing", async () =
   await assert.rejects(() => compactContext(ctx, silent, { keepRecentChars: 1000 }), /no text/);
   assert.deepEqual(ctx.events, before);
   assert.equal(ctx.events.length, events.length);
+});
+
+test("compactContext does not wrap unexpected internal rewrite failures as summarization errors", async () => {
+  const events = longTranscript().events;
+  const store = {
+    append() {
+      // no-op: this test only exercises the compaction rewrite boundary
+    },
+    rewrite() {
+      throw new Error("disk exploded");
+    },
+  } as unknown as SessionStore;
+  const ctx = buildContext(events, store);
+  const before = JSON.parse(JSON.stringify(ctx.events));
+  await assert.rejects(
+    () => compactContext(ctx, new RecordingProvider(), { keepRecentChars: 1000 }),
+    (err: unknown) =>
+      err instanceof Error &&
+      !(err instanceof CompactionSummarizationError) &&
+      /disk exploded/.test(err.message),
+  );
+  assert.deepEqual(ctx.events, before);
+});
+
+test("compactContext propagates ProviderAbortError from summarization unchanged", async () => {
+  const { ctx } = longTranscript();
+  const before = JSON.parse(JSON.stringify(ctx.events));
+  const aborting: Provider = {
+    chat: async () => {
+      throw new ProviderAbortError();
+    },
+  };
+  await assert.rejects(
+    () => compactContext(ctx, aborting, { keepRecentChars: 1000 }),
+    (err: unknown) => err instanceof ProviderAbortError && !(err instanceof CompactionSummarizationError),
+  );
+  assert.deepEqual(ctx.events, before);
+});
+
+test("compactContext propagates run-budget errors from summarization unchanged", async () => {
+  const { ctx } = longTranscript();
+  const before = JSON.parse(JSON.stringify(ctx.events));
+  const budgetExceeded: Provider = {
+    chat: async () => {
+      throw new RunBudgetExceededError({
+        role: "senior",
+        kind: "compaction",
+        unit: "tokens",
+        phase: "before",
+        required: 10,
+        limit: 5,
+        remaining: 5,
+      });
+    },
+  };
+  await assert.rejects(
+    () => compactContext(ctx, budgetExceeded, { keepRecentChars: 1000 }),
+    (err: unknown) =>
+      err instanceof RunBudgetExceededError && !(err instanceof CompactionSummarizationError),
+  );
+  assert.deepEqual(ctx.events, before);
+
+  const usageErr: Provider = {
+    chat: async () => {
+      throw new RunBudgetUsageError("bad usage");
+    },
+  };
+  await assert.rejects(
+    () => compactContext(ctx, usageErr, { keepRecentChars: 1000 }),
+    (err: unknown) => err instanceof RunBudgetUsageError && !(err instanceof CompactionSummarizationError),
+  );
+  assert.deepEqual(ctx.events, before);
 });
 
 // ---------------------------------------------------------------------------

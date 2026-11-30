@@ -299,7 +299,11 @@ import {
   type AcceptanceConfig,
   type AcceptanceConfigPatch,
 } from "./acceptance.ts";
-import { compactContext, type CompactionSettings } from "./compaction.ts";
+import {
+  CompactionSummarizationError,
+  compactContext,
+  type CompactionSettings,
+} from "./compaction.ts";
 import { RunBudgetExceededError, type RunBudget } from "./budget.ts";
 import { discoverCommands, expandCommand, matchCommand, type CommandCatalog } from "./commands.ts";
 import { mergeBundleCommands, mergeBundleSkills } from "./pluginbundle.ts";
@@ -2425,6 +2429,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         // split the record will carry), so it survives a restart rebuild and
         // never disagrees with the TUI's identical rule.
         costByRole: estimateRecordCostByRole(result.usageByRole),
+        ...(Array.isArray(result.warnings) && result.warnings.length > 0
+          ? { warnings: [...result.warnings] }
+          : {}),
       };
     };
   }
@@ -3357,6 +3364,16 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           // releases through the `finally`.
           if (abort.signal.aborted) {
             throw new HttpError(499, "compaction aborted by the client");
+          }
+          // Fail-soft: summarization-phase failures degrade the manual
+          // compaction instead of surfacing a hard 502. The session is left
+          // byte-identical (compactContext rewrites only on success) and the
+          // operator gets a bounded warning they can act on. Unexpected
+          // internal compaction errors keep the previous 5xx behavior.
+          if (exc instanceof CompactionSummarizationError) {
+            const message = `context compaction failed (${errorDetail(exc)}); the session was not compacted`;
+            console.warn(`[two-brothers] manual compaction failed for ${name}: ${message}`);
+            return { compacted: false, degraded: true, warning: message, reason: "compaction failed" };
           }
           throw new HttpError(502, errorDetail(exc));
         }

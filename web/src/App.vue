@@ -85,6 +85,7 @@ import {
   steerTextError,
   steeringDropNotice as steeringDropNoticeForRun,
 } from './steering'
+import { formatCompactionWarning } from './compactionNotice'
 import {
   operatorTurnIndexes,
   rewindActionFor,
@@ -1997,7 +1998,7 @@ function handleRunEvent(runId: string, raw: string, eventId: string) {
       setRunError(run.session, String(data.message ?? 'run error'))
       reportError(String(data.message ?? 'run error'))
       break
-    case 'run_end':
+    case 'run_end': {
       if (data.usage) {
         runUsageBySession.value = { ...runUsageBySession.value, [run.session]: data.usage }
       }
@@ -2008,7 +2009,12 @@ function handleRunEvent(runId: string, raw: string, eventId: string) {
         [run.session]: normalizeUsageByRole(data.usage_by_role),
       }
       finalizeRun(runId, data.status, runErrorBySession.value[run.session] ?? null)
+      const warning = Array.isArray(data.warnings)
+        ? data.warnings.find((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : undefined
+      if (warning) showNotice(formatCompactionWarning(warning))
       break
+    }
   }
 }
 
@@ -2929,6 +2935,8 @@ async function runCompactCommand(): Promise<void> {
           : ''
       await loadSession(name)
       showNotice(`Session compacted${counts}.`)
+    } else if (result.degraded || typeof result.warning === 'string') {
+      showNotice(formatCompactionWarning(result.warning))
     } else {
       showNotice(
         result.reason
