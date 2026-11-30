@@ -162,6 +162,74 @@ test("@file mentions refuse unknown, absolute, escaping and sensitive paths hone
   }
 });
 
+test("@file mentions refuse binary/non-UTF-8 files with a clear detail and no garbled block", async () => {
+  const root = tempDir("tb-tui-mentions-binary-");
+  try {
+    fs.mkdirSync(path.join(root, "assets"));
+    fs.writeFileSync(path.join(root, "docs.txt"), "hello\n");
+    fs.writeFileSync(path.join(root, "assets", "nul.bin"), Buffer.from([0x61, 0x00, 0x62]));
+    fs.writeFileSync(
+      path.join(root, "assets", "utf16le.txt"),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("hello", "utf16le")]),
+    );
+    fs.writeFileSync(path.join(root, "assets", "invalid.bin"), Buffer.from([0xc3, 0x28, 0x80, 0xff]));
+
+    // Invalid byte after the bounded 80 KB injection window: the whole file must
+    // be probed, not just the prefix.
+    const lateInvalid = Buffer.alloc(90_000, 0x61);
+    lateInvalid[85_000] = 0xff;
+    fs.writeFileSync(path.join(root, "assets", "late.bin"), lateInvalid);
+
+    const workspace = new Workspace(root);
+
+    const cases: Array<[string, RegExp]> = [
+      ["read @assets/nul.bin", /@file mentions only attach UTF-8 text files; assets\/nul\.bin is binary/],
+      [
+        "read @assets/utf16le.txt",
+        /@file mentions only attach UTF-8 text files; assets\/utf16le\.txt is binary/,
+      ],
+      [
+        "read @assets/invalid.bin",
+        /@file mentions only attach UTF-8 text files; assets\/invalid\.bin is binary/,
+      ],
+      [
+        "read @assets/late.bin",
+        /@file mentions only attach UTF-8 text files; assets\/late\.bin is binary/,
+      ],
+    ];
+    for (const [task, pattern] of cases) {
+      const resolved = resolveFileMentions(task, workspace);
+      assert.equal(resolved.ok, false, task);
+      if (!resolved.ok) {
+        assert.match(resolved.errors.join("\n"), pattern);
+        assert.equal(
+          resolved.errors.join("\n").includes("<file "),
+          false,
+          `garbled file block leaked for ${task}`,
+        );
+      }
+    }
+
+    // Control: normal UTF-8 text still attaches.
+    const ok = resolveFileMentions("read @./docs.txt", workspace);
+    assert.ok(ok.ok);
+    assert.deepEqual(ok.plan.names, ["docs.txt"]);
+    assert.ok(ok.plan.blocks[0]?.includes("hello\n"));
+
+    // Large valid UTF-8 control: whole-file probe accepts it; injection stays
+    // bounded/truncated.
+    const large = "a".repeat(21_000) + "\n";
+    fs.writeFileSync(path.join(root, "assets", "large.txt"), large);
+    const largeOk = resolveFileMentions("read @assets/large.txt", workspace);
+    assert.ok(largeOk.ok);
+    assert.deepEqual(largeOk.plan.names, ["assets/large.txt"]);
+    assert.equal(largeOk.plan.blocks[0]?.includes("… [file truncated]"), true);
+    assert.equal(largeOk.plan.blocks[0]?.includes("\uFFFD"), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("@file mentions: no mentions is a no-op (plain tasks unchanged)", () => {
   const root = tempDir("tb-tui-mentions-none-");
   try {

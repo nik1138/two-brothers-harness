@@ -1000,11 +1000,48 @@ export type FileMentionResolution =
   | { ok: true; plan: FileAttachmentPlan }
   | { ok: false; errors: string[] };
 
+const MENTION_BINARY_PROBE_CHUNK_BYTES = 64 * 1024;
+
 /**
- * Read at most `maxBytes` of a file as UTF-8 (bounded synchronous read, the
- * operator-submission path). Returns the text and whether the file was larger.
+ * Probe a whole file for binary/non-UTF-8 content without retaining it.
+ * Returns true when the file contains NUL bytes or is not valid UTF-8 text.
+ * The decoder is flushed at EOF, so an incomplete trailing UTF-8 sequence is
+ * binary (no incomplete-tail tolerance for the whole-file probe).
  */
-function readBoundedFileText(target: string, maxBytes: number, size: number): {
+function isBinaryMentionFile(target: string): boolean {
+  const fd = fs.openSync(target, "r");
+  try {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const chunk = Buffer.alloc(MENTION_BINARY_PROBE_CHUNK_BYTES);
+    for (;;) {
+      const read = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (read <= 0) break;
+      const buf = chunk.subarray(0, read);
+      if (buf.includes(0)) return true;
+      try {
+        decoder.decode(buf, { stream: true });
+      } catch {
+        return true;
+      }
+    }
+    try {
+      decoder.decode();
+      return false;
+    } catch {
+      return true;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Read at most `maxBytes` of a file as UTF-8 for injection. The caller has
+ * already validated the whole file is not binary/non-UTF-8; this read keeps
+ * only the bounded prefix. If the prefix ends mid-codepoint (a truncated read),
+ * the incomplete tail is dropped from the injected text.
+ */
+function readBoundedMentionText(target: string, maxBytes: number, size: number): {
   text: string;
   truncated: boolean;
 } {
@@ -1018,8 +1055,23 @@ function readBoundedFileText(target: string, maxBytes: number, size: number): {
   } finally {
     fs.closeSync(fd);
   }
-  const raw = buffer.subarray(0, read).toString("utf-8");
-  const truncated = size > read || raw.length > MENTION_MAX_FILE_CHARS;
+  const rawBuf = buffer.subarray(0, read);
+  const prefixTruncated = size > read;
+  let raw = "";
+  if (prefixTruncated) {
+    // The whole file is valid UTF-8, but this prefix may cut mid-codepoint.
+    // Decode in stream mode so the incomplete tail is not rendered as U+FFFD.
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    try {
+      raw = decoder.decode(rawBuf, { stream: true });
+    } catch {
+      // Should not happen after a whole-file probe, but be defensive.
+      raw = rawBuf.toString("utf-8");
+    }
+  } else {
+    raw = rawBuf.toString("utf-8");
+  }
+  const truncated = prefixTruncated || raw.length > MENTION_MAX_FILE_CHARS;
   return {
     text: raw.length > MENTION_MAX_FILE_CHARS ? raw.slice(0, MENTION_MAX_FILE_CHARS) : raw,
     truncated,
@@ -1088,9 +1140,22 @@ export function resolveFileMentions(
       errors.push(`cannot attach file "@${raw}": ${messageOf(exc)}`);
       continue;
     }
+    let binary = false;
+    try {
+      binary = isBinaryMentionFile(target);
+    } catch (exc) {
+      errors.push(`cannot attach file "@${raw}": ${messageOf(exc)}`);
+      continue;
+    }
+    if (binary) {
+      errors.push(
+        `cannot attach file "@${raw}": @file mentions only attach UTF-8 text files; ${rel} is binary`,
+      );
+      continue;
+    }
     let read: { text: string; truncated: boolean };
     try {
-      read = readBoundedFileText(target, MENTION_MAX_FILE_CHARS * 4, size);
+      read = readBoundedMentionText(target, MENTION_MAX_FILE_CHARS * 4, size);
     } catch (exc) {
       errors.push(`cannot attach file "@${raw}": ${messageOf(exc)}`);
       continue;

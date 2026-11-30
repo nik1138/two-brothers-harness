@@ -2619,6 +2619,12 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           const detail = typeof read.error === "string" ? read.error : "cannot read file";
           throw new HttpError(400, `cannot attach file "@${raw}": ${detail}`);
         }
+        if (read.binary === true) {
+          throw new HttpError(
+            400,
+            `cannot attach file "@${raw}": @file mentions only attach UTF-8 text files; ${rel} is binary`,
+          );
+        }
         if (read.content.includes("\u0000")) {
           throw new HttpError(400, `cannot attach file "@${raw}": not a text file`);
         }
