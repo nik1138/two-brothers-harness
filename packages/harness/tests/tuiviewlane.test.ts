@@ -72,7 +72,7 @@ import {
   statusBarSegments,
   transientHintFor,
 } from "../src/tui/view/statusbar.ts";
-import { renderToast, renderToasts } from "../src/tui/view/toast.ts";
+import { fitToastBlocks, renderToast, renderToasts, renderToastsFitted } from "../src/tui/view/toast.ts";
 import {
   homeTranscriptScroll,
   latestTranscriptScroll,
@@ -401,6 +401,92 @@ test("toasts: textual levels, details and stacks wrap without truncation", () =>
   assert.ok(text.includes("line one"));
   assertRows(rows, 30);
   assert.deepEqual(renderToast(toasts[0]!, { width: 0 }), []);
+});
+
+test("toasts: fitToastBlocks keeps newest whole boxes and drops oldest first", () => {
+  const blocks = [["A1", "A2", "A3"], ["B1", "B2", "B3"], ["C1", "C2", "C3"]];
+  assert.deepEqual(fitToastBlocks(blocks, 9), blocks);
+  assert.deepEqual(fitToastBlocks(blocks, 7), [["B1", "B2", "B3"], ["C1", "C2", "C3"]]);
+  assert.deepEqual(fitToastBlocks(blocks, 6), [["B1", "B2", "B3"], ["C1", "C2", "C3"]]);
+  assert.deepEqual(fitToastBlocks(blocks, 3), [["C1", "C2", "C3"]]);
+  assert.deepEqual(fitToastBlocks(blocks, 2), [["C1", "C2"]], "newest box clips only as a last resort");
+  assert.deepEqual(fitToastBlocks(blocks, 0), []);
+});
+
+test("toasts: a 24-row frame keeps all three whole toast boxes", () => {
+  const options = {
+    width: 80,
+    height: 24,
+    model: addNotice(addUserBlock(createTuiModel(), "hello"), "info", "ready"),
+    editor: createEditor(""),
+    status: { mode: "consult", seniorModel: "s", juniorModel: "j", sessionName: "new", cwd: "/work" },
+    theme: plainTheme,
+  };
+  const toasts = [
+    { id: "t1", level: "info" as const, text: "first" },
+    { id: "t2", level: "warn" as const, text: "second" },
+    { id: "t3", level: "success" as const, text: "third" },
+  ];
+  const lines = renderScreen({ ...options, toasts });
+  const text = lines.join("\n");
+  for (const label of ["INFO  first", "WARN  second", "SUCCESS  third"]) {
+    assert.ok(text.includes(label), label);
+  }
+  assertRows(lines, 80, 24);
+});
+
+test("toasts: a short frame renders whole boxes only, newest retained, oldest dropped", () => {
+  const toasts = [
+    { id: "t1", level: "info" as const, text: "oldest", details: "old detail" },
+    { id: "t2", level: "warn" as const, text: "middle", details: "mid detail" },
+    { id: "t3", level: "success" as const, text: "newest", details: "new detail" },
+  ];
+  const blocks = toasts.map((toast) => renderToast(toast, { width: 40 }));
+  const total = blocks.reduce((sum, block) => sum + block.length, 0);
+  const shortHeight = blocks[1]!.length + blocks[2]!.length; // fits newest two, not all three
+  assert.ok(shortHeight < total);
+  const fitted = fitToastBlocks(blocks, shortHeight);
+  assert.deepEqual(fitted, [blocks[1], blocks[2]]);
+  const rows = fitted.flat();
+  const text = rows.join("\n");
+  assert.ok(!text.includes("oldest"));
+  assert.ok(text.includes("middle"));
+  assert.ok(text.includes("newest"));
+  // Whole boxes only: every selected toast's borders are present.
+  assert.equal(rows.filter((row) => row.includes("╭")).length, 2);
+  assert.equal(rows.filter((row) => row.includes("╰")).length, 2);
+});
+
+test("toasts: a single toast taller than the frame renders clipped as a last resort", () => {
+  const toast = { id: "t1", level: "error" as const, text: "line", details: "d1\nd2\nd3\nd4\nd5" };
+  const block = renderToast(toast, { width: 30 });
+  assert.ok(block.length > 4);
+  const clipped = fitToastBlocks([block], 4);
+  assert.equal(clipped.length, 1);
+  assert.equal(clipped[0]!.length, 4);
+  assert.ok(clipped[0]![0]!.includes("╭"), "keeps the top of the newest box");
+  assertRows(clipped[0]!, 30, 4);
+});
+
+test("toasts: normal toast rendering is byte-identical when it fits", () => {
+  const toasts = [
+    { id: "t1", level: "success" as const, text: "Saved" },
+    { id: "t2", level: "warn" as const, text: "Careful", details: "detail" },
+  ];
+  const options = { width: 40, theme: plainTheme };
+  assert.deepEqual(renderToastsFitted(toasts, options, 100), renderToasts(toasts, options));
+  const screen = {
+    width: 80,
+    height: 30,
+    model: addNotice(addUserBlock(createTuiModel(), "hello"), "info", "ready"),
+    editor: createEditor(""),
+    status: { mode: "consult", seniorModel: "s", juniorModel: "j", sessionName: "new", cwd: "/work" },
+    theme: plainTheme,
+  };
+  const withFit = renderScreen({ ...screen, toasts });
+  const directRows = renderToasts(toasts, { width: 64, theme: plainTheme });
+  const text = withFit.join("\n");
+  for (const row of directRows) assert.ok(text.includes(row), row);
 });
 
 test("composer: contained multiline draft shows only input and key hints", () => {

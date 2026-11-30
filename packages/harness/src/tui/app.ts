@@ -1575,10 +1575,11 @@ function messageOf(exc: unknown): string {
  * widest level label — `SUCCESS` plus the two-space gap after it — takes 9 of
  * the first row's columns, so 9 + 320 = 329 still fits six 60-column text rows
  * (ceiling division): 320 chars is six text rows plus the two borders — eight
- * rows per toast. Up to three toasts stack (oldest first), so even a full stack
- * is 24 rows: an ordinary 24-row terminal shows every box whole instead of
- * cropping the newest tail. Same ceiling as the `/fork` and `/rewind` notice
- * helpers.
+ * rows per toast. Up to three toasts stack in caller order; when the stack
+ * does not fit the available overlay height, the TUI keeps the newest whole
+ * boxes and drops the oldest first (a single toast taller than the frame is
+ * clipped only as a last resort). Same ceiling as the `/fork` and `/rewind`
+ * notice helpers.
  */
 export const TOAST_TEXT_MAX_CHARS = 320;
 
