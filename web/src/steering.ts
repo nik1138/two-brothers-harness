@@ -109,15 +109,35 @@ export function steeredNotice(result: Pick<RunSteerResult, 'pending'> | null | u
   return `Steer queued — it is applied at the run's next step${suffix}.`
 }
 
+/** Bounded aggregate drop count, or 0 when absent/invalid. */
+function steeringDropCount(value: unknown): number {
+  const count = typeof value === 'number' && Number.isInteger(value) ? value : 0
+  return count > 0 ? count : 0
+}
+
 /** One bounded terminal notice for the run record's aggregate drop count. */
 export function droppedSteeringNotice(value: unknown): string | null {
-  const count = typeof value === 'number' && Number.isInteger(value) ? value : 0
+  const count = steeringDropCount(value)
   if (count <= 0) return null
   if (count > 9999) {
     return 'More than 9,999 steering messages were dropped and not applied to this run.'
   }
   const noun = count === 1 ? 'message was' : 'messages were'
   return `${count.toLocaleString('en-US')} steering ${noun} dropped and not applied to this run.`
+}
+
+/**
+ * One bounded live notice for a non-terminal run's aggregate drop count. The
+ * count is not final while the run is still going, so the wording stays honest.
+ */
+export function liveSteeringDropNotice(value: unknown): string | null {
+  const count = steeringDropCount(value)
+  if (count <= 0) return null
+  if (count > 9999) {
+    return 'More than 9,999 steering messages were dropped so far in this run.'
+  }
+  const noun = count === 1 ? 'message was' : 'messages were'
+  return `${count.toLocaleString('en-US')} steering ${noun} dropped so far in this run.`
 }
 
 /** Run statuses whose record carries a final `steering_dropped` aggregate. */
@@ -139,6 +159,26 @@ export function terminalSteeringDropNotice(input: {
   const run = input?.lastRun ?? null
   if (!run || !TERMINAL_RUN_STATUSES.includes(String(run.status))) return null
   return droppedSteeringNotice(run.steering_dropped)
+}
+
+/**
+ * The shell's ONE dropped-steering notice for the newest run record, or null.
+ * A non-terminal newest record with drops gets an honest "so far" notice; a
+ * terminal record gets the final aggregate wording. The newest record owns the
+ * notice, so a queued successor with no drops hides it. At most one notice is
+ * returned for any input.
+ */
+export function steeringDropNotice(input: {
+  lastRun?: { status?: string; steering_dropped?: unknown } | null
+} | null): string | null {
+  const run = input?.lastRun ?? null
+  if (!run) return null
+  const count = steeringDropCount(run.steering_dropped)
+  if (count <= 0) return null
+  if (TERMINAL_RUN_STATUSES.includes(String(run.status))) {
+    return droppedSteeringNotice(count)
+  }
+  return liveSteeringDropNotice(count)
 }
 
 /**

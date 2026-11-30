@@ -19,11 +19,14 @@ import {
   clampSteerPending,
   droppedSteeringNotice,
   isSteerableStatus,
+  liveSteeringDropNotice,
   steerAvailability,
   steerFailureNotice,
   steerHelp,
   steeredNotice,
   steerTextError,
+  steeringDropNotice,
+  terminalSteeringDropNotice,
 } from '../src/steering'
 
 test('only running and waiting runs can take a steer (queued/terminal cannot)', () => {
@@ -144,4 +147,87 @@ test('rejected steers are reported honestly (backend detail wins)', () => {
   assert.match(steerFailureNotice({ status: 409 }), /cannot take steering right now/)
   assert.equal(steerFailureNotice({ status: 500, detail: 'boom' }), 'boom')
   assert.match(steerFailureNotice({ status: 500 }), /HTTP 500/)
+})
+
+test('live steering drop notice is bounded, honest, and "so far"', () => {
+  for (const value of [undefined, null, 0, -1, 1.5, 2.9, Number.NaN, Number.POSITIVE_INFINITY, '2']) {
+    assert.equal(liveSteeringDropNotice(value), null)
+  }
+  assert.equal(
+    liveSteeringDropNotice(1),
+    '1 steering message was dropped so far in this run.',
+  )
+  assert.equal(
+    liveSteeringDropNotice(2),
+    '2 steering messages were dropped so far in this run.',
+  )
+  assert.equal(
+    liveSteeringDropNotice(10000),
+    'More than 9,999 steering messages were dropped so far in this run.',
+  )
+  assert.doesNotMatch(liveSteeringDropNotice(2) ?? '', /not applied|delivered|queued/i)
+})
+
+test('steeringDropNotice shows live "so far" for non-terminal runs and final wording for terminal runs', () => {
+  assert.equal(steeringDropNotice(null), null)
+  assert.equal(steeringDropNotice({}), null)
+  assert.equal(steeringDropNotice({ lastRun: null }), null)
+  assert.equal(steeringDropNotice({ lastRun: { status: 'running' } }), null)
+  assert.equal(steeringDropNotice({ lastRun: { status: 'running', steering_dropped: 0 } }), null)
+
+  assert.equal(
+    steeringDropNotice({ lastRun: { status: 'running', steering_dropped: 1 } }),
+    '1 steering message was dropped so far in this run.',
+  )
+  assert.equal(
+    steeringDropNotice({ lastRun: { status: 'waiting', steering_dropped: 2 } }),
+    '2 steering messages were dropped so far in this run.',
+  )
+  assert.equal(
+    steeringDropNotice({ lastRun: { status: 'queued', steering_dropped: 3 } }),
+    '3 steering messages were dropped so far in this run.',
+  )
+
+  for (const status of ['completed', 'failed', 'cancelled']) {
+    assert.equal(
+      steeringDropNotice({ lastRun: { status, steering_dropped: 2 } }),
+      '2 steering messages were dropped and not applied to this run.',
+      status,
+    )
+  }
+  assert.equal(
+    steeringDropNotice({ lastRun: { status: 'completed', steering_dropped: 10000 } }),
+    'More than 9,999 steering messages were dropped and not applied to this run.',
+  )
+})
+
+test('a running record that becomes terminal yields one notice, not a duplicate', () => {
+  const running = steeringDropNotice({ lastRun: { status: 'running', steering_dropped: 2 } })
+  const terminal = steeringDropNotice({ lastRun: { status: 'completed', steering_dropped: 2 } })
+  assert.equal(running, '2 steering messages were dropped so far in this run.')
+  assert.equal(terminal, '2 steering messages were dropped and not applied to this run.')
+  // The shell renders one article from one computed string: each input yields exactly one notice.
+  assert.notEqual(running, terminal)
+  assert.equal(steeringDropNotice({ lastRun: { status: 'completed', steering_dropped: 0 } }), null)
+})
+
+test('queued successor semantics: newest record owns the notice', () => {
+  // A queued successor with drops shows an honest "so far" notice (non-terminal).
+  assert.equal(
+    steeringDropNotice({ lastRun: { status: 'queued', steering_dropped: 1 } }),
+    '1 steering message was dropped so far in this run.',
+  )
+  // A queued successor with no drops hides the notice.
+  assert.equal(steeringDropNotice({ lastRun: { status: 'queued', steering_dropped: 0 } }), null)
+  assert.equal(steeringDropNotice({ lastRun: { status: 'queued' } }), null)
+})
+
+test('terminalSteeringDropNotice keeps its terminal-only gate contract', () => {
+  assert.equal(terminalSteeringDropNotice({ live: true, lastRun: { status: 'completed', steering_dropped: 2 } }), null)
+  assert.equal(terminalSteeringDropNotice({ queued: true, lastRun: { status: 'completed', steering_dropped: 2 } }), null)
+  assert.equal(terminalSteeringDropNotice({ lastRun: { status: 'running', steering_dropped: 2 } }), null)
+  assert.equal(
+    terminalSteeringDropNotice({ lastRun: { status: 'completed', steering_dropped: 2 } }),
+    '2 steering messages were dropped and not applied to this run.',
+  )
 })

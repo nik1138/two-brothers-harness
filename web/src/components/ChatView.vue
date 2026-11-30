@@ -72,7 +72,7 @@ const props = defineProps<{
   dockedApprovalId?: string | null
   /** Inline failure card at the tail of the stream (G-5 contract, optional). */
   runError?: string | null
-  /** One neutral terminal notice when accepted steering was not applied. */
+  /** One neutral notice when accepted steering was dropped in the newest run. */
   steeringDropNotice?: string | null
   /** Retry handler for the failure card; the button hides when omitted. */
   onRetry?: () => void
