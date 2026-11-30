@@ -1,11 +1,11 @@
-﻿/**
+/**
  * Pure helpers for the Plugins settings section: declarative bundles are always
  * discovered and not toggleable, so the Enabled-plugins multiselect covers code
  * plugins only. Tolerates empty/undefined descriptor lists.
  */
 import type { PluginDescriptor } from './api'
 
-export interface PluginToggleOption {
+export type PluginToggleOption = {
   label: string
   value: string
 }
