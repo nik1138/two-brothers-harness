@@ -347,8 +347,37 @@ function log(msg) {
 // Every scenario attaches this collector and asserts before passing, so any
 // app-side console error / uncaught page error (e.g. a TypeError inside a Vue
 // computed) fails the scenario instead of passing silently.
+function attachRunTracker(page) {
+  if (page.__tbRunTrackerAttached) return
+  page.__tbRunTrackerAttached = true
+  page.__tbSubmittedRun = null
+  page.on('response', (res) => {
+    let url
+    try {
+      url = new URL(res.url())
+    } catch {
+      return
+    }
+    if (res.request().method() !== 'POST' || url.pathname !== '/api/runs') return
+    page.__tbPendingSubmission = false
+    if (!res.ok()) {
+      page.__tbSubmittedRun = null
+      return
+    }
+    void res
+      .json()
+      .then((body) => {
+        if (body && typeof body === 'object' && typeof body.run_id === 'string') {
+          page.__tbSubmittedRun = { origin: url.origin, runId: body.run_id }
+        }
+      })
+      .catch(() => undefined)
+  })
+}
+
 function attachConsoleGuard(page) {
   const errors = []
+  attachRunTracker(page)
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`)
   })
@@ -961,18 +990,40 @@ async function chooseMode(page, mode) {
  */
 async function sendTask(page, task, { mode = 'consult' } = {}) {
   if (mode !== 'consult') await chooseMode(page, mode)
+  if (page.__tbRunTrackerAttached) {
+    page.__tbPendingSubmission = true
+    page.__tbSubmittedRun = null
+  }
   await page.locator('textarea.composer-input').fill(task)
   await page.locator('textarea.composer-input').press('Enter')
+}
+
+async function isTrackedRunTerminal(run) {
+  try {
+    const res = await fetch(`${run.origin}/api/runs/${encodeURIComponent(run.runId)}`)
+    if (!res.ok) return false
+    const record = await res.json()
+    return ['completed', 'failed', 'cancelled'].includes(record?.status)
+  } catch {
+    return false
+  }
 }
 
 /** Wait until the followed run finishes (Stop button gone, Send visible again). */
 async function waitForRunEnd(page, timeout = 90000) {
   await waitFor(
-    async () =>
-      (await page.locator('form[aria-label="New task"] button:has-text("Stop")').count()) === 0 &&
-      (await page.locator('form[aria-label="New task"] button[type="submit"]').count()) === 1,
-    { timeout, desc: 'run to finish (Send button back)' },
+    async () => {
+      if (page.__tbPendingSubmission) return false
+      const tracked = page.__tbSubmittedRun
+      if (tracked && !(await isTrackedRunTerminal(tracked))) return false
+      return (
+        (await page.locator('form[aria-label="New task"] button:has-text("Stop")').count()) === 0 &&
+        (await page.locator('form[aria-label="New task"] button[type="submit"]').count()) === 1
+      )
+    },
+    { timeout, desc: 'run to finish (tracked backend record terminal and Send button back)' },
   )
+  if (page.__tbRunTrackerAttached) page.__tbSubmittedRun = null
 }
 
 // -- scenario: chat + resume --------------------------------------------------------
