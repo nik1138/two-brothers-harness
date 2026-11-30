@@ -1796,9 +1796,10 @@ What landed, as recorded behavior:
   `tests/server.test.ts` (route shapes, one-fetch sharing, curated/400/404/503
   mapping, settings byte-identical, no key material, `catalog_id` flows), plus
   `web/tests/modelsDev.test.ts`, `web/tests/modelsDevWiring.test.ts` and
-  `web/tests/providerSettings.test.ts` additions. No browser E2E scenario in
-  this slice (the catalog URL is a constant; the design defers a hermetic
-  scenario until a URL override lands).
+  `web/tests/providerSettings.test.ts` additions. The follow-up hermetic
+  `settings-provider-catalog` browser scenario intercepts the catalog routes and
+  covers browse/import/save, role selection, missing provider URLs and
+  model-level URL fallback; it is registered in `e2e/scenario-registry.mjs`.
 - No new runtime dependency, no protocol/schema/`typescript/` change, no new
   write route, no automatic save or background sync, no shipped snapshot.
 
