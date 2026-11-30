@@ -159,13 +159,24 @@ test('a 409 record/workspace conflict surfaces its honest detail', async () => {
   }
 })
 
-test('a malformed success body degrades to an empty, non-crashing result', async () => {
+test('a wrong-shaped success body surfaces a bounded ApiError', async () => {
   const stub = stubFetch([{ body: 'not an object' }])
   try {
-    const preview = await previewRunUndo('chat.jsonl', 'run-1')
-    assert.deepEqual(preview, { statuses: [] })
-    const result = await applyRunUndo('chat.jsonl', 'run-1')
-    assert.deepEqual(result, { applied: 0, refused: 0, failed: 0, files: [] })
+    for (const call of [
+      () => previewRunUndo('chat.jsonl', 'run-1'),
+      () => applyRunUndo('chat.jsonl', 'run-1'),
+    ]) {
+      await assert.rejects(call, (error: unknown) => {
+        assert.ok(error instanceof ApiError)
+        assert.equal(error.status, 200)
+        assert.equal(
+          error.message,
+          'API returned an invalid response for /api/sessions/chat.jsonl/undo/run-1 (HTTP 200)',
+        )
+        assert.ok(!error.message.includes('not an object'))
+        return true
+      })
+    }
   } finally {
     stub.restore()
   }

@@ -85,9 +85,38 @@ async function requestRaw(url: string, init?: RequestInit): Promise<Response> {
   return res
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+interface JsonRequestOptions {
+  allowNull?: boolean
+  allowArray?: boolean
+  validate?: (body: unknown) => boolean
+}
+
+function endpointLabel(url: string): string {
+  const path = url.split(/[?#]/, 1)[0] || url
+  return path.length > 160 ? `${path.slice(0, 159)}…` : path
+}
+
+async function request<T>(
+  url: string,
+  init?: RequestInit,
+  options: JsonRequestOptions = {},
+): Promise<T> {
   const res = await requestRaw(url, init)
-  return (await res.json()) as T
+  const endpoint = endpointLabel(url)
+  let body: unknown
+  try {
+    body = await res.json()
+  } catch {
+    throw new ApiError(`API returned invalid JSON for ${endpoint} (HTTP ${res.status})`, res.status)
+  }
+  const validShape =
+    body === null
+      ? options.allowNull === true
+      : typeof body === 'object' && (options.allowArray === true || !Array.isArray(body))
+  if (!validShape || (options.validate && !options.validate(body))) {
+    throw new ApiError(`API returned an invalid response for ${endpoint} (HTTP ${res.status})`, res.status)
+  }
+  return body as T
 }
 
 function json(method: string, body: unknown): RequestInit {
@@ -98,7 +127,10 @@ function json(method: string, body: unknown): RequestInit {
 
 export async function listSessions(workspaceId?: string | null): Promise<SessionInfo[]> {
   const q = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''
-  return request<SessionInfo[]>(`/api/sessions${q}`)
+  return request<SessionInfo[]>(`/api/sessions${q}`, undefined, {
+    allowArray: true,
+    validate: Array.isArray,
+  })
 }
 
 export async function getSession(name: string): Promise<SessionDetail> {
@@ -114,6 +146,8 @@ export async function getSessionRuntimeEvents(name: string): Promise<SessionRunt
 export async function listSessionSubagents(name: string): Promise<SubagentInfo[]> {
   const body = await request<unknown>(
     `/api/sessions/${encodeURIComponent(name)}/subagents`,
+    undefined,
+    { allowArray: true },
   )
   return normalizeSubagentList(body)
 }
@@ -292,7 +326,10 @@ export async function exportSession(
 // -- workspaces ---------------------------------------------------------------
 
 export async function listWorkspaces(): Promise<Workspace[]> {
-  return request<Workspace[]>('/api/workspaces')
+  return request<Workspace[]>('/api/workspaces', undefined, {
+    allowArray: true,
+    validate: Array.isArray,
+  })
 }
 
 export async function addWorkspace(body: WorkspaceCreateRequest): Promise<Workspace> {
@@ -333,7 +370,11 @@ export async function reorderWorkspaces(ids: string[]): Promise<Workspace[]> {
  * the server into a run, never served here.
  */
 export async function listSkills(): Promise<SkillListResponse> {
-  const body = await request<SkillListResponse | SkillInfo[]>('/api/skills')
+  const body = await request<SkillListResponse | SkillInfo[]>(
+    '/api/skills',
+    undefined,
+    { allowArray: true },
+  )
   if (Array.isArray(body)) return { skills: body, diagnostics: [] }
   return {
     skills: Array.isArray(body?.skills) ? body.skills : [],
@@ -343,7 +384,11 @@ export async function listSkills(): Promise<SkillListResponse> {
 
 /** Discovered slash commands and first-party base commands (`GET /api/commands`). */
 export async function listCommands(): Promise<CommandListResponse> {
-  const body = await request<CommandListResponse | CommandInfo[]>('/api/commands')
+  const body = await request<CommandListResponse | CommandInfo[]>(
+    '/api/commands',
+    undefined,
+    { allowArray: true },
+  )
   if (Array.isArray(body)) return { commands: body, baseCommands: [], diagnostics: [] }
   const record = (body ?? {}) as Partial<CommandListResponse>
   return {
@@ -385,6 +430,8 @@ export async function listWorkspaceFiles(
   const suffix = `?limit=${clampFileQueryLimit(limit)}${q ? `&q=${encodeURIComponent(q)}` : ''}`
   const body = await request<Partial<WorkspaceFileSearchResponse> | WorkspaceFileEntry[]>(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/files${suffix}`,
+    undefined,
+    { allowArray: true },
   )
   if (Array.isArray(body)) {
     return { workspace_id: workspaceId, files: body, truncated: false, total: body.length }
@@ -748,7 +795,11 @@ export async function startRun(body: RunRequest): Promise<RunStart> {
 export async function listRuns(session?: string | null): Promise<RunRecord[]> {
   const q = session ? `?session=${encodeURIComponent(session)}` : ''
   // tolerate either a bare array or an object wrapping one
-  const body = await request<RunRecord[] | { runs?: RunRecord[] }>(`/api/runs${q}`)
+  const body = await request<RunRecord[] | { runs?: RunRecord[] }>(
+    `/api/runs${q}`,
+    undefined,
+    { allowArray: true },
+  )
   return Array.isArray(body) ? body : (body.runs ?? [])
 }
 
@@ -833,6 +884,7 @@ export async function discardRunUndo(
   const body = await request<Partial<RunUndoDiscardResult> | null>(
     `/api/sessions/${encodeURIComponent(session)}/undo/${encodeURIComponent(runId)}`,
     { method: 'DELETE' },
+    { allowNull: true },
   )
   return {
     discarded: body?.discarded === true,
@@ -1175,6 +1227,7 @@ export async function discoverProviderModels(
   const body = await request<Partial<ProviderDiscoverResponse> | null>(
     `/api/providers/${encodeURIComponent(name)}/discover`,
     json('POST', draft),
+    { allowNull: true },
   )
   return {
     models: Array.isArray(body?.models) ? body.models : [],
@@ -1196,6 +1249,7 @@ export async function discoverDraftProviderModels(
   const body = await request<Partial<ProviderDiscoverResponse> | null>(
     `/api/providers/discover`,
     json('POST', draft),
+    { allowNull: true },
   )
   return {
     models: Array.isArray(body?.models) ? body.models : [],

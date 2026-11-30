@@ -4128,6 +4128,37 @@ async function scenarioSettingsQuality(runner) {
       'a pending poll must not override an operator focus change',
     )
 
+    const malformedBody = '<html><body>PRIVATE_API_RESPONSE_MARKER</body></html>'
+    let injectedMalformedResponse = false
+    await page.route('**/api/sessions', async (route) => {
+      if (injectedMalformedResponse || route.request().method() !== 'GET') {
+        await route.continue()
+        return
+      }
+      injectedMalformedResponse = true
+      await route.fulfill({ status: 200, contentType: 'text/html', body: malformedBody })
+    })
+    assert.ok(await domClick('button[aria-label="Refresh session list"]'), 'the refresh button')
+    const malformedMessage = 'API returned invalid JSON for /api/sessions (HTTP 200)'
+    await waitFor(
+      async () =>
+        page.evaluate(
+          (expected) =>
+            [...document.querySelectorAll('.toast-text')].some(
+              (element) => element.textContent?.trim() === expected,
+            ),
+          malformedMessage,
+        ),
+      { desc: 'the bounded malformed-response toast', timeout: 20000 },
+    )
+    const malformedToast = page.locator('.toast-text', { hasText: malformedMessage })
+    assert.equal((await malformedToast.innerText()).trim(), malformedMessage)
+    assert.ok(
+      !(await page.locator('body').innerText()).includes('PRIVATE_API_RESPONSE_MARKER'),
+      'the malformed response body must never reach the UI',
+    )
+    await page.unroute('**/api/sessions')
+
     consoleGuard.assertClean([/Failed to load resource/])
     runner.pass('settings-quality')
   } finally {
