@@ -407,6 +407,23 @@ test('compactSession posts to the session compact endpoint and normalizes the re
     },
   )
   await withFetch(
+    async () =>
+      fakeResponse(200, {
+        compacted: false,
+        degraded: true,
+        warning: 'context compaction failed (boom); the session was not compacted',
+        reason: 'compaction failed',
+      }),
+    async () => {
+      assert.deepEqual(await compactSession('s'), {
+        compacted: false,
+        reason: 'compaction failed',
+        degraded: true,
+        warning: 'context compaction failed (boom); the session was not compacted',
+      })
+    },
+  )
+  await withFetch(
     async () => fakeResponse(409, { detail: 'a run is live' }),
     async () => {
       await assert.rejects(

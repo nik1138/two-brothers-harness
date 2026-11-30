@@ -78,7 +78,12 @@ import {
 } from "./context.ts";
 import type { Message } from "./protocol.ts";
 import { createMessage, validateMessage } from "./protocol.ts";
-import { ProviderContextOverflowError, type Provider } from "./provider.ts";
+import {
+  ProviderAbortError,
+  ProviderContextOverflowError,
+  type Provider,
+} from "./provider.ts";
+import { RunBudgetExceededError, RunBudgetUsageError } from "./budget.ts";
 
 /** Longest envelope serialization a summary source keeps (pi's cap). */
 const ENTRY_MAX_CHARS = 2000;
@@ -181,6 +186,20 @@ function truncateToTokens(text: string, maxTokens: number): string {
 export const COMPACTION_SUMMARY_PREFIX =
   "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
 export const COMPACTION_SUMMARY_SUFFIX = "\n</summary>";
+
+/**
+ * Summarization-phase failure (provider chat, empty/invalid summary output).
+ * Callers may degrade fail-soft on this; unexpected internal compaction errors
+ * (e.g. store rewrite/IO) are not wrapped so they keep their normal handling.
+ */
+export class CompactionSummarizationError extends Error {
+  override readonly name = "CompactionSummarizationError";
+
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
 
 /**
  * The pinned summarization prompts, ported verbatim from pi's compaction task
@@ -708,6 +727,15 @@ export async function compactContext(
     beforeChat?.(messages);
     raw = await sendChat(messages);
   } catch (err) {
+    // Control-flow errors must propagate unchanged so the harness can stop
+    // (ProviderAbortError) or fail on budget (RunBudget*), not degrade.
+    if (
+      err instanceof ProviderAbortError ||
+      err instanceof RunBudgetExceededError ||
+      err instanceof RunBudgetUsageError
+    ) {
+      throw err;
+    }
     // One tighter retry on a summarizer overflow, char mode only (token mode
     // keeps its known-window path unchanged): halve the budget the request
     // used, never below a single entry cap. A budget already at that floor has
@@ -719,7 +747,9 @@ export async function compactContext(
       sourceBudget <= ENTRY_MAX_CHARS ||
       !(err instanceof ProviderContextOverflowError)
     ) {
-      throw err;
+      throw new CompactionSummarizationError(err instanceof Error ? err.message : String(err), {
+        cause: err,
+      });
     }
     const tighter = Math.max(
       ENTRY_MAX_CHARS,
@@ -727,7 +757,21 @@ export async function compactContext(
     );
     const messages = summarizerMessages(tighter);
     beforeChat?.(messages);
-    raw = await sendChat(messages);
+    try {
+      raw = await sendChat(messages);
+    } catch (retryErr) {
+      if (
+        retryErr instanceof ProviderAbortError ||
+        retryErr instanceof RunBudgetExceededError ||
+        retryErr instanceof RunBudgetUsageError
+      ) {
+        throw retryErr;
+      }
+      throw new CompactionSummarizationError(
+        retryErr instanceof Error ? retryErr.message : String(retryErr),
+        { cause: retryErr },
+      );
+    }
   }
   const trimmed = String(raw ?? "").trim();
   const summary = (
@@ -736,7 +780,7 @@ export async function compactContext(
       : trimmed.slice(0, budgets.summaryCap)
   ).trim();
   if (summary.length === 0) {
-    throw new Error("summarization produced no text");
+    throw new CompactionSummarizationError("summarization produced no text");
   }
 
   const heads = events.slice(0, headCount(events)).map((event) => ({ ...event }));
@@ -751,7 +795,9 @@ export async function compactContext(
   for (const event of rebuilt) {
     const errors = validateMessage(event);
     if (errors.length > 0) {
-      throw new Error(`compaction produced an invalid envelope: ${errors.join("; ")}`);
+      throw new CompactionSummarizationError(
+        `compaction produced an invalid envelope: ${errors.join("; ")}`,
+      );
     }
   }
   if (ctx.store !== null) ctx.store.rewrite(rebuilt);

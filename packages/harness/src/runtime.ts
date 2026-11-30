@@ -171,6 +171,11 @@ export interface RunJobResult {
    * the job (the only place the resolved config is in scope).
    */
   costByRole?: RunCostByRole | null;
+  /**
+   * Additive fail-soft warnings (e.g. degraded compaction). Absent when there
+   * were none so pre-feature records keep their shape.
+   */
+  warnings?: string[];
 }
 
 export type EnvelopeHook = (message: unknown) => void;
@@ -949,6 +954,8 @@ export class RunRecord {
    * an unpriced/old run keeps its historical record shape.
    */
   costByRole: RunCostByRole | null = null;
+  /** Additive fail-soft warnings (e.g. degraded compaction). */
+  warnings: string[] = [];
   readonly events: RuntimeEvent[] = [];
   readonly controller = new AbortController();
   readonly done: Promise<boolean>;
@@ -1142,6 +1149,7 @@ export class RunRecord {
         junior: this.costByRole.junior === null ? null : { ...this.costByRole.junior },
       };
     }
+    if (this.warnings.length > 0) out.warnings = [...this.warnings];
     // Mid-run steering honesty (wave 23): a client polling the record learns
     // that texts were dropped at the per-run harness cap (aggregated from the
     // typed events), that texts are still waiting, or that accepted texts were
@@ -1609,6 +1617,9 @@ export class RunManager {
     // identity (the same rule the CLI uses per role). Absent stays null, so an
     // unpriced run keeps the record's pre-feature shape.
     record.costByRole = result.costByRole ?? null;
+    record.warnings = Array.isArray(result.warnings)
+      ? result.warnings.filter((warning): warning is string => typeof warning === "string" && warning.length > 0)
+      : [];
     const end: RunEndEvent = this._runEnd(record);
     if (record.decision !== null) {
       end.decision = record.decision;
@@ -1640,6 +1651,7 @@ export class RunManager {
         checks: record.acceptance.checks.map((check) => ({ ...check })),
       };
     }
+    if (record.warnings.length > 0) end.warnings = [...record.warnings];
     return end;
   }
 

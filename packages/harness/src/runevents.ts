@@ -456,6 +456,11 @@ export interface RunEndEvent extends RuntimeEventMeta {
   usage_by_role?: UsageByRole;
   /** Bounded executable-gate outcome, present only when the gate was active. */
   acceptance?: AcceptanceEventProjection;
+  /**
+   * Additive fail-soft warnings (e.g. degraded compaction). Omitted when empty
+   * so pre-feature sidecar bytes are unchanged.
+   */
+  warnings?: string[];
 }
 
 /** Every typed runtime event the harness/manager/broker can emit. */

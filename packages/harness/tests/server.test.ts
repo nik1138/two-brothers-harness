@@ -20,6 +20,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { isCompactionSummary } from "../src/compaction.ts";
+import { SessionStore } from "../src/session.ts";
 import { resolveConfig, type Config } from "../src/config.ts";
 import type { ChatMessage } from "../src/context.ts";
 import type { McpTransport } from "@earendil-works/pi-mcp";
@@ -29,6 +30,7 @@ import { presetById } from "../src/presets.ts";
 import {
   MockProvider,
   UsageTracker,
+  type ChatOptions,
   type MockScriptStep,
   type Provider,
   type Tool,
@@ -2447,6 +2449,139 @@ test("session races: a live sync run makes compact/fork/rewind/delete 409s and t
     const done = await syncRes;
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assertDenseSeq(readJsonl(srv.dir, "guards.jsonl"), "after the sync run");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("manual compaction: a fail-soft summarizer failure returns a degraded warning and leaves the session unchanged", async () => {
+  class FailingCompactionProvider extends MockProvider {
+    override async chat(
+      messages: ChatMessage[],
+      kind = "message",
+      signal?: AbortSignal,
+      options?: ChatOptions,
+    ): Promise<string> {
+      if (kind === "compaction") throw new Error("summarizer endpoint down");
+      return super.chat(messages, kind, signal, options);
+    }
+  }
+  const srv = await startServer({
+    compaction: { keepRecentChars: 1 },
+    providerOverrides: {
+      senior: new FailingCompactionProvider(),
+      junior: new FailingCompactionProvider(),
+    },
+  });
+  try {
+    const run = await post<Record<string, any>>(srv.base, "/api/run", {
+      task: "build a catalog",
+      mode: "consult",
+      session: "degraded.jsonl",
+    });
+    assert.equal(run.status, 200);
+    const file = path.join(srv.dir, "degraded.jsonl");
+    const beforeBytes = fs.readFileSync(file, "utf-8");
+
+    const compact = await post<Record<string, any>>(
+      srv.base,
+      "/api/sessions/degraded.jsonl/compact",
+    );
+    assert.equal(compact.status, 200, JSON.stringify(compact.body));
+    assert.equal(compact.body.compacted, false);
+    assert.equal(compact.body.degraded, true);
+    assert.equal(compact.body.reason, "compaction failed");
+    assert.match(String(compact.body.warning ?? ""), /context compaction failed/);
+    assert.match(String(compact.body.warning ?? ""), /summarizer endpoint down/);
+    assert.match(String(compact.body.warning ?? ""), /the session was not compacted/);
+    assert.equal(
+      fs.readFileSync(file, "utf-8"),
+      beforeBytes,
+      "a fail-soft manual compaction must leave the session byte-identical",
+    );
+  } finally {
+    await srv.close();
+  }
+});
+
+test("manual compaction: unexpected internal rewrite failure stays 5xx", async () => {
+  const srv = await startServer({ compaction: { keepRecentChars: 1 } });
+  const origRewrite = SessionStore.prototype.rewrite;
+  try {
+    const run = await post<Record<string, any>>(srv.base, "/api/run", {
+      task: "build a catalog",
+      mode: "consult",
+      session: "rewrite-fail.jsonl",
+    });
+    assert.equal(run.status, 200);
+    const file = path.join(srv.dir, "rewrite-fail.jsonl");
+    const beforeBytes = fs.readFileSync(file, "utf-8");
+
+    SessionStore.prototype.rewrite = function () {
+      throw new Error("disk exploded");
+    } as typeof SessionStore.prototype.rewrite;
+
+    const compact = await post<Record<string, any>>(
+      srv.base,
+      "/api/sessions/rewrite-fail.jsonl/compact",
+    );
+    assert.equal(compact.status, 502, JSON.stringify(compact.body));
+    assert.match(String(compact.body.detail ?? ""), /disk exploded/);
+    assert.equal(compact.body.degraded, undefined);
+    assert.equal(
+      fs.readFileSync(file, "utf-8"),
+      beforeBytes,
+      "an unexpected internal compaction failure must leave the session byte-identical",
+    );
+  } finally {
+    SessionStore.prototype.rewrite = origRewrite;
+    await srv.close();
+  }
+});
+
+test("run-time compaction warning is surfaced in the run record and run_end event", async () => {
+  class FailingCompactionProvider extends MockProvider {
+    override async chat(
+      messages: ChatMessage[],
+      kind = "message",
+      signal?: AbortSignal,
+      options?: ChatOptions,
+    ): Promise<string> {
+      if (kind === "compaction") throw new Error("summarizer endpoint down");
+      return super.chat(messages, kind, signal, options);
+    }
+  }
+  const srv = await startServer({
+    compaction: { thresholdChars: 1, keepRecentChars: 1 },
+    providerOverrides: {
+      senior: new FailingCompactionProvider(),
+      junior: new FailingCompactionProvider(),
+    },
+  });
+  try {
+    const start = await post<Record<string, any>>(srv.base, "/api/runs", {
+      task: "build a catalog",
+      mode: "consult",
+      session: "warned.jsonl",
+    });
+    assert.equal(start.status, 202);
+    const runId = String(start.body.run_id);
+    // Poll until terminal.
+    let record: Record<string, any> | null = null;
+    for (let i = 0; i < 100; i++) {
+      const got = await get<Record<string, any>>(srv.base, `/api/runs/${runId}`);
+      assert.equal(got.status, 200);
+      record = got.body;
+      if (["completed", "failed", "cancelled"].includes(String(record.status))) break;
+      await sleep(20);
+    }
+    assert.ok(record, "run record");
+    assert.ok(["completed", "failed", "cancelled"].includes(String(record.status)));
+    const warnings = Array.isArray(record.warnings) ? record.warnings.map(String) : [];
+    assert.ok(
+      warnings.some((w) => /context compaction failed/.test(w)),
+      `expected a compaction warning in run record, got: ${JSON.stringify(warnings)}`,
+    );
   } finally {
     await srv.close();
   }
