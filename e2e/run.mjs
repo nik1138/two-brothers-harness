@@ -1307,7 +1307,200 @@ async function scenarioChat(runner) {
     assert.ok(!history.includes('{"v":1'), 'raw protocol JSON visible after reload')
     assert.ok(!history.includes('[[REPAIR_REQUEST]]'), 'raw [[REPAIR_REQUEST]] marker after reload')
 
-    consoleGuard.assertClean()
+    // -- rewind preview revision: external append refuses, refresh succeeds ---
+    const listResponse = await fetch(`${be.base}/api/sessions`)
+    assert.equal(listResponse.status, 200, 'session list must remain readable')
+    const sessionNames = (await listResponse.json())
+      .map((session) => session.name)
+      .filter((name) => typeof name === 'string' && name.endsWith('.jsonl'))
+    assert.equal(sessionNames.length, 1, 'the chat scenario owns exactly one persisted session')
+    const sessionName = sessionNames[0]
+    const sessionFile = path.join(be.dir, sessionName)
+    const sidecarFile = path.join(be.dir, 'runtime', `${sessionName}.events.jsonl`)
+    const detailPath = `/api/sessions/${encodeURIComponent(sessionName)}`
+    const rewindPath = `${detailPath}/rewind`
+    const openRewindConfirmation = async () => {
+      const turn = page.locator('.chat-group.side-operator').filter({ hasText: 'OK' })
+      await turn.waitFor({ state: 'visible' })
+      await turn.locator('.bubble-wrap').hover()
+      const button = turn.locator('button.bubble-rewind')
+      await button.waitFor({ state: 'visible' })
+      await waitFor(async () => !(await button.isDisabled()), {
+        desc: 'the selected turn to become rewindable',
+      })
+      await button.click()
+      const dialog = page.locator('.app-dialog').filter({
+        has: page.locator('.app-dialog__title', { hasText: 'Rewind conversation to here?' }),
+      })
+      await dialog.waitFor({ state: 'visible' })
+      return dialog
+    }
+
+    // A missing revision (older backend or malformed detail) must disable the
+    // destructive confirmation and never degrade into a tokenless POST.
+    let stripRevision = true
+    const detailWithoutRevision = async (route) => {
+      if (!stripRevision) return route.continue()
+      const response = await route.fetch()
+      const body = await response.json()
+      delete body.revision
+      await route.fulfill({ response, json: body })
+    }
+    await page.route(`**${detailPath}`, detailWithoutRevision)
+    const missingRevisionResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === detailPath,
+    )
+    await item.first().click()
+    await missingRevisionResponse
+    await waitFor(
+      async () => (await page.locator('.chat-group.side-operator').count()) === 2,
+      { desc: 'the session to reload without a preview revision' },
+    )
+    const missingRevisionDialog = await openRewindConfirmation()
+    const missingConfirm = missingRevisionDialog.locator('button.rewind-confirm')
+    assert.equal(await missingConfirm.isDisabled(), true, 'missing revision must disable confirmation')
+    assert.match(
+      await missingRevisionDialog.locator('.rewind-error[role="alert"]').innerText(),
+      /Refresh the session and preview again before rewinding/,
+    )
+    await page.evaluate(() => {
+      const original = globalThis.fetch
+      globalThis.__rewindFetchProbe = { original, calls: 0 }
+      globalThis.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        if (
+          (init?.method ?? 'GET') === 'POST' &&
+          new URL(url, globalThis.location.href).pathname.endsWith('/rewind')
+        ) {
+          globalThis.__rewindFetchProbe.calls += 1
+        }
+        return original.call(globalThis, input, init)
+      }
+    })
+    await missingConfirm.evaluate((button) => button.click())
+    assert.equal(
+      await page.evaluate(() => globalThis.__rewindFetchProbe.calls),
+      0,
+      'a missing revision must not send even a tokenless rewind request',
+    )
+    await page.evaluate(() => {
+      globalThis.fetch = globalThis.__rewindFetchProbe.original
+      delete globalThis.__rewindFetchProbe
+    })
+    await missingRevisionDialog.locator('button.rewind-cancel').click()
+    stripRevision = false
+    await page.unroute(`**${detailPath}`, detailWithoutRevision)
+    const restoredRevisionResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === detailPath,
+    )
+    await item.first().click()
+    await restoredRevisionResponse
+
+    const previewResponse = await fetch(`${be.base}${detailPath}`)
+    assert.equal(previewResponse.status, 200, 'session detail must expose a preview revision')
+    const previewDetail = await previewResponse.json()
+    assert.match(previewDetail.revision, /^rev1:[0-9a-f]{64}$/)
+    assert.ok(fs.existsSync(sidecarFile), 'the completed run must have a runtime sidecar')
+
+    const rewindDialog = await openRewindConfirmation()
+    const maxSeq = Math.max(...previewDetail.events.map((event) => event.seq))
+    const external = {
+      v: 1,
+      id: `msg-external-${maxSeq + 1}`,
+      seq: maxSeq + 1,
+      ts: '2026-11-30T00:00:00Z',
+      from: 'user',
+      to: 'senior',
+      kind: 'message',
+      payload: { text: 'External append after the rewind preview' },
+    }
+    // Deterministic external writer: no timing sleep and no model/run admission.
+    fs.appendFileSync(sessionFile, `${JSON.stringify(external)}\n`, 'utf-8')
+    const appendedBytes = fs.readFileSync(sessionFile)
+    const sidecarBytes = fs.readFileSync(sidecarFile)
+
+    const conflictResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === rewindPath,
+    )
+    await rewindDialog.locator('button.rewind-confirm').click()
+    const conflictResponse = await conflictResponsePromise
+    assert.equal(conflictResponse.status(), 409, 'an append after preview must be refused')
+    const conflictBody = await conflictResponse.json()
+    assert.match(conflictBody.detail, /session changed since preview; refresh the session and preview again/)
+    assert.equal(
+      conflictResponse.request().postDataJSON().expected_revision,
+      previewDetail.revision,
+      'confirmation must send the frozen preview revision',
+    )
+    const conflictError = rewindDialog.locator('.rewind-error[role="alert"]')
+    await conflictError.waitFor({ state: 'visible' })
+    assert.match(await conflictError.innerText(), /refresh the session and preview again/i)
+    assert.equal(
+      await page.locator('.command-notice', { hasText: 'Rewound:' }).count(),
+      0,
+      'a stale preview must never report success',
+    )
+    assert.deepEqual(fs.readFileSync(sessionFile), appendedBytes, '409 must not rewrite the JSONL')
+    assert.deepEqual(fs.readFileSync(sidecarFile), sidecarBytes, '409 must not clear the sidecar')
+
+    // Refresh the exact session, derive a new preview from the appended log,
+    // then confirm the same selected task successfully with the new token.
+    await rewindDialog.locator('button.rewind-cancel').click()
+    const refreshResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === detailPath,
+    )
+    await item.first().click()
+    const refreshedDetail = await (await refreshResponsePromise).json()
+    assert.match(refreshedDetail.revision, /^rev1:[0-9a-f]{64}$/)
+    assert.notEqual(refreshedDetail.revision, previewDetail.revision)
+    await waitFor(
+      async () => (await page.locator('.chat-group.side-operator').count()) === 3,
+      { desc: 'the externally appended task to appear after refresh' },
+    )
+    const refreshedDialog = await openRewindConfirmation()
+    const successResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === rewindPath,
+    )
+    await refreshedDialog.locator('button.rewind-confirm').click()
+    const successResponse = await successResponsePromise
+    assert.equal(successResponse.status(), 200, 'the refreshed matching preview must succeed')
+    assert.equal(
+      successResponse.request().postDataJSON().expected_revision,
+      refreshedDetail.revision,
+      'the re-preview must send its own fresh revision',
+    )
+    const rewindNotice = page.locator('.command-notice', { hasText: 'Rewound:' })
+    await rewindNotice.waitFor({ timeout: 10000 })
+    await waitFor(
+      async () => {
+        const text = await page.locator('.chat-scroll').innerText()
+        return text.includes(TASK_TEXT) && !text.includes('OK')
+      },
+      { desc: 'the refreshed rewind to keep the first task and remove the selected suffix' },
+    )
+    const finalEvents = fs
+      .readFileSync(sessionFile, 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.ok(finalEvents.some((event) => event.payload?.text === TASK_TEXT))
+    assert.ok(!finalEvents.some((event) => event.payload?.text === 'OK'))
+    assert.ok(!finalEvents.some((event) => event.payload?.text === external.payload.text))
+    assert.equal(fs.existsSync(sidecarFile), false, 'success clears the runtime sidecar')
+
+    consoleGuard.assertClean([
+      /Failed to load resource: the server responded with a status of 409 \(Conflict\)/,
+    ])
     runner.pass('resume')
   } finally {
     await context.close().catch(() => {})

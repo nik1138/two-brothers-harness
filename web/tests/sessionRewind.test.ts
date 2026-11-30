@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { rewindSession } from '../src/api'
 import {
   ATTACHED_FILE_TAG,
   ATTACHED_SKILL_TAG,
@@ -18,6 +19,7 @@ import {
   MIN_REWIND_TURNS,
   REPAIR_REQUEST_PREFIX,
   REWIND_QUOTE_MAX_CHARS,
+  REWIND_REVISION_REQUIRED,
   STEERING_PREFIX,
   isAttachedContextEnvelope,
   isCompactionSummaryEnvelope,
@@ -32,6 +34,7 @@ import {
   rewindOutcomeNotice,
   rewindPreview,
   rewindQuote,
+  rewindRevisionBlockReason,
   rewindTurnsForIndex,
   validateRewindTurns,
 } from '../src/sessionRewind'
@@ -370,4 +373,65 @@ test('blocked reasons are actionable sentences, or null when available', () => {
   assert.equal(rewindBlockedReason({}), null)
   assert.match(rewindBlockedReason({ live: true }) ?? '', /Stop the run first/)
   assert.match(rewindBlockedReason({ compacting: true }) ?? '', /being compacted/)
+})
+
+test('missing preview revisions fail closed with an actionable refresh message', () => {
+  for (const missing of [undefined, null, '', '   ', 42]) {
+    assert.equal(rewindRevisionBlockReason(missing), REWIND_REVISION_REQUIRED)
+  }
+  assert.match(REWIND_REVISION_REQUIRED, /Refresh the session and preview again/)
+  assert.equal(rewindRevisionBlockReason(`rev1:${'a'.repeat(64)}`), null)
+})
+
+interface RewindCall {
+  url: string
+  method: string
+  body: unknown
+}
+
+function stubRewindFetch(): { calls: RewindCall[]; restore: () => void } {
+  const original = globalThis.fetch
+  const calls: RewindCall[] = []
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    calls.push({
+      url,
+      method: init?.method ?? 'GET',
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+    })
+    return new Response(JSON.stringify({ name: 'chat.jsonl', rewritten: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+  return { calls, restore: () => (globalThis.fetch = original) }
+}
+
+test('rewindSession keeps the legacy tokenless body exactly {turns}', async () => {
+  const stub = stubRewindFetch()
+  try {
+    await rewindSession('chat.jsonl', 2)
+    assert.deepEqual(stub.calls, [
+      { url: '/api/sessions/chat.jsonl/rewind', method: 'POST', body: { turns: 2 } },
+    ])
+  } finally {
+    stub.restore()
+  }
+})
+
+test('rewindSession sends expected_revision only when a preview token is supplied', async () => {
+  const stub = stubRewindFetch()
+  const revision = `rev1:${'b'.repeat(64)}`
+  try {
+    await rewindSession('chat.jsonl', 1, revision)
+    assert.deepEqual(stub.calls, [
+      {
+        url: '/api/sessions/chat.jsonl/rewind',
+        method: 'POST',
+        body: { turns: 1, expected_revision: revision },
+      },
+    ])
+  } finally {
+    stub.restore()
+  }
 })

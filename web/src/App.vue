@@ -91,7 +91,7 @@ import {
   rewindOutcomeNotice,
   rewindPreview,
 } from './sessionRewind'
-import type { RewindAction, RewindPreview } from './sessionRewind'
+import type { RewindAction, RewindConfirmationTarget } from './sessionRewind'
 import {
   FORK_FROM_HERE_LABEL,
   forkAvailability,
@@ -230,6 +230,19 @@ const workspacePromptForced = ref(false)
  */
 const sessionWorkspaceOverrides = ref<Record<string, string>>({})
 const events = ref<Envelope[]>([])
+/**
+ * Opaque exact-byte revision that belongs to `events`. Every event replacement
+ * or live append goes through these helpers so a stale token can never survive
+ * a transcript change. Only a session-detail response may supply a revision.
+ */
+const sessionRevision = ref<string | null>(null)
+function replaceSessionEvents(next: Envelope[], revision: string | null = null): void {
+  events.value = next
+  sessionRevision.value = revision
+}
+function appendSessionEvent(next: Envelope): void {
+  replaceSessionEvents([...events.value, next], null)
+}
 /** Runtime sidecar events (tool calls, approvals) for the selected session. */
 const runtimeEvents = ref<RunEvent[]>([])
 /** Helper subagents for the selected session (remote + live tree). */
@@ -648,8 +661,8 @@ watch(
 )
 
 // -- session rewind (wave 23) -------------------------------------------------
-/** The operator message whose rewind the confirmation dialog would apply. */
-const rewindTarget = ref<RewindPreview | null>(null)
+/** Frozen session/revision/preview snapshot for the open confirmation. */
+const rewindTarget = ref<RewindConfirmationTarget | null>(null)
 /**
  * What rewind is blocked by right now (the transcript action disables while a
  * run is live or a manual compaction is in flight; the backend also 409s).
@@ -686,8 +699,18 @@ function rewindForSeq(seq: number): RewindAction | null {
 function requestRewind(seq: number): void {
   const action = rewindActions.value.get(seq)
   if (!action || !action.removable) return
+  const session = selected.value
+  if (!session) return
   const preview = rewindPreview(events.value, action.index, rewindContext.value)
-  if (preview !== null) rewindTarget.value = preview
+  if (preview !== null) {
+    // Capture all three coordinates now. A later session switch, detail reload
+    // or SSE append must not change what this open dialog confirms.
+    rewindTarget.value = Object.freeze({
+      session,
+      revision: sessionRevision.value,
+      preview: Object.freeze(preview),
+    })
+  }
 }
 /**
  * The rewind dialog applied a cut: report the applied counts (and any clamp
@@ -1594,7 +1617,9 @@ function onEnvelope(env: Envelope) {
   if (!activeRun.value || selected.value !== activeRun.value.session) return
   if (env.seq <= maxSeq) return
   maxSeq = env.seq
-  events.value = [...events.value, env]
+  // The detail revision described the persisted snapshot before this append;
+  // it cannot authorize a preview computed from the now-larger live transcript.
+  appendSessionEvent(env)
 }
 
 /** Append one runtime event, skipping exact duplicates (sidecar vs live replay). */
@@ -1832,7 +1857,10 @@ function finalizeRun(runId: string, status: RunStatus, error: string | null) {
   if (selected.value === entry.session) {
     getSession(entry.session)
       .then((d) => {
-        events.value = d.events
+        // A slow detail response for a session we already left must not replace
+        // the current transcript (or pair another session's revision with it).
+        if (selected.value !== entry.session) return
+        replaceSessionEvents(d.events, typeof d.revision === 'string' ? d.revision : null)
         maxSeq = d.events.reduce((m, e) => Math.max(m, e.seq), 0)
       })
       .catch(() => undefined)
@@ -2384,6 +2412,9 @@ async function loadSession(name: string) {
   workspaceBindError.value = null
   workspacePromptForced.value = false
   loading.value = true
+  // Until the matching detail arrives, no revision can authorize a rewind of
+  // the transcript currently on screen (including a failed/superseded load).
+  sessionRevision.value = null
   closeSubagent()
   try {
     const [detail, runtime, helpers] = await Promise.all([
@@ -2393,7 +2424,10 @@ async function loadSession(name: string) {
     ])
     // a newer load superseded this one: its commits are the only ones that count
     if (request !== sessionLoadRequest) return
-    events.value = detail.events
+    replaceSessionEvents(
+      detail.events,
+      typeof detail.revision === 'string' ? detail.revision : null,
+    )
     maxSeq = detail.events.reduce((m, e) => Math.max(m, e.seq), 0)
     setRuntimeHistory(runtime.events)
     setSubagentHistory(helpers)
@@ -2490,7 +2524,7 @@ async function startNewRun(payload: {
       if (res.session !== selected.value) {
         // a fresh session: the stream will replay everything from the start
         selected.value = res.session
-        events.value = []
+        replaceSessionEvents([])
         maxSeq = 0
         setRuntimeHistory([])
       }
@@ -2991,7 +3025,7 @@ function onStopShortcut(e: KeyboardEvent): void {
 function onSessionDeleted(name: string) {
   if (selected.value === name) {
     selected.value = null
-    events.value = []
+    replaceSessionEvents([])
     setRuntimeHistory([])
     setSubagentHistory([])
     closeSubagent()
@@ -3633,9 +3667,8 @@ onUnmounted(() => {
     />
     <WorkspaceDialog v-if="workspaceDialogOpen" @close="onWorkspaceDialogClose" />
     <RewindDialog
-      v-if="rewindTarget && selected"
-      :session="selected"
-      :preview="rewindTarget"
+      v-if="rewindTarget"
+      :target="rewindTarget"
       @close="rewindTarget = null"
       @rewound="onSessionRewound"
       @error="reportError"

@@ -33,6 +33,8 @@ export interface SessionInfo {
 export interface SessionDetail {
   name: string
   events: Envelope[]
+  /** Opaque name-bound exact-byte revision for preview/confirm rewinds. */
+  revision?: string
   title?: string
   workspace_id?: string
 }

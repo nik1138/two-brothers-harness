@@ -8,6 +8,7 @@
  * Run with: node --test tests/sessionrewind.test.ts (or node tests/run-all.ts)
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -34,8 +35,11 @@ import {
   findOperatorTurns,
   MAX_REWIND_TURNS,
   MIN_REWIND_TURNS,
+  readSessionRevisionSnapshot,
   rewindSession,
+  rewindSessionFromVerifiedBytes,
   sessionFileSignature,
+  sessionRevisionForBytes,
   validateRewindTurns,
 } from "../src/sessionrewind.ts";
 
@@ -620,6 +624,274 @@ test("sessionFileSignature: size:mtimeMs:ino identity, null for a missing file",
     // Any append changes at least the size component, so the CAS sees drift.
     fs.appendFileSync(file, "d", "utf-8");
     assert.notEqual(sessionFileSignature(file), first);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sessionRevisionForBytes: opaque SHA-256 binds both name and exact bytes", () => {
+  const bytes = Buffer.from("abc", "utf-8");
+  const hash = createHash("sha256");
+  hash.update("two-brothers-session-revision-v1\0", "utf-8");
+  hash.update("a.jsonl", "utf-8");
+  hash.update("\0", "utf-8");
+  hash.update(bytes);
+  const revision = sessionRevisionForBytes("a.jsonl", bytes);
+  assert.equal(revision, `rev1:${hash.digest("hex")}`);
+  assert.notEqual(revision, sessionRevisionForBytes("b.jsonl", bytes));
+  assert.notEqual(revision, sessionRevisionForBytes("a.jsonl", Buffer.from("abd")));
+});
+
+test("readSessionRevisionSnapshot: events and revision share one exact tolerant-read buffer", () => {
+  const dir = tmpdir();
+  try {
+    const file = path.join(dir, "snapshot.jsonl");
+    const store = new SessionStore(file);
+    const task = createMessage(1, "user", "senior", "message", { text: "task" });
+    const bytes = Buffer.from(`${JSON.stringify(task)}\n\n{"v":1,"id":"torn"`, "utf-8");
+    fs.writeFileSync(file, bytes);
+    const snapshot = readSessionRevisionSnapshot("snapshot.jsonl", store);
+    assert.ok(snapshot !== null);
+    assert.deepEqual(snapshot.events, [task], "the torn final fragment is dropped only in memory");
+    const hash = createHash("sha256");
+    hash.update("two-brothers-session-revision-v1\0", "utf-8");
+    hash.update("snapshot.jsonl", "utf-8");
+    hash.update("\0", "utf-8");
+    hash.update(bytes);
+    assert.equal(snapshot.revision, `rev1:${hash.digest("hex")}`);
+    assert.deepEqual(fs.readFileSync(file), bytes, "the snapshot read never repairs or rewrites");
+
+    const missing = new SessionStore(path.join(dir, "missing.jsonl"));
+    assert.equal(readSessionRevisionSnapshot("missing.jsonl", missing), null);
+    assert.equal(missing.exists(), false, "an unknown session is never materialized");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --------------------------------------------------------------------------- //
+// rewindSessionFromVerifiedBytes — one verified snapshot feeds the rewrite
+// --------------------------------------------------------------------------- //
+
+/** JSONL bytes for one event list, exactly as `rewrite()` would persist them. */
+function jsonlBytes(events: Message[]): Buffer {
+  return Buffer.from(events.map((event) => JSON.stringify(event)).join("\n") + "\n", "utf-8");
+}
+
+/** Names of leftover temp files a refused rewrite must never leave behind. */
+function tempLeftovers(dir: string): string[] {
+  return fs.readdirSync(dir).filter((entry) => entry.includes(".tmp-"));
+}
+
+test("rewindSessionFromVerifiedBytes: a matching revision rewrites the kept prefix of the same snapshot", () => {
+  const dir = tmpdir();
+  try {
+    const file = path.join(dir, "verified.jsonl");
+    const name = "verified.jsonl";
+    const events = seqd([...turn(1, "task one"), ...turn(6, "task two")]);
+    const bytes = jsonlBytes(events);
+    fs.writeFileSync(file, bytes);
+    const outcome = rewindSessionFromVerifiedBytes(
+      new SessionStore(file),
+      name,
+      sessionRevisionForBytes(name, bytes),
+      1,
+    );
+    assert.ok(outcome.status === "ok", `expected ok, got ${outcome.status}`);
+    assert.equal(outcome.result.rewritten, true);
+    assert.equal(outcome.result.cut.removedCount, 5);
+    assert.equal(outcome.result.path, file);
+    // The written bytes are the kept prefix of the verified snapshot itself.
+    assert.deepEqual(fs.readFileSync(file), jsonlBytes(events.slice(0, 5)));
+    const kept = new SessionStore(file).loadStrict();
+    assert.deepEqual(kept.map((event) => event.seq), [1, 2, 3, 4, 5]);
+    assert.deepEqual(tempLeftovers(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rewindSessionFromVerifiedBytes: a mismatching or absent snapshot is a no-write refusal", () => {
+  const dir = tmpdir();
+  try {
+    const file = path.join(dir, "stale.jsonl");
+    const name = "stale.jsonl";
+    const events = seqd([...turn(1, "task one"), ...turn(6, "task two")]);
+    const bytes = jsonlBytes(events);
+    fs.writeFileSync(file, bytes);
+    // A well-formed token for other bytes (e.g. an append after preview).
+    const other = sessionRevisionForBytes(
+      name,
+      Buffer.concat([bytes, Buffer.from('{"v":1,"id":"late"}\n', "utf-8")]),
+    );
+    const mismatched = rewindSessionFromVerifiedBytes(new SessionStore(file), name, other, 1);
+    assert.equal(mismatched.status, "stale");
+    assert.deepEqual(fs.readFileSync(file), bytes, "a stale token never writes");
+    // A token for the same bytes under another name is refused too.
+    const wrongName = rewindSessionFromVerifiedBytes(
+      new SessionStore(file),
+      "other.jsonl",
+      sessionRevisionForBytes(name, bytes),
+      1,
+    );
+    assert.equal(wrongName.status, "stale");
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    // A file gone by snapshot time is `missing`, and nothing is materialized.
+    fs.rmSync(file);
+    const gone = rewindSessionFromVerifiedBytes(
+      new SessionStore(file),
+      name,
+      sessionRevisionForBytes(name, bytes),
+      1,
+    );
+    assert.equal(gone.status, "missing");
+    assert.equal(fs.existsSync(file), false);
+    assert.deepEqual(tempLeftovers(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rewindSessionFromVerifiedBytes: a torn tail with a matching revision is corrupt, not rewritten", () => {
+  const dir = tmpdir();
+  try {
+    const file = path.join(dir, "torn.jsonl");
+    const name = "torn.jsonl";
+    const good = createMessage(1, "user", "senior", "message", { text: "task" });
+    const bytes = Buffer.from(`${JSON.stringify(good)}\n{"v":1,"id":"torn","seq":2,"ts":"2026-`, "utf-8");
+    fs.writeFileSync(file, bytes);
+    // The revision the detail route handed out hashes the exact torn buffer.
+    const outcome = rewindSessionFromVerifiedBytes(
+      new SessionStore(file),
+      name,
+      sessionRevisionForBytes(name, bytes),
+      1,
+    );
+    assert.equal(outcome.status, "corrupt", "the strict parse of the verified snapshot refuses");
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    assert.deepEqual(tempLeftovers(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rewindSessionFromVerifiedBytes: a no-op cut keeps the file byte-identical", () => {
+  const dir = tmpdir();
+  try {
+    const file = path.join(dir, "noop.jsonl");
+    const name = "noop.jsonl";
+    // Only generated context: no operator turn exists to rewind.
+    const events = seqd([
+      createMessage(1, "user", "senior", "message", { text: `${AUTO_ROUTE_PREFIX}solo — ok` }),
+      createMessage(2, "senior", "user", "decision", { decision: "done" }),
+    ]);
+    const bytes = jsonlBytes(events);
+    fs.writeFileSync(file, bytes);
+    let seamCalls = 0;
+    const outcome = rewindSessionFromVerifiedBytes(
+      new SessionStore(file),
+      name,
+      sessionRevisionForBytes(name, bytes),
+      1,
+      { beforeRewrite: () => { seamCalls += 1; } },
+    );
+    assert.ok(outcome.status === "ok", `expected ok, got ${outcome.status}`);
+    assert.equal(outcome.result.rewritten, false);
+    assert.equal(outcome.result.cut.removedCount, 0);
+    assert.equal(seamCalls, 0, "nothing is staged when the cut removes nothing");
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rewindSessionFromVerifiedBytes: the rewrite-path CAS catches a mutation after the verified snapshot", () => {
+  const dir = tmpdir();
+  try {
+    const events = seqd([...turn(1, "task one"), ...turn(6, "task two")]);
+    const bytes = jsonlBytes(events);
+    const late = Buffer.from(
+      JSON.stringify(createMessage(11, "user", "senior", "message", { text: "late" })) + "\n",
+      "utf-8",
+    );
+
+    // (a) An append lands after the snapshot verification and cut.
+    const appendFile = path.join(dir, "race-append.jsonl");
+    fs.writeFileSync(appendFile, bytes);
+    const appended = rewindSessionFromVerifiedBytes(
+      new SessionStore(appendFile),
+      "race-append.jsonl",
+      sessionRevisionForBytes("race-append.jsonl", bytes),
+      1,
+      { beforeRewrite: () => fs.appendFileSync(appendFile, late) },
+    );
+    assert.equal(appended.status, "stale");
+    assert.deepEqual(
+      fs.readFileSync(appendFile),
+      Buffer.concat([bytes, late]),
+      "the external append survives; the kept prefix was never renamed over it",
+    );
+
+    // (b) A same-size in-place rewrite with restored timestamps — the exact
+    // hazard that evades a size+mtime+inode signature CAS.
+    const rewriteFile = path.join(dir, "race-rewrite.jsonl");
+    fs.writeFileSync(rewriteFile, bytes);
+    const rewrittenBytes = Buffer.from(
+      bytes.toString("utf-8").replace("task two", "task TWO"),
+      "utf-8",
+    );
+    assert.equal(rewrittenBytes.length, bytes.length);
+    const stat = fs.statSync(rewriteFile);
+    const rewritten = rewindSessionFromVerifiedBytes(
+      new SessionStore(rewriteFile),
+      "race-rewrite.jsonl",
+      sessionRevisionForBytes("race-rewrite.jsonl", bytes),
+      1,
+      {
+        beforeRewrite: () => {
+          fs.writeFileSync(rewriteFile, rewrittenBytes);
+          fs.utimesSync(rewriteFile, stat.atime, stat.mtime);
+        },
+      },
+    );
+    assert.equal(rewritten.status, "stale");
+    assert.deepEqual(fs.readFileSync(rewriteFile), rewrittenBytes);
+
+    // (c) A deletion between the snapshot and the rewrite.
+    const deleteFile = path.join(dir, "race-delete.jsonl");
+    fs.writeFileSync(deleteFile, bytes);
+    const deleted = rewindSessionFromVerifiedBytes(
+      new SessionStore(deleteFile),
+      "race-delete.jsonl",
+      sessionRevisionForBytes("race-delete.jsonl", bytes),
+      1,
+      { beforeRewrite: () => fs.rmSync(deleteFile) },
+    );
+    assert.equal(deleted.status, "stale");
+    assert.equal(fs.existsSync(deleteFile), false, "a refused rewind never recreates the file");
+
+    assert.deepEqual(tempLeftovers(dir), [], "every refusal removes its staged temp file");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rewindSessionFromVerifiedBytes: an invalid depth throws like rewindSession", () => {
+  const dir = tmpdir();
+  try {
+    const file = path.join(dir, "bad-turns.jsonl");
+    const name = "bad-turns.jsonl";
+    const events = seqd(turn(1, "task one"));
+    const bytes = jsonlBytes(events);
+    fs.writeFileSync(file, bytes);
+    const revision = sessionRevisionForBytes(name, bytes);
+    for (const bad of [0, -1, 1.5, MAX_REWIND_TURNS + 1, "1", null, undefined]) {
+      assert.throws(
+        () => rewindSessionFromVerifiedBytes(new SessionStore(file), name, revision, bad),
+        SessionError,
+      );
+    }
+    assert.deepEqual(fs.readFileSync(file), bytes);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
