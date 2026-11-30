@@ -1,15 +1,17 @@
 // Focused tests for src/sessionStatus.ts — run directly:
 //   node --import ./tests/register-ts.mjs tests/sessionStatus.test.ts
 // The derivation is pure; the lastSeen persistence takes an injected
-// Storage-like backend. The deletion/recreation races below drive the REAL
-// `api.ts` reads through a stubbed `fetch` that can hold a response, and
-// assert the resulting shell state (cache, dropped-steering notice, live runs,
-// Undo target) — never a helper's internal counters.
+// Storage-like backend. The deletion/recreation races drive the REAL poll
+// helpers (`pollSessionList`, `pollRunSnapshot`) over inline delayed
+// fetchers through the ledger, and assert the resulting shell projections
+// (caches, dropped-steering notice, live runs, undo target) — never
+// internal counters.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  MAX_CAPTURED_WORKSPACES,
   MAX_LAST_SEEN,
   MAX_PENDING_RUN_READS,
   MAX_SESSION_TOMBSTONES,
@@ -31,9 +33,8 @@ import {
 } from '../src/sessionStatus.ts'
 import type { LiveRunState } from '../src/sessionStatus.ts'
 import type { StorageLike } from '../src/drafts.ts'
-import { READ_TIMEOUT_MS, listRuns, listSessions } from '../src/api.ts'
-import type { SessionQueueView } from '../src/queueState.ts'
 import { terminalSteeringDropNotice } from '../src/steering.ts'
+import type { SessionQueueView } from '../src/queueState.ts'
 import type { RunRecord } from '../src/types.ts'
 
 class MemoryStorage implements StorageLike {
@@ -561,6 +562,115 @@ test('run-record requests: an older-issued reply still cannot displace a newer r
   assert.equal(staleRunning.reason, 'stale-order', 'a running snapshot never regresses the terminal state')
   assert.equal(ledger.lastRuns.s.run_id, 'run-2')
   ledger.finishRunRead(staleRead)
+})
+
+test('run ordering: an equal-stamp running snapshot never regresses a terminal record', () => {
+  const done = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const runningAgain = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'running',
+    created: FINISHED_SEC,
+    finished: 0,
+  })
+  assert.equal(
+    shouldRecordRun(runRecordOrder(done, 5), runningAgain, 9),
+    false,
+    'a later running snapshot must not regress the terminal state of the same run',
+  )
+  assert.equal(
+    shouldRecordRun(runRecordOrder(runningAgain, 5), done, 9),
+    true,
+    'running to terminal within one backend second is the desired transition',
+  )
+  assert.equal(
+    shouldRecordRun(runRecordOrder(done, 5), done, 9),
+    true,
+    'terminal to terminal on an equal stamp is idempotent',
+  )
+})
+
+test('run-record requests: supersedeRun locks out pre-submission replies even with an empty cache', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+  const preSubmit = ledger.beginRunRead('s')
+  // a new run was accepted: cached projections drop and older replies lock out
+  ledger.supersedeRun('s')
+  const rejected = ledger.acceptRun(
+    runRecord({ run_id: 'run-old', session: 's', created: FINISHED_SEC - 5, finished: FINISHED_SEC - 4 }),
+    preSubmit,
+  )
+  assert.equal(rejected.accepted, false)
+  assert.equal(rejected.reason, 'stale-order', 'an empty cache must not reopen the pre-submission window')
+  ledger.finishRunRead(preSubmit)
+})
+
+test('workspace capture: terminal non-completed records and the cap release links', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  ledger.captureWorkspace('run-f', 'ws')
+  const failedRead = ledger.beginRunRead('s')
+  assert.equal(
+    ledger.acceptRun(
+      runRecord({
+        run_id: 'run-f',
+        session: 's',
+        status: 'failed',
+        created: FINISHED_SEC - 5,
+        finished: FINISHED_SEC - 1,
+      }),
+      failedRead,
+    ).accepted,
+    true,
+  )
+  ledger.finishRunRead(failedRead)
+  assert.equal(ledger.capturedWorkspaceCount, 0, 'a failed record releases its captured link')
+
+  ledger.captureWorkspace('run-f', 'ws-2')
+  const doneRead = ledger.beginRunRead('s')
+  ledger.acceptRun(
+    runRecord({
+      run_id: 'run-f',
+      session: 's',
+      status: 'completed',
+      created: FINISHED_SEC - 5,
+      finished: FINISHED_SEC,
+    }),
+    doneRead,
+    { completed: true },
+  )
+  ledger.finishRunRead(doneRead)
+  assert.equal(ledger.completedRuns.s.workspace_id, 'ws-2', 'a recaptured link survives to the completed target')
+
+  for (let i = 0; i < MAX_CAPTURED_WORKSPACES + 5; i += 1) {
+    ledger.captureWorkspace(`cap-${i}`, `ws-${i}`)
+  }
+  assert.equal(
+    ledger.capturedWorkspaceCount,
+    MAX_CAPTURED_WORKSPACES,
+    'the captured-link map is hard-capped',
+  )
+})
+
+test('bounds: incarnations are capped like tombstones', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS, maxTombstones: 2 })
+  for (const name of ['a', 'b', 'c', 'd']) ledger.deleteSession(name)
+  assert.equal(ledger.tombstoneCount, 2, 'the tombstones keep only the newest names')
+  assert.equal(ledger.incarnationOf('d'), 1, 'the newest deleted name keeps its incarnation')
+  assert.equal(
+    ledger.incarnationOf('a'),
+    0,
+    'the oldest incarnation entry was evicted with its tombstone layer',
+  )
 })
 
 test('helpers: finishedAtMs and isRunUnread agree with the derivation', () => {

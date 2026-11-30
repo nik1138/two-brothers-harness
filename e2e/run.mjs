@@ -1009,12 +1009,21 @@ async function isTrackedRunTerminal(run) {
   }
 }
 
-/** Wait until the followed run finishes (Stop button gone, Send visible again). */
-async function waitForRunEnd(page, timeout = 90000) {
+/**
+ * Wait until the followed run finishes (Stop button gone, Send visible again).
+ *
+ * `run` ({origin, runId}) overrides the submission tracker: wait for ONE
+ * explicit backend run instead of the last submitted one. Needed when a
+ * queued successor re-arms the tracker while the scenario still waits on the
+ * run it just stopped — the tracker would otherwise gate on the successor,
+ * which the pool promotes and finishes in the meantime, and the wait would
+ * pass only after the successor is already gone.
+ */
+async function waitForRunEnd(page, timeout = 90000, run = null) {
   await waitFor(
     async () => {
-      if (page.__tbPendingSubmission) return false
-      const tracked = page.__tbSubmittedRun
+      if (!run && page.__tbPendingSubmission) return false
+      const tracked = run ?? page.__tbSubmittedRun
       if (tracked && !(await isTrackedRunTerminal(tracked))) return false
       return (
         (await page.locator('form[aria-label="New task"] button:has-text("Stop")').count()) === 0 &&
@@ -1023,7 +1032,7 @@ async function waitForRunEnd(page, timeout = 90000) {
     },
     { timeout, desc: 'run to finish (tracked backend record terminal and Send button back)' },
   )
-  if (page.__tbRunTrackerAttached) page.__tbSubmittedRun = null
+  if (!run && page.__tbRunTrackerAttached) page.__tbSubmittedRun = null
 }
 
 // -- scenario: chat + resume --------------------------------------------------------
@@ -7445,7 +7454,11 @@ async function scenarioCooperationSurfaces(runner) {
     )
     await page.locator('form[aria-label="New task"] button:has-text("Stop")').click()
     await page.locator('.toast', { hasText: 'Run stopped' }).first().waitFor({ timeout: 20000 })
-    await waitForRunEnd(page)
+    // The tracker now points at the QUEUED successor (its POST /api/runs was
+    // the last submission), so wait for the stopped HEAD explicitly — the
+    // successor is still queued behind the held pool poll and must stay
+    // un-waited-for here.
+    await waitForRunEnd(page, 90000, { origin: be.base, runId: followUpRun.run_id })
     await followUpTerminalResponse
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),

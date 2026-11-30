@@ -2027,12 +2027,13 @@ function scheduleReconnect(runId: string) {
     const recordRequest = runLedger.beginRunRead(activeRun.value?.session)
     getRun(runId)
       .then((rec) => {
-        // the terminal record is also the source of the unread timestamp
-        recordRun(rec, recordRequest, { completed: rec.status === 'completed' })
+        // the terminal record is also the source of the unread timestamp; a
+        // rejected record (deleted/superseded session) must not finalize either
+        const accepted = recordRun(rec, recordRequest, { completed: rec.status === 'completed' })
         // 'waiting' = parked on an operator approval; the stream must go on
         if (rec.status === 'queued' || rec.status === 'running' || rec.status === 'waiting')
           connectEvents(runId)
-        else finalizeRun(runId, rec.status, rec.error ?? null)
+        else if (accepted.accepted) finalizeRun(runId, rec.status, rec.error ?? null)
       })
       .catch(() => connectEvents(runId))
       .finally(() => runLedger.finishRunRead(recordRequest))
@@ -2051,11 +2052,12 @@ function reconcileDroppedStream(runId: string) {
   getRun(runId)
     .then((rec) => {
       if (activeRun.value?.run_id !== runId) return
-      // the terminal record is also the source of the unread timestamp
-      recordRun(rec, recordRequest, { completed: rec.status === 'completed' })
+      // the terminal record is also the source of the unread timestamp; a
+      // rejected record (deleted/superseded session) must not finalize either
+      const accepted = recordRun(rec, recordRequest, { completed: rec.status === 'completed' })
       if (rec.status === 'queued' || rec.status === 'running' || rec.status === 'waiting') {
         slowReconnect(runId)
-      } else {
+      } else if (accepted.accepted) {
         finalizeRun(runId, rec.status, rec.error ?? null)
       }
     })
@@ -2147,8 +2149,10 @@ async function refreshLiveRuns() {
     const terminalRequest = runLedger.beginRunRead(session)
     getRun(run_id)
       .then((rec) => {
-        recordRun(rec, terminalRequest)
-        finalizeRun(run_id, rec.status, rec.error ?? null, false)
+        // a rejected record (deleted/superseded session) proves nothing: the
+        // run's terminal teardown must not resurrect its error card or retry
+        if (recordRun(rec, terminalRequest).accepted)
+          finalizeRun(run_id, rec.status, rec.error ?? null, false)
       })
       .catch(() => undefined)
       .finally(() => runLedger.finishRunRead(terminalRequest))

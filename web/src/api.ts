@@ -111,7 +111,10 @@ async function requestTimed<T>(url: string, timeoutMs = READ_TIMEOUT_MS): Promis
     const res = await requestRaw(url, { signal: controller.signal })
     return (await res.json()) as T
   } catch (e) {
-    if (controller.signal.aborted && e instanceof ApiError && e.status === 0) {
+    // The controller only ever aborts on this timer, so a rejection while the
+    // signal is aborted IS the timeout — map the raw AbortError to the same
+    // bounded "backend did not answer" ApiError the callers tolerate.
+    if (controller.signal.aborted) {
       throw new ApiError(
         `The backend did not answer within ${Math.round(timeoutMs / 1000)} s`,
         0,

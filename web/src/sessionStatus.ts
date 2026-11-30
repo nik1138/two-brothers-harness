@@ -29,7 +29,13 @@
 import type { StorageLike } from './drafts'
 import { sessionQueueViews } from './queueState'
 import type { QueuedRunRow, SessionQueueView } from './queueState'
+import { TERMINAL_RUN_STATUSES } from './steering'
 import type { RunRecord, RunStatus } from './types'
+
+/** True for the run statuses whose record is final (matches the notice model). */
+function isTerminalRun(status: unknown): boolean {
+  return TERMINAL_RUN_STATUSES.includes(String(status))
+}
 
 export type SessionStatusKind = 'live' | 'waiting' | 'failed' | 'unread' | 'read'
 
@@ -135,17 +141,19 @@ export function runFinishedAtMs(run: Pick<RunRecord, 'finished'> | null | undefi
   return finished * 1000
 }
 
-/** Identity and response order retained for the newest run projection. */
+/** Identity, response order and terminal status retained for projections. */
 export interface RunRecordOrder {
   run_id: string
   created: number
   finished: number
   request: number
+  /** Terminal status of the record that wrote this entry. */
+  status: RunStatus
 }
 
-/** Copy the identity/order fields retained by the newest-run projection. */
+/** Copy the identity/order/status fields retained by the newest-run projection. */
 export function runRecordOrder(
-  run: Pick<RunRecord, 'run_id' | 'created' | 'finished'>,
+  run: Pick<RunRecord, 'run_id' | 'created' | 'finished' | 'status'>,
   request: number,
 ): RunRecordOrder {
   return {
@@ -153,6 +161,7 @@ export function runRecordOrder(
     created: run.created,
     finished: run.finished,
     request,
+    status: run.status,
   }
 }
 
@@ -161,16 +170,17 @@ export function runRecordOrder(
  * one-second resolution, so records from the same newest-first snapshot keep the
  * first run on an equal stamp instead of letting an older sibling replace it.
  *
- * Exception: an EARLIER-issued reply may still deliver a strictly newer state
- * of the SAME run — a newest-first snapshot can cache the run while it is still
- * running, and the finished record (authoritative usage/cost/identity and the
- * terminal status) arrives on a read issued before that snapshot. Keeping that
- * update is what the terminal projection is for; it cannot resurrect another
- * run because the identity must match and the stamp must strictly advance.
+ * Same-run rules: an EARLIER-issued reply may still deliver a strictly newer
+ * state of the SAME run (a newest-first snapshot can cache the run while it is
+ * still running; the finished record arrives on a read issued before it). An
+ * equal-stamp same-run update is accepted only when it is the terminal
+ * transition — a backend second can hold both the running and the finished
+ * record of one run, and a later running snapshot must never regress a
+ * terminal one (the notice/status/unread projection would flip back).
  */
 export function shouldRecordRun(
   prev: RunRecordOrder | null | undefined,
-  next: Pick<RunRecord, 'run_id' | 'created' | 'finished'>,
+  next: Pick<RunRecord, 'run_id' | 'created' | 'finished' | 'status'>,
   request: number,
   authoritativeNewest = false,
 ): boolean {
@@ -181,8 +191,9 @@ export function shouldRecordRun(
     if (prev.run_id !== next.run_id || stamp <= prevStamp) return false
   }
   if (stamp < prevStamp) return false
-  if (stamp === prevStamp && prev.run_id !== next.run_id) {
-    return authoritativeNewest && request > prev.request
+  if (stamp === prevStamp) {
+    if (prev.run_id !== next.run_id) return authoritativeNewest && request > prev.request
+    return isTerminalRun(next.status) || !isTerminalRun(prev.status)
   }
   return true
 }
@@ -222,6 +233,9 @@ export const MAX_SESSION_TOMBSTONES = 64
 
 /** Most run ids remembered per deleted name as belonging to that incarnation. */
 export const MAX_STALE_RUN_IDS = 64
+
+/** Most captured run→workspace links retained; the oldest drop past it. */
+export const MAX_CAPTURED_WORKSPACES = 64
 
 /**
  * A read older than this is expired: its reply is rejected and its slot is
@@ -366,6 +380,11 @@ export class RunRecordLedger {
   /** Deleted names still tombstoned (bounded by `maxTombstones`). */
   get tombstoneCount(): number {
     return this.tombstones.size
+  }
+
+  /** Captured run→workspace links currently retained (bounded). */
+  get capturedWorkspaceCount(): number {
+    return this.workspaceByRunId.size
   }
 
   /** Newest-run projection; a fresh object identity on every change. */
@@ -641,6 +660,11 @@ export class RunRecordLedger {
         }
         recordedCompleted = true
       }
+    } else if (isTerminalRun(run.status)) {
+      // A terminal non-completed record can never become the undo target:
+      // release the captured link so failed/cancelled submissions do not pin
+      // their entries forever.
+      this.workspaceByRunId.delete(run.run_id)
     }
     if (recordedLast || recordedCompleted) this.onChange()
     return { accepted: true, recordedLast, recordedCompleted, reason: 'ok' }
@@ -649,10 +673,13 @@ export class RunRecordLedger {
   /**
    * A newly accepted run supersedes every cached or in-flight outcome before
    * it: the newest-run projection is dropped and older replies are locked out.
-   * Unlike the old tracker this never touches deletion state.
+   * `issued` advances to a FRESH sequence value, so every read issued before
+   * the submission (including one still in flight at the same token) is
+   * strictly older and hits the gate's earlier-issued lockout below. Unlike
+   * the old tracker this never touches deletion state.
    */
   supersedeRun(session: string): void {
-    this.issued.set(session, this.sequence)
+    this.issued.set(session, ++this.sequence)
     if (!(session in this.lastRunCache)) return
     const next = { ...this.lastRunCache }
     delete next[session]
@@ -664,6 +691,13 @@ export class RunRecordLedger {
   captureWorkspace(runId: string, workspaceId: string | null): void {
     if (!runId) return
     this.workspaceByRunId.set(runId, workspaceId)
+    // Bounded even when a run's record never arrives (backend lost mid-run):
+    // the oldest captured link drops past the cap.
+    while (this.workspaceByRunId.size > MAX_CAPTURED_WORKSPACES) {
+      const oldest = this.workspaceByRunId.keys().next()
+      if (oldest.done === true) break
+      this.workspaceByRunId.delete(oldest.value)
+    }
   }
 
   /** The one lifecycle gate behind `acceptRun`; `ok` means "may cache". */
@@ -704,20 +738,20 @@ export class RunRecordLedger {
     if (!this.isProven(session)) return 'unproven'
     const issued = this.issued.get(session)
     if (issued !== undefined && token < issued) {
-      // An older-issued reply may still carry a LATER state of the run the
-      // session already shows: a newest-first snapshot can cache the run while
-      // it is still running, and the finished record (with the authoritative
-      // usage/cost/identity and terminal fields) arrives on a read issued
-      // before that snapshot. Rejecting it outright would strand the shell on
-      // the partial live counters. Only refuse when the reply would displace a
-      // genuinely newer record; the per-cache `shouldRecordRun` ordering still
-      // decides each write, so an older record or a tie between different runs
-      // cannot win here.
+      // An older-issued reply may only UPDATE the run the session already
+      // shows, and only with a strictly newer state of it: a newest-first
+      // snapshot can cache the run while it is still running, and the
+      // finished record (authoritative usage/cost/identity and the terminal
+      // fields) arrives on a read issued before that snapshot. Anything
+      // else stays refused: a different run, any tie, and in particular an
+      // EMPTY cache — `supersedeRun` clears it, so a pre-submission reply
+      // for the previous run must not repopulate it. The per-cache
+      // `shouldRecordRun` ordering still decides each write below.
       const prev = this.lastRunCache[session]
+      if (prev === undefined || prev.run_id !== runId) return 'stale-order'
       const stamp = run.finished || run.created || 0
-      const prevStamp = prev ? prev.finished || prev.created || 0 : 0
-      const sameRun = prev !== undefined && prev.run_id === runId
-      if (!(stamp > prevStamp || (sameRun && stamp === prevStamp))) return 'stale-order'
+      const prevStamp = prev.finished || prev.created || 0
+      if (stamp <= prevStamp) return 'stale-order'
     }
     return 'ok'
   }
@@ -758,6 +792,15 @@ export class RunRecordLedger {
       const oldest = this.cutoffs.keys().next()
       if (oldest.done === true) break
       this.cutoffs.delete(oldest.value)
+    }
+    // Incarnation counters only exist for deleted/recreated names (live names
+    // read as 0); the tombstone/cutoff state carries the same incarnation, so
+    // evicting the oldest entry past the cap only weakens the scoped-read
+    // staleness check for names the tombstone layer has already released.
+    while (this.incarnations.size > this.maxTombstones) {
+      const oldest = this.incarnations.keys().next()
+      if (oldest.done === true) break
+      this.incarnations.delete(oldest.value)
     }
   }
 }
