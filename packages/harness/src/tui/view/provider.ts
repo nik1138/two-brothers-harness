@@ -42,7 +42,7 @@ export interface ProviderConnectData {
 }
 
 /** Which screen of the connect flow is open. */
-export type ProviderConnectStage = "roles" | "presets" | "presetModel" | "manual";
+export type ProviderConnectStage = "roles" | "presets" | "presetModel" | "manual" | "clearKeyConfirm";
 
 /** One manually typed field. */
 export type ProviderManualField = "baseUrl" | "model" | "apiKey";
@@ -131,6 +131,16 @@ function currentPreset(
   return data.presets.find((preset) => preset.name === state.presetName);
 }
 
+function canClearSavedKey(
+  data: ProviderConnectData,
+  state: ProviderConnectState,
+): boolean {
+  const summary = roleSummary(data, state.role);
+  return state.manual.apiKey === "" &&
+    summary?.storedApiKeySet === true &&
+    !summary.pinned.includes("api_key");
+}
+
 /** Rows in the "choose a model" stage, including the keep-current shortcut. */
 type PresetModelRow =
   | { kind: "keep" }
@@ -165,7 +175,9 @@ export function providerConnectRowCount(
     case "presetModel":
       return presetModelRows(data, state).length;
     case "manual":
-      return FIELD_ORDER.length + 2; // fields / Connect / Back
+      return FIELD_ORDER.length + 2 + (canClearSavedKey(data, state) ? 1 : 0);
+    case "clearKeyConfirm":
+      return 2; // Cancel / Clear saved key
     default:
       return 0;
   }
@@ -237,6 +249,19 @@ export function openManualProviderForm(
   };
 }
 
+function backToClearConfirmation(
+  state: ProviderConnectState,
+): ProviderConnectState {
+  return {
+    ...state,
+    stage: "manual",
+    selected: FIELD_ORDER.length + 1,
+    editing: null,
+    editor: createEditor(),
+    error: null,
+  };
+}
+
 function backToPresets(state: ProviderConnectState, data: ProviderConnectData): ProviderConnectState {
   const presetName = state.presetName;
   const index = presetName === undefined
@@ -299,6 +324,9 @@ export function providerConnectKey(
   if (state.editing !== null) return handleFieldEditKey(state, data, key);
   if (name === "escape" || name === "esc") {
     if (state.stage === "roles") return { state, action: { type: "close" } };
+    if (state.stage === "clearKeyConfirm") {
+      return { state: backToClearConfirmation(state), action: { type: "none" } };
+    }
     if (state.stage === "presets") {
       return {
         state: { ...state, stage: "roles", selected: rolesStageSelection(state), error: null },
@@ -320,6 +348,27 @@ export function providerConnectKey(
       return { state: openProviderPresets(state, role), action: { type: "none" } };
     }
     return { state, action: { type: "close" } };
+  }
+  if (state.stage === "clearKeyConfirm") {
+    if (state.selected === 0) {
+      return { state: backToClearConfirmation(state), action: { type: "none" } };
+    }
+    if (!canClearSavedKey(data, state)) {
+      return {
+        state: { ...state, error: "A typed API key replaces the saved key; clear the typed value first." },
+        action: { type: "none" },
+      };
+    }
+    return {
+      state: { ...state, error: null },
+      action: {
+        type: "save",
+        request: {
+          role: state.role,
+          clearApiKey: true,
+        },
+      },
+    };
   }
   if (state.stage === "presets") {
     if (state.selected < data.presets.length) {
@@ -378,6 +427,12 @@ export function providerConnectKey(
       },
     };
     return { state: { ...state, error: null }, action: { type: "save", request } };
+  }
+  if (state.selected === FIELD_ORDER.length + 1 && canClearSavedKey(data, state)) {
+    return {
+      state: { ...state, stage: "clearKeyConfirm", selected: 0, error: null },
+      action: { type: "none" },
+    };
   }
   return { state: backToPresets(state, data), action: { type: "none" } };
 }
@@ -535,12 +590,15 @@ function listRows(
 
 function manualFieldRows(
   state: ProviderConnectState,
+  data: ProviderConnectData,
   width: number,
   theme: Theme,
   capacity: number,
 ): { rows: string[]; start: number } {
   const labels: string[] = FIELD_ORDER.map((field) => FIELD_LABELS[field]);
-  labels.push("Connect", "Back");
+  labels.push("Connect");
+  if (canClearSavedKey(data, state)) labels.push("Clear saved key…");
+  labels.push("Back");
   const start = windowStart(labels.length, state.selected, capacity);
   const rows: string[] = [];
   for (let index = start; index < Math.min(labels.length, start + Math.max(1, capacity)); index += 1) {
@@ -570,6 +628,8 @@ function manualFieldRows(
       line = `${marker}${label.padEnd(9)}${value}`;
     } else if (index === FIELD_ORDER.length) {
       line = `${marker}[ Connect ]`;
+    } else if (index === FIELD_ORDER.length + 1 && canClearSavedKey(data, state)) {
+      line = `${marker}[ Clear saved key… ]`;
     } else {
       line = `${marker}[ Back ]`;
     }
@@ -595,6 +655,8 @@ function stageTitle(state: ProviderConnectState): string {
       return `${state.role.toUpperCase()} PROVIDER`;
     case "presetModel":
       return `${state.role.toUpperCase()} MODEL`;
+    case "clearKeyConfirm":
+      return "CLEAR SAVED API KEY?";
     default:
       return `${state.role.toUpperCase()} MANUAL CONNECTION`;
   }
@@ -605,6 +667,9 @@ function footerHints(
   commands: readonly TuiCommand[] = TUI_COMMANDS,
 ): string {
   if (state.editing !== null) return "enter accept · esc cancel";
+  if (state.stage === "clearKeyConfirm") {
+    return "enter select · ↑↓ move · esc cancel";
+  }
   if (state.stage === "manual") {
     return state.selected < FIELD_ORDER.length
       ? "enter edit · ↑↓ move · esc back"
@@ -637,6 +702,24 @@ export function providerConnectView(
   if (state.stage === "roles") {
     for (const role of data.roles) header.push(...roleHeaderRows(role, contentWidth, theme));
     header.push("");
+  } else if (state.stage === "clearKeyConfirm") {
+    if (summary !== undefined) {
+      header.push(themed(
+        theme,
+        "accent",
+        clipDisplay(`${summary.label.toUpperCase()} · ${summary.provider}`, contentWidth),
+      ));
+    }
+    header.push(
+      themed(
+        theme,
+        "warning",
+        clipDisplay(
+          "Remove this role's saved API key? The endpoint and model stay configured.",
+          contentWidth,
+        ),
+      ),
+    );
   } else {
     header.push(...roleHeaderRows(summary, contentWidth, theme));
     header.push("");
@@ -680,8 +763,18 @@ export function providerConnectView(
     const listed = listRows(labels, state.selected, contentWidth, theme, capacity);
     body = listed.rows;
     start = listed.start;
+  } else if (state.stage === "clearKeyConfirm") {
+    const listed = listRows(
+      ["Cancel", "Clear saved key"],
+      state.selected,
+      contentWidth,
+      theme,
+      capacity,
+    );
+    body = listed.rows;
+    start = listed.start;
   } else {
-    const listed = manualFieldRows(state, contentWidth, theme, capacity);
+    const listed = manualFieldRows(state, data, contentWidth, theme, capacity);
     body = listed.rows;
     start = listed.start;
   }

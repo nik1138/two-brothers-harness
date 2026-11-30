@@ -4211,11 +4211,12 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         request.preset !== undefined
           ? `preset ${request.preset.name} · ${request.preset.model}`
           : `manual · ${summary.model} · ${summary.baseUrl}`;
+      const outcome = request.clearApiKey === true || request.manual?.clearApiKey === true
+        ? `${summary.label} saved API key cleared`
+        : `${summary.label} connected: ${target}`;
       baseNotice(
         "success",
-        `${summary.label} connected: ${target} · API key ${
-          summary.apiKeySet ? "set" : "not set"
-        } — saved to sessions/settings.json`,
+        `${outcome} · API key ${summary.apiKeySet ? "set" : "not set"} — saved to sessions/settings.json`,
       );
       return;
     }
