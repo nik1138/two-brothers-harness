@@ -223,7 +223,7 @@ function blockingMock(): { provider: Provider; release: () => void } {
   return { provider, release: () => release() };
 }
 
-/** A summarizer that always fails (the 502 case). */
+/** A summarizer that always fails (the degraded fail-soft case). */
 function failingMock(message: string): Provider {
   return {
     async chat(): Promise<string> {
@@ -566,7 +566,7 @@ test("compact: 409 while a run for the session is live", async () => {
   }
 });
 
-test("compact: a summarizer failure is a 502 and leaves the session byte-identical", async () => {
+test("compact: a summarizer failure is degraded fail-soft and leaves the session byte-identical", async () => {
   const server = await startServer({
     compaction: { keepRecentChars: 300 },
     providerOverrides: { senior: failingMock("summarizer exploded") },
@@ -579,12 +579,18 @@ test("compact: a summarizer failure is a 502 and leaves the session byte-identic
     const file = seedSession(server, "broken.jsonl", texts);
     const beforeBytes = fs.readFileSync(file, "utf-8");
 
-    const res = await post<{ detail?: string }>(
-      server.base,
-      "/api/sessions/broken.jsonl/compact",
-    );
-    assert.equal(res.status, 502);
-    assert.equal(res.body.detail, "summarizer exploded");
+    const res = await post<{
+      compacted?: boolean;
+      degraded?: boolean;
+      warning?: string;
+      reason?: string;
+    }>(server.base, "/api/sessions/broken.jsonl/compact");
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.compacted, false);
+    assert.equal(res.body.degraded, true);
+    assert.equal(typeof res.body.warning, "string");
+    assert.match(String(res.body.warning), /summarizer exploded/);
+    assert.equal(res.body.reason, "compaction failed");
     assert.equal(
       fs.readFileSync(file, "utf-8"),
       beforeBytes,

@@ -24,6 +24,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  CompactionSummarizationError,
   DEFAULT_SUMMARIZER_SOURCE_CHARS,
   compactContext,
   compactionBudgets,
@@ -344,7 +345,10 @@ test("F4: a summarizer that still overflows is fail-soft (context kept, no data 
   const provider = new OverLimitSummarizer(1000);
   await assert.rejects(
     () => compactContext(ctx, provider, {}),
-    (err: unknown) => err instanceof ProviderContextOverflowError,
+    (err: unknown) =>
+      err instanceof CompactionSummarizationError &&
+      err.cause instanceof ProviderContextOverflowError &&
+      err.message.includes("summarizer context window exceeded"),
   );
   assert.equal(provider.sources.length, 2, "one bounded try plus one tighter retry");
   assert.deepEqual(ctx.events, before, "a failed summarizer never rewrites the context");
