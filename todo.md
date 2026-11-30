@@ -1,291 +1,288 @@
 # Two Brothers — working TODO (what is left)
 
-Current improvement queue. Landed work is recorded in `HANDOFF.md`,
-`docs/backlog.md`, `packages/harness/CHANGELOG.md`, and git history, not repeated
-here. Each open item states the next action and the evidence required to close
-it. Owner-gated items do not start without an explicit decision.
+Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
+(owner decision 2026-11-14). Landed work is **not** listed here — see
+`HANDOFF.md`, `docs/backlog.md`, `docs/release.md`, and the git log. The
+2026-11-14 risk-ranked findings queue is fully resolved; its full table
+stays in git history, and the deferral register is condensed below.
 
-Last updated: **2026-11-29**. **Reviewed integration base: `e940c17`**.
+Last updated: **2026-12-01**.
 
 ## Current state
 
-- `main` = `origin/main` = `6cfbdf1`; clean and untouched by this program.
-- `integrate-reviewed-lanes` = `e940c17`; accepted engineering and web operator
-  controls, not merged to `main`.
-- Engineering safety/executability work is complete. Real-model marginal
-  cooperation value remains unproven.
-- Release state verified 2026-11-29: npm `latest` = `next` = **0.0.2**; the
-  [`v0.0.2` GitHub Release page](https://github.com/nik1138/two-brothers-harness/releases/tag/v0.0.2)
-  exists, is marked **Latest**, was published 18 November, and lists three
-  assets. Local tags `v0.0.1` / `v0.0.2`; recheck before release work.
-- No push, merge to `main`, tag, publish, or version bump is authorized by this
-  TODO.
+- `main` = `origin/main` = **`952056d`** + this docs refresh, **pushed**.
+  The three acceptance lanes were merged into the local integration base
+  `dev-reviewed` (`3badd69`, 77 commits ahead of the previous `main`
+  `6cfbdf1`) as `98bfae3`, `1c7aad5`, `952056d`, and `main` was
+  fast-forwarded to that result. **178 commits since `v0.0.2`.** No merge,
+  push or cleanup happened on any other branch.
+- **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
+  **No tag, publish, or version bump this session.** The GitHub Release
+  *page* remains the one owner-manual step.
+- **CI**: the push triggered the GitHub workflow for the new `main`;
+  results were **not observed** in this session (no `gh` CLI). The last
+  observed green runs remain `6ba53ed` (run 45813789753) and `2347d7c`
+  (run 45821219237): `harness (22)`, `harness (24)`, `harness-windows`,
+  each with a green **"Dependency checks"** step.
+- **The three lanes are merged and independently signed off** (M1 + M2
+  done): `fix-api-browser-regressions` `0bb773e` → `98bfae3`;
+  `fix-web-rewind-preview-revision` `e484165` → `1c7aad5`;
+  `feat-web-steering-drop-notice` `1f0ff39` → `952056d` after a fresh
+  independent **ACCEPT** (focused 33/33, `vue-tsc` exit 0, no P0/P1).
+- **Every other unmerged worktree/branch was re-audited against `3badd69`
+  and contains no unique work** (9 superseded WIP worktrees, 6 old branches,
+  detached `9a96b9d`, `C:/code/tb-lane-touch`; `dev` is an unrelated
+  pre-rewrite history line). Nothing was removed — cleanup is D1.
+- **Merged-tree gates (on `952056d`)** — smoke **PASS**: package
+  **3 079 tests / 3 066 pass / 0 fail / 13 skipped**, typecheck + build PASS,
+  selftest PASS, hermetic CLI E2E **19/19**, faults **7/7**, hermetic server
+  E2E PASS (real suites skipped — no endpoint), reference selftest PASS, web
+  **832/832**, web build PASS, root `npm run check` PASS. Browser E2E
+  **46 PASS / 0 FAIL / 1 opt-in SKIP** in **335.7 s**; wrapper helpers
+  **20/20**.
+- Packaging metadata unchanged since `8baae35`: tarball **428 files /
+  1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures are current;
+  no rehearsal / tarball smoke / `pack:check` this session.
+- **Known loss (2026-11-25):** a housekeeping lane most likely followed an
+  NTFS `node_modules` junction and deleted 294 tracked files from the main
+  checkout and the gitignored `packages/harness/sessions` store (including
+  the sealed `settings.json`). Tracked files were restored from `HEAD`; the
+  pre-incident sessions are gone. The store was re-created by the 2026-11-26
+  live validation: two 2026-11-26 sessions, `workspaces.json`, and a
+  `settings.json` with one encrypted provider key plus the local `lmstudio`
+  provider/role settings.
 
-## P0 — release and evidence blockers
+## Operational (do first)
 
-- [ ] **P0-1 — Prove marginal cooperation value on capable real models.**
-  **Status:** the six-arm equal-budget blind runner and scorer are integrated,
-  but recorded runs contain zero valid cooperative results. Only `lfm3-1.7b`
-  was reachable on 2026-11-29; Ollama was down and no capable provider key was
-  configured. **Owner:** supply a capable frontier senior plus a
-  small/local/task-adapted junior and approve shared-context data exposure.
-  **Engineering:** run repeated evaluations on the final tree, retaining
-  manifests and identity-free aggregates for correctness, false acceptance,
-  useful contribution, dissent, tokens/cost/latency, and negative/mixed
-  outcomes. **Accept:** repeated valid cooperative gains, or an explicit owner
-  decision to narrow distribution claims. Refs: `docs/distribution-readiness.md`,
-  `packages/harness/src/coopbenchmark.ts`, `packages/harness/e2e/coop-real.ts`.
+- [ ] **No live server is running.** Nothing listens on `:8600`, and
+      `packages/harness/sessions/.writer.json` is a **stale lock**
+      (`owner: serve`, `pid 85188`, `created 2026-11-26T13:51:03Z`; that PID
+      is dead). A restart must clear or deliberately own the lock — do not
+      leave both a new serve and the stale file in place.
+- [ ] **Confirm the re-created provider key and role settings** — the sealed
+      `sessions/settings.json` was destroyed by the 2026-11-25 incident and a
+      new one exists with one encrypted provider key plus the local LM Studio
+      provider (roles point at `ternary-bonsai-2.5-27b`). Verify these are
+      the intended live-app settings before relying on them.
 
-- [ ] **P0-2 — Choose the release tree/version and produce final-SHA evidence.**
-  **Status:** core package/release evidence is at `1dd28f4`, web-control evidence
-  at `f05a719`, and `e940c17` is their docs merge. `docs/testing.md` and
-  `docs/release.md` still contain older baselines. **Owner:** choose merge/version
-  (`0.1.0` if the accumulated changes warrant it, `0.0.3` if incremental, or
-  hold on `next`) and authorize any release-side effects separately.
-  **Engineering/acceptance:** record one exact-final-SHA matrix or an explicitly
-  approved inheritance decision, then refresh the stale docs. **Accept:** clean
-  tree; CI green on all three legs; rehearsal 7/7; package/web counts; CLI 19+19;
-  faults 7/7; browser 46/0/1; tarball 7/7; WSL PASS; exact commands and counts.
-  No tag/publish without fresh owner permission. Refs: `docs/release.md`,
-  `docs/testing.md`, `docs/distribution-readiness.md`.
+## In flight
 
-## P1 — product and operator gaps
+Nothing is running and nothing is half-edited. The three acceptance lanes
+are merged into `main`; the integration worktree (`dev-reviewed`) sits at the
+same merge tip. Worktree cleanup has **not** started.
 
-- [ ] **P1-1 — Decide workspace enforcement outside web (A3).** Web refuses
-  unbound starts, but CLI `run`/`chat`, TUI workspace selection, and `serve` can
-  still run without a workspace. **Owner:** resume the deferred slice, remain
-  web-only, or stop. If resumed, land it incrementally rather than reviving the
-  whole 370 KB patch at once. **Accept:** CLI/TUI/serve reject unbound work
-  before network I/O with actionable errors; non-work behavior stays compatible;
-  server/CLI/TUI E2E covers the ripple. Local-only artifact in the original
-  checkout: `C:\code\two-brothers-harness\.tmp\workspace-enforcement-wip.patch`.
-  Refs: `packages/harness/src/cli.ts`,
-  `packages/harness/src/server.ts`, `packages/harness/src/tui/app.ts`.
+## Completed this checkpoint (2026-12-01)
 
-- [ ] **P1-2 — Add explicit saved-key clearance to the TUI `/provider` form.**
-  The save layer supports `clear_api_key`, but the visible manual form only
-  submits `apiKey`; blank therefore means unchanged. **Next:** add a confirmed
-  clear action while preserving environment-pin refusals and replacement/clear
-  mutual exclusion. **Accept:** fake-TTY cancel/confirm tests, encrypted-store
-  removal, no key echo, and conflict regressions. Refs:
-  `packages/harness/src/tui/providers.ts`, `packages/harness/src/tui/view/provider.ts`.
+- [x] **M1 — merge the three lanes into the integration line.** Merged in the
+      suggested order: `0bb773e` (E2E-race fix, clean), `e484165`
+      (revision-bound rewind, clean), `1f0ff39` (dropped-steering notice;
+      conflicts in `e2e/run.mjs`, `web/src/App.vue`, `web/src/api.ts`
+      resolved by combining the ledger guards with the revision-bound load
+      path and the validated + aborted read wrapper). `main` then
+      fast-forwarded to `952056d` and pushed.
+- [x] **M2 — independent sign-off on `1f0ff39`.** Fresh review lane:
+      **ACCEPT**, no P0/P1; both claimed fixes substantiated; focused
+      `sessionStatus` + `steering` **33/33**; `vue-tsc` exit 0.
+- [x] **D1 evidence — no unique work in any other unmerged worktree/branch.**
+      9 superseded WIP worktrees, 6 old branches, detached `9a96b9d` and
+      `C:/code/tb-lane-touch` all content-audited against `3badd69`; `dev` is
+      unrelated/orphan. No salvage candidates. Nothing removed.
 
-- [ ] **P1-3 — Stop sibling-model cost mispricing (B6).** Longest-prefix matching
-  prices `gemini-2.5-flash-lite` as `gemini-2.5-flash`. **Owner:** add sourced
-  rows and reject ambiguous `-lite`/`-mini`/`-nano` sibling matches, or
-  deliberately return unknown. **Accept:** table-driven suffix and dated-model
-  tests plus CLI/budget/API cost assertions. Refs: `packages/harness/src/cost.ts`,
-  `packages/harness/tests/cost.test.ts`.
+## Owner items
 
-- [ ] **P1-4 — Make plugin-bundle selection authoritative or label bundles
-  always-on (B5).** All discovered bundles load regardless of the web Enabled
-  plugins selection, while bundles appear in that multiselect. **Owner:** choose
-  authoritative selection or exclude bundles from the toggle. **Accept:**
-  serve/CLI/TUI command-and-skill availability matches the chosen control, with
-  persistence and UI tests. Refs: `packages/harness/src/plugins.ts`,
-  `web/src/components/settings/PluginsSection.vue`.
+### New at this checkpoint
 
-- [ ] **P1-5 — Surface dropped steering in web (B9).** The backend emits
-  `steering_dropped` and records the count, but web has no consumer. **Next:**
-  show one bounded terminal/run-card notice that does not imply delivery.
-  **Accept:** web unit and browser tests for cap-drop, replay, and no-drop
-  cases. Refs: `packages/harness/src/harness.ts`, `packages/harness/src/runtime.ts`,
-  `web/src/steering.ts`.
+1. [x] **M1 — merge the three lanes** — done 2026-12-01 (`98bfae3`,
+       `1c7aad5`, `952056d`; `main` = `952056d` + docs refresh, pushed).
+2. [x] **M2 — independent sign-off on `1f0ff39`** — done: fresh review
+       **ACCEPT**; not the implementer.
 
-- [ ] **P1-6 — Decide TUI run-scoped undo parity.** `serve` captures workspace
-  mutations for run-scoped undo; TUI workspace construction does not, so TUI
-  runs cannot use the same undo surface. **Next:** share the capture seam and add
-  a TUI surface, or explicitly document intentional absence. **Accept:** TUI
-  preview/apply/discard tests, shell exclusion, restart resilience, and
-  changed-since-run refusal. Refs: `docs/backlog.md`,
-  `packages/harness/src/server.ts`, `packages/harness/src/tui/app.ts`.
+### Earlier open items (numbering unchanged)
 
-- [ ] **P1-7 — Expose degraded-compaction truncation to the operator (B8).**
-  Truncation markers enter the summarizer request, but `compactContext` returns
-  only a boolean and does not notify the operator. **Owner:** choose a
-  `result.warnings` line, a summary notice, or deliberate silence. **Accept:**
-  oversized-entry/source/summary tests assert the chosen behavior and no false
-  warning. Refs: `packages/harness/src/compaction.ts`.
+3. [ ] **A1 — next release version + go-ahead.** `0.1.0` recommended
+       (**178 commits** on `main` since `v0.0.2`); `0.0.3` if treated as
+       incremental; or hold and keep shipping `next`. Prep is **not started**
+       (no bump commit, notes or rehearsal on this tip); publishing is
+       owner-run via tag → `publish.yml` → promote.
+4. [ ] **A2 — GitHub Release page for `v0.0.2`.** Manual (no `gh` CLI); npm
+       side complete; still unverified.
+5. [ ] **A3 — resume the deferred workspace-enforcement slice
+       (CLI/TUI/serve)?** A broad attempt was reverted and preserved as
+       `.tmp/workspace-enforcement-wip.patch` (≈370 KB; 43 files, including
+       40+ server/CLI test files): `--workspace` required for CLI
+       `run`/`chat`, a tool-less TUI start refused, and the serve-side 400
+       `select a workspace to start` for an unbound run. The web gate +
+       PATCH binder already shipped. Options: **resume the patch as its own
+       slice (recommended)**, **web-only for now**, or **stop**. The ripple
+       is why it did not land in one step; a dedicated lane can absorb it,
+       but the CLI change is a visible contract break and should be timed
+       with the next release decision.
+6. [ ] **B5 — bundle enable/disable is not authoritative** (`plugins.ts`,
+       web "Enabled plugins" multiselect): make the selection authoritative,
+       exclude bundles from the toggle list and label them "always on", or
+       leave it.
+7. [ ] **B6 — cost prefix matching prices a sibling model**
+       (`gemini-2.5-flash-lite` → the flash price): refuse a `-lite`/`-mini`/
+       `-nano` prefix cross, add the missing rows, or leave it.
+8. [ ] **B7 — plugin-contributed MCP servers default to `role: "junior"`**
+       while plugin tools are shared-by-default: document the asymmetry
+       (default), change it as a deliberate v2 break, or leave it.
+9. [ ] **B8 — a degraded compaction gives the operator no truncation
+       notice**: add one `result.warnings`/notice line, stay silent, or stamp
+       the summary envelope.
+10. [ ] **B9 — the web UI never shows dropped steering** — the terminal-run
+        notice + unread dot shipped with `1f0ff39`; the remaining gap (notice
+        during a followed run) is a decision: address it or leave it.
+11. [ ] **B10 — `@file` mention injection drops the `binary` marker**: one
+        `binary="true"` attribute on the tag, refuse a non-UTF-8 `@file`
+        mention, or leave it.
+12. [ ] **B11 — preset seed window values.** Reverses the pinned "seeds never
+        invent a window" choice; product call needing sourced per-model
+        numbers.
+13. [ ] **C1 — a full toast stack loses head and tail symmetrically**
+        (320-char ceiling, centered overlay): top-align toasts, cap the stack
+        to 2, or lower the ceiling.
+14. [ ] **C2 — CLI write paths bypass the advisory writer lock.** A check
+        would turn today-succeeding invocations into refusals and contradict
+        a documented contract unless the docs change too: keep the docs as
+        the contract, or make CLI writes refuse while a live writer owns the
+        store.
+15. [ ] **C3 — no Home/End transcript jump.** Bind Home/End to top/latest, a
+        chorded form, or leave it (fixed structural keys are the keybinding
+        design's area).
+16. [ ] **C4 — no mouse-wheel scrolling.** Defer for this release (default),
+        or add SGR mouse tracking + wheel with an enter/leave restoration
+        proof.
+17. [ ] **D1 — decide the unmerged worktrees** (merge/abandon/remove; never
+        remove without the call). The three lane worktrees are now merged
+        (`fix-api-browser-regressions` `0bb773e`, `fix-web-rewind-preview-
+        revision` `e484165`, `feat-web-steering-drop-notice` `1f0ff39`).
+        The five earlier decision worktrees were content-audited and contain
+        no unique work: `.tmp/worktrees/release-doc-count` (`8dfcab5`),
+        `.tmp/worktrees/stream-follow-touch` (`638f8a4`),
+        `.tmp/worktrees/stream-scroll-test` (`ec6c998`),
+        `.tmp/worktrees/user-message-nav-acceptance` (detached `9a96b9d`,
+        incorporated via `a850b54`), `C:/code/tb-lane-touch` (`dbf0c2f`).
+        The **9 superseded WIP worktrees** at `main` also contain no unique
+        work, and `dev` (`715275f`) is an unrelated orphan history.
+        `git worktree list` reports **84** worktrees. Removal is now
+        evidence-backed but still owner-gated (and must enumerate reparse
+        points first).
+18. [ ] **D2 — session-store backup policy** (the gitignored store was lost
+        a second time): accept as disposable, periodic manual backup outside
+        the checkout (default), or a `sessions export` snapshot step.
+19. [ ] **Design shelf — unimplemented, owner-gated.**
+        `.tmp/web-wiring-consolidation-design.md` (789 lines: 43 blocks,
+        40 genuine contracts, 9 slices, net −17 → 735 tests; decisions
+        D1–D9), `.tmp/keybinding-surfaces-design.md` (schema v2, S1 =
+        transcript read-side chords), `.tmp/test-audit-report.md`,
+        `.tmp/backlog-triage.md`. Execute only with approval.
+20. [ ] **OAuth — DEFERRED by the owner** ("I think we don't need this
+        now"). `.tmp/oauth-design.md` stays reference only; **do not propose
+        or implement**.
 
-- [ ] **P1-8 — Decide CLI writer-lock hardening (C2).** `run`/`chat` deliberately
-  bypass the store lock, so concurrent CLI writes can race `serve`/TUI.
-  **Owner:** keep the documented current contract or refuse CLI writes while a
-  live writer owns the store. **Accept:** concurrent-writer, stale-lock,
-  no-partial-write, migration, and CLI E2E tests; update
-  `docs/session-storage.md` with the decision. Refs: `packages/harness/src/cli.ts`,
-  `docs/session-storage.md`.
+## Next engineering work
 
-- [ ] **P1-9 — Preserve binary/non-UTF-8 `@file` provenance (B10).** Workspace
-  reads expose `binary`, but mention injection drops it; TUI decoding can turn
-  non-UTF-8 bytes into replacement characters. **Owner:** add `binary="true"` or
-  refuse non-UTF-8 mentions consistently. **Accept:** server and TUI fixtures for
-  NUL, UTF-16, Latin-1/cp1251, truncation, and no replacement-text injection.
-  Refs: `packages/harness/src/workspace.ts`, `packages/harness/src/mentions.ts`,
-  `packages/harness/src/tui/app.ts`.
+The safe integration queue is exhausted again. The immediate sequence is
+owner-gated: release decisions A1–A2 → the deferred enforcement call A3 →
+B5–B11 / C1–C4 / D1–D2 as approved → the design shelf. Do not start OAuth.
+The recorded lane P2s (steering: `finalizeRun` gate-vs-ordering cost write,
+cross-run stamp inversion, expired-snapshot teardown, cross-tab delete,
+same-second cutoff, browser delete/recreate coverage; rewind: `unreadable`→409
+misdirection, API doc drift, dialog lifecycle, e2e allowlist width, shape
+nits) are optional polish, not blockers.
 
-- [ ] **P1-10 — Confirm live settings and adopt a session backup policy (D2).**
-  The gitignored store was lost twice; re-created provider/role settings remain
-  unconfirmed. **Owner/operator:** verify settings through masked UI/doctor;
-  choose external periodic backup, export, or disposable-store policy; perform a
-  restore drill. **Accept:** documented location/schedule, successful restored
-  session/settings/undo data, and no secret exposure. Refs: `AGENTS.md`,
-  `docs/session-storage.md`.
+## Deferred register (technical reasons; do not start without a payoff)
 
-- [ ] **P1-11 — Design multiple clarification/revision rounds within one run.**
-  `--max-rounds` limits revise cycles, but the senior cannot ask several
-  questions in a row or clarify details without starting a new cycle.
-  **Owner:** decide whether this limitation is acceptable or commission a
-  bounded dialogue design. **Accept:** state-machine tests for multi-question
-  clarification, revision-budget exhaustion, whole-run budget accounting, and
-  termination; no unbounded Senior/Junior loop. Refs: `docs/design-review.md`,
-  `packages/harness/src/harness.ts`.
+- **Workspace enforcement (CLI/TUI/serve)** — reverted broad attempt
+  preserved at `.tmp/workspace-enforcement-wip.patch` (≈370 KB, 43 files);
+  do not resume without the A3 owner call. The web gate + PATCH binder are
+  landed.
+- **F forked-context children / D depth > 1** — own designs required.
+- **Structural candidates** TUI-R1–R5/R7, CHAT-R1–R4, SET-S1/S2/S4/S5,
+  BE-R1–R5 — broad extraction risk not justified without a concrete payoff
+  (R6 `7f28044`, S3 `d0b851b` landed).
+- **Hypotheses** CHAT-F4, SET-H1/H2, TUI-H1–H4, BE-F5, BE-F6b — unconfirmed
+  or negligible; revisit only with a reproduced symptom or owner decision.
+- Full evidence tables: git history of this file (2026-11-14 record).
 
-- [ ] **P1-12 — Bind web rewind confirmation to a session revision.** The web
-  preview is client-side and sends only `{turns}`; backend CAS protects the
-  request read/rewrite window but cannot detect a change between preview and
-  confirmation. **Next:** design a revision/signature token or refreshed preview
-  before destructive confirmation. **Accept:** stale-preview refusal with no
-  rewrite, an actionable refresh prompt, and API/browser tests for concurrent
-  session changes. Refs: `web/src/sessionRewind.ts`, `web/src/api.ts`,
-  `packages/harness/src/server.ts`.
+## Smaller / deferred
 
-## P2 — hardening, refactors, and quality shelf
+- [x] **CLOSED — TUI external editor / copy polish**; **`CANCELLED_TURN_HINT`
+      non-bug**.
+- [x] **CLOSED 2026-11-25 — the 2026-11-25 audit SAFE batch** (the
+      `b1fc2c5` → `12e3097` 16 commits) **and its B1–B4 follow-up batch**
+      (`bf1826f` → `b0b150e`, 11 commits); earlier discovery A1–A5, the CAS
+      fix, the fork echo and the backlog nits also landed.
+- [x] **CLOSED 2026-11-26 — provider-model picker** (`fdd9519`, `6ba53ed`)
+      **and the workspace start gate + PATCH binder** (`04a9fb3`,
+      `ce4595d`, `2347d7c`).
+- [x] **CLOSED 2026-12-01 — the 77-commit integration base + the three lanes**
+      (drop-steering notice, revision-bound rewind, shared E2E-race fix)
+      merged into `main`; no tag/publish.
+- [ ] Stacked-dialog mask-click guard — blocked on naive-ui > 2.45.3.
+- [ ] WAN fault injection / long soaks — deliberately manual.
+- [ ] POSIX hardware validation — detached `run_shell` group reaping / real
+      SIGHUP Windows-unproven.
+- [ ] True variable-height web transcript virtualization — design epic.
+- [ ] Third sibling / more protocol roles — protocol-level, not on backlog.
 
-These items need a reproduced symptom, measured bottleneck, or explicit owner
-priority. No architectural refactor is currently justified.
+## Parked notes (recorded residuals — not open work)
 
-- [ ] **P2-1 — Design provider/model fallback for 429/5xx.** Retries stay on the
-  same provider; no fallback exists. **Next:** design ordered fallback endpoints
-  and models with budget/usage attribution. **Accept:** scripted fallback,
-  exhaustion, cancellation, retry-amplification, and cost tests. Refs:
-  `docs/design-review.md`, `packages/harness/src/provider.ts`.
+- **TUI identical-attachment retry reuses the first task envelope.**
+  Submitting the *identical* attachment task twice reuses the first task
+  envelope (the TUI `hasMessage` guard skips the pre-append; the harness
+  `dedupeInitialTask` then skips). Pre-existing retry behavior, documented
+  as a note in `src/tui/app.ts`; not a B2 regression.
+- **Model-facing prompt strings still say "read-only"** for the offered
+  tools (e.g. `src/harness.ts` prompt constants). Changing prompt bytes
+  needs the `tests/modebytes` goldens regenerated → separate lane. Code
+  comments also still say read-only in places (not user-visible).
+- **The senior-review grounding note says "workspace checks"** although the
+  evidence can also come from role-scoped MCP/plugin tools — narrow wording,
+  not a safety claim; optional later tweak.
+- **Steering `finalizeRun` residual** — usage/cost/error writes gated on the
+  gate's `accepted` flag rather than `recordedLast`/`recordedCompleted`; a
+  same-second cross-run record can briefly overwrite a newer completion's
+  displayed cost/usage; self-heals on a fresh session load.
 
-- [ ] **P2-2 — Complete failure usage and cache residuals.** Thrown failures
-  carry merged usage but not the per-role split; inter-turn cache-miss/eviction
-  deltas are absent. **Next:** attach split usage to failures; add cache deltas
-  only with a concrete consumer. **Accept:** failed-run CLI/API tests and
-  deterministic cache-delta fixtures. Refs: `docs/backlog.md`,
-  `packages/harness/src/harness.ts`.
+## Local hygiene
 
-- [ ] **P2-3 — Prioritize interaction polish (C1/C3/C4).** Open ideas: TUI
-  Home/End transcript jumps, mouse-wheel scrolling, a per-surface key-conflict
-  model beyond three global chords, toast-stack overflow, and true variable-height
-  web transcript virtualization. **Owner:** choose a navigation/UX design before
-  implementation. **Accept:** conflict tests, 40/60/80-column frames,
-  wheel/touch browser proofs, toast-viewport tests, and virtualization benchmarks.
-  Refs: `docs/backlog.md`, `packages/harness/src/tui/keymap.ts`,
-  `packages/harness/src/tui/terminal.ts`, `web/src/App.vue`.
-
-- [ ] **P2-4 — Commission helper/multi-role architecture only if needed.** Async
-  completion/wake, forked-context children, deeper nesting, third/more roles,
-  and cross-language transport need separate protocol and isolation designs.
-  **Accept:** approved design, protocol-impact analysis, isolation/budget/
-  cancellation tests, and migration plan. Refs: `docs/backlog.md`,
-  `docs/design-review.md`.
-
-- [ ] **P2-5 — Reproduce a storage/scale/telemetry need before refactoring.**
-  Shelf: optional SQLite, session-format headers/migrations, compression,
-  projection caches, per-cwd grouping, migration rollback, typed telemetry, and
-  production-size wall-clock context benchmarks. **Accept:** baseline/target
-  metrics plus migration, rollback, cache-invalidation, and no-secret telemetry
-  tests. Refs: `docs/backlog.md`, `docs/testing.md`,
-  `docs/distribution-readiness.md`.
-
-- [ ] **P2-6 — Close manual evidence gaps.** WAN/real-provider faults, long soaks,
-  POSIX `killpg`/SIGHUP hardware, real steering validation, and Anthropic
-  cache-hit/TTL/opt-out evidence remain open. **Owner:** supply endpoint/time and
-  POSIX hardware. **Accept:** exact configurations, non-skipped counts,
-  process-reaping proof, cache counters, and latency/soak reports. Refs:
-  `docs/backlog.md`, `docs/testing.md`.
-
-- [ ] **P2-7 — Decide provider-default product calls (B7/B11).**
-  Plugin-contributed MCP servers still default to `role: "junior"` while plugin
-  tools are shared-by-default; the asymmetry is documented. Seed context windows
-  remain deliberately omitted. **Owner:** leave/document, source seed windows,
-  or make a versioned breaking scope change. **Accept:** sourced model-window
-  tests or a compatibility/migration plan. Refs: `docs/plugins.md`,
-  `packages/harness/src/mcp.ts`, `packages/harness/src/presets.ts`.
-
-- [ ] **P2-8 — Revisit the stacked-dialog upstream guard after a naive-ui
-  upgrade.** Installed naive-ui is 2.45.3 and the guard remains necessary.
-  **Next:** re-check newer releases and optionally file an upstream repro.
-  **Accept:** upgraded dependency plus stacked-modal browser proof before removing
-  `modal.ts` protection. Refs: `web/package-lock.json`, `docs/backlog.md`,
-  `web/src/modal.ts`.
-
-- [ ] **P2-9 — Decide restart-recovery policy.** Active runs and pending
-  approvals are in-memory; terminal records can be rebuilt by id. **Owner:**
-  choose durable active/approval recovery or explicit documented loss.
-  **Accept:** crash/restart tests proving preserved state or honest refusal,
-  dense `seq`, and no duplicate execution. Refs: `packages/harness/src/runtime.ts`,
-  `docs/testing.md`.
-
-- [ ] **P2-10 — Keep the design/refactor shelf owner-gated.** Local-only
-  artifacts in the original checkout:
-  `C:\code\two-brothers-harness\.tmp\web-wiring-consolidation-design.md`,
-  `C:\code\two-brothers-harness\.tmp\keybinding-surfaces-design.md`,
-  `C:\code\two-brothers-harness\.tmp\test-audit-report.md`, and
-  `C:\code\two-brothers-harness\.tmp\backlog-triage.md`. Structural candidates
-  TUI-R1–R5/R7, CHAT-R1–R4, SET-S1/S2/S4/S5, BE-R1–R5 and unconfirmed hypotheses
-  remain parked. **Accept:** approved design or benchmark, updated goldens where
-  bytes change, width tests, and focused regressions.
-
-- [ ] **P2-11 — Reconcile docs and release-page hygiene.** The models.dev
-  browser scenario is complete; only remove its stale backlog wording and do not
-  reimplement it. Refresh old baselines in `docs/testing.md`/`docs/release.md`
-  during P0-2. The `v0.0.2` GitHub Release page was verified on 2026-11-29:
-  it exists, is marked **Latest**, was published 18 November, and lists three
-  assets. **Accept:** current docs match the registry and final SHA, and the
-  release URL remains confirmed. Refs: `docs/backlog.md`,
-  `e2e/scenario-registry.mjs`, `docs/testing.md`, `docs/release.md`.
-
-- [ ] **P2-12 — Decide worktree and local-artifact hygiene (D1).** Five older
-  unmerged worktrees in the original checkout still need merge/abandon/keep
-  decisions: `C:\code\two-brothers-harness\.tmp\worktrees\release-doc-count`
-  (`8dfcab5`),
-  `C:\code\two-brothers-harness\.tmp\worktrees\stream-follow-touch` (`638f8a4`),
-  `C:\code\two-brothers-harness\.tmp\worktrees\stream-scroll-test` (`ec6c998`),
-  `C:\code\two-brothers-harness\.tmp\worktrees\user-message-nav-acceptance`
-  (`9a96b9d`), and `C:/code/tb-lane-touch` (`dbf0c2f`). Many newer
-  lane/acceptance worktrees also remain. **Owner:** record keep/merge/abandon
-  calls. **Accept:** approved inventory, reparse-point enumeration before
-  removal, updated `git worktree list`, and no opencode-owned or unknown
-  worktree touched.
-
-- [ ] **P2-13 — Map successful non-JSON API responses to bounded errors.**
-  `web/src/api.ts` currently lets `res.json()` throw a raw `SyntaxError` after a
-  successful HTTP status. **Next:** convert malformed success bodies into a
-  bounded `ApiError` with endpoint/status context and no response-body leak.
-  **Accept:** unit tests for empty, HTML, truncated JSON, and wrong-shape bodies,
-  plus one UI error-path regression. Refs: `web/src/api.ts`.
-
-## Recorded residuals — not open work without a new decision
-
-- TUI identical-attachment retry reuses the first task envelope by design.
-- Model-facing prompt strings still say “read-only” in places; changing them
-  requires regenerating `tests/modebytes` goldens in a separate lane.
-- The Senior review grounding note says “workspace checks” although evidence can
-  also come from role-scoped MCP/plugin tools.
-- Notice bounds are character-based, not display-width-based.
-- OAuth is deferred by the owner. Do not propose or implement it.
-- Forked-context children, depth > 1, and third/more protocol roles are not on
-  the active backlog.
+- [x] **DONE 2026-11-25:** `tools/AGENTS.md` deleted (owner-approved);
+      `.tmp/wt-temp` KEPT (owner choice). Earlier merged lane worktrees +
+      branches were removed in junction-guarded passes (`-d`/cherry `-D`),
+      ≈3.0 GiB; keep-set intact (23/23).
+- [ ] **2026-12-01: nothing was removed or pruned.** The three lane
+      worktrees now hold merged commits; the five earlier decision worktrees
+      and the 9 superseded WIP worktrees were content-audited and contain no
+      unique work (D1). Full inventory in
+      `.tmp/review/fleet-inventory-2026-11-30.md` (84 worktrees).
+- [ ] This window's merged lane/acceptance worktrees are still present
+      (`.tmp/wt-default-workspace`, `.tmp/wt-provider-model-picker`,
+      `.tmp/wt-web-workspace`, `.tmp/accept-provider-picker`,
+      `.tmp/accept-web-workspace`); remove them only in a hygiene pass that
+      enumerates reparse points first — do not prune outside one known
+      directory (the prune went wrong once; see "Known loss").
+- [ ] `.tmp/` holds gate logs + design artifacts — prune inside that one
+      directory only (NTFS-junction lesson).
+- [ ] Keep `research/`, sessions, credentials, logs out of git. The
+      pre-incident `sessions/` content is gone (2026-11-25) and is not
+      recoverable; today's store holds only the live-validation sessions.
+- [ ] Do not widen `TEMP`/`TMP` = `.tmp/build-temp` beyond web builds +
+      `e2e-test.ps1`; smoke/package tests use ambient TEMP.
+- [ ] npm install at root; **`web/` is NOT a workspace** (fresh worktree
+      needs `npm install` in `web/`). WSL bash needs nvm PATH prepended.
 
 ## Constraints
 
-- Shared-context Senior/Junior cooperation; subagents are a helper tier, never
-  protocol peers.
-- Preserve byte-stable transcript markers and tolerant model-output parsing.
-- Runtime events and web types remain additive unless a protocol change is
-  explicitly approved.
-- No new runtime dependency without a ledger entry; web stays Vue 3 + Vite +
+- Shared-context Senior/Junior cooperation; `PROTOCOL.md` byte-stable
+  markers; runtime events/web types additive only.
+- Subagents are a helper tier, never protocol peers; no forked context or
+  depth > 1 without a design.
+- No new runtime dependencies without a ledger entry; web stays Vue 3 +
   naive-ui and must keep building; `typescript/` stays zero-dependency.
-- One concern per isolated worktree; independent ACCEPT before integration.
-- Never junction a worktree's `node_modules`; enumerate reparse points before
-  cleanup.
-- Do not edit a worktree while its test runner is active; do not run package
-  `npm test` and `test:spawn` concurrently in one worktree.
-- Keep credentials, sessions, research, logs, and generated artifacts out of
-  git.
-- No push, merge to `main`, tag, publish, force-push, version bump, or shared
-  worktree deletion without fresh explicit owner approval.
+- Conventional Commits; independent acceptance before merge.
+- The web client is the only workspace enforcement point until A3; do not
+  claim the serve/CLI side refuses an unbound run.
+- Pushing verified `main` is approved; **never tag, publish, or bump the
+  version without fresh explicit owner permission.**
