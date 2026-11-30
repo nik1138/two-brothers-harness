@@ -16,7 +16,7 @@ refresh changes only `HANDOFF.md` and `todo.md`; it adds no product behavior.
 | Main checkout | `main` = `origin/main` = `6cfbdf12e9414350d274c80f1c8db9ec4c4c16af`; clean at this checkpoint |
 | Reviewed integration | `integrate-reviewed-lanes` = `e940c17f4c6b5d61757315086a323e8016f3de15`; 66 commits ahead of `main` before this docs refresh |
 | Current docs lane | `docs-current-handoff-todo`, based on `e940c17`; local only |
-| Release | Last verified 2026-11-26: npm `latest` and `next` were **0.0.2**; local tags are `v0.0.1` and `v0.0.2`. Recheck before release work |
+| Release | Verified 2026-11-29: npm `latest` and `next` are **0.0.2**; the [`v0.0.2` GitHub Release page](https://github.com/nik1138/two-brothers-harness/releases/tag/v0.0.2) exists, is marked **Latest**, was published 18 November, and lists three assets. Local tags are `v0.0.1` and `v0.0.2`; recheck before future release work |
 | Release side effects | **None in this program:** no push, merge to `main`, tag, publish, or version bump |
 | Engineering program | Complete on the reviewed integration branch |
 | Empirical P0 | **Open:** marginal cooperation value is not demonstrated on capable real models |

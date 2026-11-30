@@ -14,8 +14,10 @@ Last updated: **2026-11-29**. **Reviewed integration base: `e940c17`**.
   controls, not merged to `main`.
 - Engineering safety/executability work is complete. Real-model marginal
   cooperation value remains unproven.
-- Last verified release state (2026-11-26): npm `latest` = `next` = **0.0.2**;
-  local tags `v0.0.1` / `v0.0.2`. Recheck before release work.
+- Release state verified 2026-11-29: npm `latest` = `next` = **0.0.2**; the
+  [`v0.0.2` GitHub Release page](https://github.com/nik1138/two-brothers-harness/releases/tag/v0.0.2)
+  exists, is marked **Latest**, was published 18 November, and lists three
+  assets. Local tags `v0.0.1` / `v0.0.2`; recheck before release work.
 - No push, merge to `main`, tag, publish, or version bump is authorized by this
   TODO.
 
@@ -231,10 +233,11 @@ priority. No architectural refactor is currently justified.
 - [ ] **P2-11 — Reconcile docs and release-page hygiene.** The models.dev
   browser scenario is complete; only remove its stale backlog wording and do not
   reimplement it. Refresh old baselines in `docs/testing.md`/`docs/release.md`
-  during P0-2; verify the `v0.0.2` GitHub Release page. **Accept:** current docs
-  match the registry and final SHA, and the release URL is confirmed. Refs:
-  `docs/backlog.md`, `e2e/scenario-registry.mjs`, `docs/testing.md`,
-  `docs/release.md`.
+  during P0-2. The `v0.0.2` GitHub Release page was verified on 2026-11-29:
+  it exists, is marked **Latest**, was published 18 November, and lists three
+  assets. **Accept:** current docs match the registry and final SHA, and the
+  release URL remains confirmed. Refs: `docs/backlog.md`,
+  `e2e/scenario-registry.mjs`, `docs/testing.md`, `docs/release.md`.
 
 - [ ] **P2-12 — Decide worktree and local-artifact hygiene (D1).** Five older
   unmerged worktrees in the original checkout still need merge/abandon/keep
