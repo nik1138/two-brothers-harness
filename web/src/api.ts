@@ -119,6 +119,45 @@ async function request<T>(
   return body as T
 }
 
+/**
+ * Abort budget for the polled run/session reads (`GET /api/sessions`,
+ * `GET /api/sessions/{name}`, `GET /api/runs`, `GET /api/runs/{id}`). Matches
+ * `RUN_READ_TIMEOUT_MS` in `sessionStatus.ts`: the ledger expires its in-flight
+ * slot on the same budget, so one hung read can neither pin a slot nor retain
+ * deletion tombstones indefinitely.
+ */
+export const READ_TIMEOUT_MS = 30_000
+
+/**
+ * One JSON GET that aborts itself after `timeoutMs`. The abort surfaces as an
+ * `ApiError` with status 0 — the same "backend did not answer" class every
+ * caller of these polled reads already tolerates fail-soft.
+ */
+async function requestTimed<T>(
+  url: string,
+  timeoutMs = READ_TIMEOUT_MS,
+  options: JsonRequestOptions = {},
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await request<T>(url, { signal: controller.signal }, options)
+  } catch (e) {
+    // The controller only ever aborts on this timer, so a rejection while the
+    // signal is aborted IS the timeout — map the raw AbortError to the same
+    // bounded "backend did not answer" ApiError the callers tolerate.
+    if (controller.signal.aborted) {
+      throw new ApiError(
+        `The backend did not answer within ${Math.round(timeoutMs / 1000)} s`,
+        0,
+      )
+    }
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function json(method: string, body: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
@@ -127,14 +166,12 @@ function json(method: string, body: unknown): RequestInit {
 
 export async function listSessions(workspaceId?: string | null): Promise<SessionInfo[]> {
   const q = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''
-  return request<SessionInfo[]>(`/api/sessions${q}`, undefined, {
-    allowArray: true,
-    validate: Array.isArray,
-  })
+  return requestTimed<SessionInfo[]>(`/api/sessions${q}`, READ_TIMEOUT_MS, { allowArray: true, validate: Array.isArray })
+
 }
 
 export async function getSession(name: string): Promise<SessionDetail> {
-  return request<SessionDetail>(`/api/sessions/${encodeURIComponent(name)}`)
+  return requestTimed<SessionDetail>(`/api/sessions/${encodeURIComponent(name)}`)
 }
 
 /** Runtime sidecar (tool/approval/run events) for a session; empty for legacy sessions. */
@@ -800,16 +837,13 @@ export async function startRun(body: RunRequest): Promise<RunStart> {
 export async function listRuns(session?: string | null): Promise<RunRecord[]> {
   const q = session ? `?session=${encodeURIComponent(session)}` : ''
   // tolerate either a bare array or an object wrapping one
-  const body = await request<RunRecord[] | { runs?: RunRecord[] }>(
-    `/api/runs${q}`,
-    undefined,
-    { allowArray: true },
-  )
+  const body = await requestTimed<RunRecord[] | { runs?: RunRecord[] }>(`/api/runs${q}`, READ_TIMEOUT_MS, { allowArray: true })
+
   return Array.isArray(body) ? body : (body.runs ?? [])
 }
 
 export async function getRun(runId: string): Promise<RunRecord> {
-  return request<RunRecord>(`/api/runs/${encodeURIComponent(runId)}`)
+  return requestTimed<RunRecord>(`/api/runs/${encodeURIComponent(runId)}`)
 }
 
 export async function stopRun(runId: string): Promise<{ run_id: string; status: string }> {

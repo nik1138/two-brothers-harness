@@ -17,6 +17,7 @@ import {
   STEERABLE_RUN_STATUSES,
   canSteerText,
   clampSteerPending,
+  droppedSteeringNotice,
   isSteerableStatus,
   steerAvailability,
   steerFailureNotice,
@@ -106,6 +107,25 @@ test('the accepted confirmation says queued for the next step, never "delivered"
   assert.match(many, /next step/)
   // Missing/unknown pending info still produces an honest sentence.
   assert.equal(steeredNotice(null), "Steer queued — it is applied at the run's next step.")
+})
+
+test('dropped steering gets one bounded terminal notice, never a delivery claim', () => {
+  for (const value of [undefined, null, 0, -1, 1.5, 2.9, Number.NaN, Number.POSITIVE_INFINITY, '2']) {
+    assert.equal(droppedSteeringNotice(value), null)
+  }
+  assert.equal(
+    droppedSteeringNotice(1),
+    '1 steering message was dropped and not applied to this run.',
+  )
+  assert.equal(
+    droppedSteeringNotice(2),
+    '2 steering messages were dropped and not applied to this run.',
+  )
+  assert.equal(
+    droppedSteeringNotice(10000),
+    'More than 9,999 steering messages were dropped and not applied to this run.',
+  )
+  assert.doesNotMatch(droppedSteeringNotice(2) ?? '', /delivered|queued/i)
 })
 
 test('rejected steers are reported honestly (backend detail wins)', () => {

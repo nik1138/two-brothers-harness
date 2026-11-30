@@ -109,6 +109,38 @@ export function steeredNotice(result: Pick<RunSteerResult, 'pending'> | null | u
   return `Steer queued — it is applied at the run's next step${suffix}.`
 }
 
+/** One bounded terminal notice for the run record's aggregate drop count. */
+export function droppedSteeringNotice(value: unknown): string | null {
+  const count = typeof value === 'number' && Number.isInteger(value) ? value : 0
+  if (count <= 0) return null
+  if (count > 9999) {
+    return 'More than 9,999 steering messages were dropped and not applied to this run.'
+  }
+  const noun = count === 1 ? 'message was' : 'messages were'
+  return `${count.toLocaleString('en-US')} steering ${noun} dropped and not applied to this run.`
+}
+
+/** Run statuses whose record carries a final `steering_dropped` aggregate. */
+export const TERMINAL_RUN_STATUSES: readonly string[] = ['completed', 'failed', 'cancelled']
+
+/**
+ * The shell's ONE terminal dropped-steering notice, or null. The gate is part
+ * of the contract, not a rendering detail: nothing shows while a run is live or
+ * a submission is queued behind one (the aggregate describes a FINISHED run),
+ * and only a terminal newest-run record can carry it. A record from a deleted
+ * session incarnation never reaches here — `RunRecordLedger` rejects it first.
+ */
+export function terminalSteeringDropNotice(input: {
+  live?: boolean | null
+  queued?: boolean | null
+  lastRun?: { status?: string; steering_dropped?: unknown } | null
+} | null): string | null {
+  if (input?.live || input?.queued) return null
+  const run = input?.lastRun ?? null
+  if (!run || !TERMINAL_RUN_STATUSES.includes(String(run.status))) return null
+  return droppedSteeringNotice(run.steering_dropped)
+}
+
 /**
  * Honest operator-facing outcome for a rejected steer. The backend detail is
  * preferred when present (it names the run's real status or the full queue);
