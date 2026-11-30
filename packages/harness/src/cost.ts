@@ -17,7 +17,10 @@
  * 3. otherwise the LONGEST table key that is a prefix of the id wins, so
  *    dated snapshots resolve (`gpt-4o-2024-08-06` → `gpt-4o`,
  *    `claude-sonnet-4-5` → `claude-sonnet-4`) and `gpt-4o-mini-*` picks
- *    `gpt-4o-mini`, not `gpt-4o`.
+ *    `gpt-4o-mini`, not `gpt-4o`. A prefix match is rejected when the id
+ *    continues with a sibling size/variant segment (`lite`, `mini`, `nano`,
+ *    `tiny`, `micro`, `small`), so `gemini-2.5-flash-lite` stays unknown
+ *    instead of pricing as `gemini-2.5-flash`.
  * Unknown models return `null` — the caller prints "—" / JSON `null` rather
  * than a made-up number.
  */
@@ -155,8 +158,36 @@ function lastSegment(model: string): string {
 }
 
 /**
+ * Size/variant tokens that make a model a different sibling, not a dated or
+ * preview revision of the matched price row. A prefix match whose next segment
+ * is one of these is rejected so `gemini-2.5-flash-lite` does not price as
+ * `gemini-2.5-flash`.
+ */
+const SIBLING_VARIANT_SEGMENTS: ReadonlySet<string> = new Set([
+  "lite",
+  "mini",
+  "nano",
+  "tiny",
+  "micro",
+  "small",
+]);
+
+function hasSiblingVariantSuffix(candidate: string, matchedModel: string): boolean {
+  const remainder = candidate.slice(matchedModel.length);
+  if (!remainder.startsWith("-")) return false;
+  const rest = remainder.slice(1);
+  const boundary = rest.indexOf("-");
+  const segment = (boundary === -1 ? rest : rest.slice(0, boundary)).toLowerCase();
+  return SIBLING_VARIANT_SEGMENTS.has(segment);
+}
+
+/**
  * The price row a model resolves to, or `undefined` for an unknown model.
- * See the module docstring for the matching rules.
+ * Matching is tolerant at the boundary: exact match, then last `/` segment,
+ * then the longest table key that is a prefix of the id. A prefix match is
+ * rejected when the requested id continues with a sibling size/variant segment
+ * (`lite`, `mini`, `nano`, `tiny`, `micro`, `small`) so a smaller sibling model
+ * never borrows a larger model's price; dated/preview suffixes still resolve.
  */
 export function priceForModel(model: string): ModelPrice | undefined {
   const normalized = normalizeModel(model);
@@ -171,7 +202,9 @@ export function priceForModel(model: string): ModelPrice | undefined {
   // Longest prefix first: "gpt-4o-mini-2024-07-18" must beat "gpt-4o".
   const byLength = [...MODEL_PRICES].sort((a, b) => b.model.length - a.model.length);
   for (const candidate of candidates) {
-    const match = byLength.find((price) => candidate.startsWith(price.model));
+    const match = byLength.find(
+      (price) => candidate.startsWith(price.model) && !hasSiblingVariantSuffix(candidate, price.model),
+    );
     if (match) return match;
   }
   return undefined;

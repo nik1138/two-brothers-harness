@@ -117,6 +117,28 @@ test("prefix matching: dated snapshots resolve, longest prefix wins", () => {
   assert.equal(priceForModel("deepseek-reasoner")?.model, "deepseek-reasoner");
 });
 
+test("sibling variant segments: do not price a smaller sibling as a larger model", () => {
+  // Regression: a sibling size/variant must NOT borrow a larger model's price.
+  assert.equal(priceForModel("gemini-2.5-flash-lite"), undefined);
+  assert.equal(
+    estimateCost("gemini-2.5-flash-lite", { promptTokens: 10, completionTokens: 5 }),
+    null,
+  );
+  assert.equal(priceForModel("gemini-2.5-flash-lite-preview"), undefined);
+  assert.equal(priceForModel("gemini-2.5-flash-lite-preview-09-2025"), undefined);
+
+  // Positive controls: legitimate versioned/preview suffixes still resolve.
+  assert.equal(priceForModel("gpt-4o-mini-2024-07-18")?.model, "gpt-4o-mini");
+  assert.equal(priceForModel("claude-sonnet-4-20250514")?.model, "claude-sonnet-4");
+  assert.equal(priceForModel("gemini-2.5-flash-preview-05-20")?.model, "gemini-2.5-flash");
+  assert.equal(priceForModel("gpt-4o-2024-08-06")?.model, "gpt-4o");
+
+  // Provider-prefixed ids still resolve, and the sibling guard applies to them.
+  assert.equal(priceForModel("openai/gpt-4o-mini-2024-07-18")?.model, "gpt-4o-mini");
+  assert.equal(priceForModel("google/gemini-2.5-flash-lite"), undefined);
+  assert.equal(priceForModel("models/gemini-2.5-flash-lite-preview"), undefined);
+});
+
 test("model ids: case-insensitive, `models/` prefix and provider path segments", () => {
   assert.equal(priceForModel("GPT-4O")?.model, "gpt-4o");
   assert.equal(priceForModel("models/gemini-2.5-pro")?.model, "gemini-2.5-pro");
