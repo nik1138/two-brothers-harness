@@ -547,6 +547,30 @@ test("agents is an app-scope Ctrl+Y command, listed once and resolvable as /agen
   assert.equal(helpText.match(/Ctrl\+Y/g)?.length, 1, "the CLI key guide spells it once");
 });
 
+test("transcript-home/end jump to transcript edges in app scope and stay out of text-input scopes", () => {
+  const home = findCommand(TUI_COMMANDS, "transcript-home");
+  const end = findCommand(TUI_COMMANDS, "transcript-end");
+  assert.ok(home, "the registry has a transcript-home command");
+  assert.ok(end, "the registry has a transcript-end command");
+  assert.equal(home.group, "Transcript");
+  assert.equal(end.group, "Transcript");
+  assert.equal(home.when, "transcript");
+  assert.equal(end.when, "transcript");
+  assert.equal(formatKeys(home), "Home");
+  assert.equal(formatKeys(end), "End");
+  assert.equal(paletteEntries(TUI_COMMANDS).some((entry) => entry.id === "transcript-home"), false);
+  assert.equal(paletteEntries(TUI_COMMANDS).some((entry) => entry.id === "transcript-end"), false);
+  assert.ok(documentEntries(TUI_COMMANDS).some((entry) => entry.id === "transcript-home"));
+  assert.ok(documentEntries(TUI_COMMANDS).some((entry) => entry.id === "transcript-end"));
+
+  assert.equal(resolveKey(TUI_COMMANDS, key("home", "\u001b[H"))?.command.id, "transcript-home");
+  assert.equal(resolveKey(TUI_COMMANDS, key("end", "\u001b[F"))?.command.id, "transcript-end");
+  for (const context of ["overlay", "find", "mention", "approval"] as const) {
+    assert.equal(resolveKey(TUI_COMMANDS, key("home", "\u001b[H"), context), null, `home in ${context}`);
+    assert.equal(resolveKey(TUI_COMMANDS, key("end", "\u001b[F"), context), null, `end in ${context}`);
+  }
+});
+
 test("helper-scroll is overlay-scope PgUp/PgDn and never shadows transcript scrolling", () => {
   const command = findCommand(TUI_COMMANDS, "helper-scroll");
   assert.ok(command, "the registry has a helper-scroll command");

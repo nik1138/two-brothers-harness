@@ -467,6 +467,58 @@ test("resize repaints immediately at the new width", async () => {
   assert.equal(code, 0);
 });
 
+test("Home jumps transcript to top and End returns to latest; text editing and overlays keep Home/End", async () => {
+  const { app, input, output } = startApp();
+  output.resize(60, 12);
+  assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+
+  for (let i = 1; i <= 2; i++) {
+    input.type(`scroll-anchor-${i}`);
+    input.enter();
+    await waitFor(() => !/\bready\b/.test(lastFrameText(output)), 10_000);
+    assert.ok(
+      await waitFor(() => /\bready\b/.test(lastFrameText(output)), 30_000),
+      `turn ${i} completed`,
+    );
+  }
+
+  assert.equal(lastFrameText(output).includes("scroll-anchor-1"), false, "top is off-screen at latest");
+
+  input.key("home");
+  assert.ok(await waitFor(() => lastFrameText(output).includes("scroll-anchor-1")), "Home jumps to top");
+
+  input.key("end");
+  assert.ok(await waitFor(() => !lastFrameText(output).includes("scroll-anchor-1")), "End returns to latest");
+
+  // Composer owns input: Home/End move the cursor, they do not scroll the transcript.
+  input.key("home");
+  assert.ok(await waitFor(() => lastFrameText(output).includes("scroll-anchor-1")), "back at top");
+  input.type("abc");
+  assert.ok(await waitFor(() => lastFrameText(output).includes("abc")), "draft typed");
+  input.key("home");
+  input.type("X");
+  assert.ok(await waitFor(() => lastFrameText(output).includes("Xabc")), "Home edits text, not transcript");
+  assert.equal(lastFrameText(output).includes("scroll-anchor-1"), true, "transcript stayed at top");
+
+  input.key("escape");
+  await waitFor(() => !lastFrameText(output).includes("abc"));
+
+  // Overlay owns input: Home/End are ignored for transcript jumps.
+  input.key("end");
+  assert.ok(await waitFor(() => !lastFrameText(output).includes("scroll-anchor-1")), "back at latest before overlay");
+  input.key("f1");
+  assert.ok(await waitFor(() => lastFrameText(output).toLowerCase().includes("keyboard")), "help overlay opened");
+  input.key("home");
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.ok(lastFrameText(output).toLowerCase().includes("keyboard"), "Home did not close/jump away from overlay");
+  input.key("escape");
+  assert.ok(await waitFor(() => !lastFrameText(output).toLowerCase().includes("keyboard shortcuts")), "overlay closed");
+  assert.ok(!lastFrameText(output).includes("scroll-anchor-1"), "transcript still at latest after overlay");
+
+  const code = await quit(input, app);
+  assert.equal(code, 0);
+});
+
 test("welcome frame: the rotating status tip fits at 80 columns and the composer has no mode/models meta row", async () => {
   const { app, input, output } = startApp();
   assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
