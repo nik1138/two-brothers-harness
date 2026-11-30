@@ -11,6 +11,7 @@ import {
   normalizePluginSelection,
   updateSettingsWithPlugins,
 } from '../api'
+import { withoutBundles } from '../pluginSelection'
 import type { PluginDescriptor, PluginLoadError, PluginSelection, RoleSettingsPatch, SettingsPatch } from '../api'
 import { effortSupported } from '../modelEfforts'
 import { applyRolePatch } from '../rolePresetSync'
@@ -144,11 +145,11 @@ const subagent = reactive<RoleForm>({
 const subagentSupported = ref(false)
 const keySet = reactive({ senior: false, junior: false, subagent: false })
 
-// Plugin selection (Stage 15): options come from GET /api/plugins, the
-// active list rides the settings GET/PUT under `plugins`. Plugins are
+// Plugin selection (Stage 15): discovered descriptors come from GET /api/plugins,
+// the active code-plugin list rides the settings GET/PUT under `plugins`.
+// Declarative bundles are always on and are not toggleable. Plugins are
 // shared-by-default (owner decision 2026-11-03): one multi-select feeds
 // both brothers; a legacy per-role response is merged fail-soft.
-const pluginOptions = ref<{ label: string; value: string }[]>([])
 const pluginErrors = ref<PluginLoadError[]>([])
 const plugins = ref<string[]>([])
 /**
@@ -186,9 +187,10 @@ function onPluginOptionsUpdated(name: string, options: Record<string, unknown>):
   pluginOptionEntries.value = { ...pluginOptionEntries.value, [name]: options }
 }
 
-/** Shared list for the settings save: names plus `{path, options}` entries. */
+/** Shared list for the settings save: names plus `{path, options}` entries.
+ *  Bundles are always on and are filtered out of the persisted toggle state. */
 function pluginSelectionPayload(): PluginSelection {
-  return plugins.value.map((name) => {
+  return withoutBundles(plugins.value, pluginDescriptors.value).map((name) => {
     const options = pluginOptionEntries.value[name]
     return options && Object.keys(options).length > 0 ? { path: name, options } : name
   })
@@ -600,16 +602,12 @@ onMounted(async () => {
     fill('junior', view.junior)
     subagentSupported.value = view.subagent !== undefined && view.subagent !== null
     if (view.subagent) fill('subagent', view.subagent)
-    plugins.value = normalizePluginSelection(view.plugins)
+    pluginDescriptors.value = discovered.plugins
+    plugins.value = withoutBundles(normalizePluginSelection(view.plugins), discovered.plugins)
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
     applyCompaction(view)
     applyAcceptance(view)
-    pluginDescriptors.value = discovered.plugins
-    pluginOptions.value = discovered.plugins.map((p) => ({
-      label: p.description ? `${p.name} — ${p.description}` : p.name,
-      value: p.name,
-    }))
     pluginErrors.value = discovered.errors
     settingsLoaded.value = true
     void refreshEffortOptions('senior')
@@ -714,7 +712,7 @@ async function save() {
     fill('senior', view.senior)
     fill('junior', view.junior)
     if (view.subagent) fill('subagent', view.subagent)
-    plugins.value = normalizePluginSelection(view.plugins)
+    plugins.value = withoutBundles(normalizePluginSelection(view.plugins), pluginDescriptors.value)
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
     applyCompaction(view)
@@ -1001,7 +999,6 @@ async function save() {
             >
               <PluginsSection
                 :plugins="plugins"
-                :options="pluginOptions"
                 :errors="pluginErrors"
                 :descriptors="pluginDescriptors"
                 @update:plugins="plugins = $event"

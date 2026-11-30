@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { NForm, NFormItem, NSelect } from 'naive-ui'
 import { ApiError } from '../../api'
@@ -6,10 +6,10 @@ import type { PluginDescriptor, PluginLoadError } from '../../api'
 import { updatePluginOptions } from '../../api'
 import type { PluginOptionField } from '../../pluginOptions'
 import { buildOptions, fieldsFromSchema, initialDraft } from '../../pluginOptions'
+import { bundleDescriptors, toggleOptions } from '../../pluginSelection'
 
 const props = defineProps<{
   plugins: string[]
-  options: { label: string; value: string }[]
   errors: PluginLoadError[]
   /** Full `GET /api/plugins` descriptors (additive fields tolerated as absent). */
   descriptors: PluginDescriptor[]
@@ -21,7 +21,12 @@ const emit = defineEmits<{
   'options-updated': [name: string, options: Record<string, unknown>]
 }>()
 
-const activeCount = computed(() => props.plugins.length)
+const codeOptions = computed(() => toggleOptions(props.descriptors))
+const bundles = computed(() => bundleDescriptors(props.descriptors))
+const codeOptionNames = computed(() => new Set(codeOptions.value.map((o) => o.value)))
+const activeCodeCount = computed(
+  () => props.plugins.filter((name) => codeOptionNames.value.has(name)).length,
+)
 
 function onSelection(value: unknown) {
   emit('update:plugins', Array.isArray(value) ? value.map(String) : [])
@@ -42,9 +47,20 @@ const applyErrors = ref<PluginLoadError[]>([])
 
 const enabledDescriptors = computed(() => {
   const out: PluginDescriptor[] = []
+  const seen = new Set<string>()
   for (const name of props.plugins) {
     const found = props.descriptors.find((d) => d.name === name)
-    if (found) out.push(found)
+    if (found && !seen.has(found.name)) {
+      out.push(found)
+      seen.add(found.name)
+    }
+  }
+  // Bundles are always on; include them even when absent from the toggle state.
+  for (const bundle of bundles.value) {
+    if (!seen.has(bundle.name)) {
+      out.push(bundle)
+      seen.add(bundle.name)
+    }
   }
   return out
 })
@@ -151,22 +167,36 @@ async function applyOptions(descriptor: PluginDescriptor) {
           multiple
           filterable
           max-tag-count="responsive"
-          :options="options"
+          :options="codeOptions"
           :consistent-menu-width="false"
           placeholder="no plugins active"
           @update:value="onSelection"
         />
         <template #feedback>
-          <span v-if="options.length">
-            {{ activeCount }} of {{ options.length }} discovered plugin{{
-              options.length === 1 ? '' : 's'
+          <span v-if="codeOptions.length">
+            {{ activeCodeCount }} of {{ codeOptions.length }} discovered code plugin{{
+              codeOptions.length === 1 ? '' : 's'
             }}
             active.
           </span>
-          <span v-else>No plugins were discovered by the backend.</span>
+          <span v-else>No code plugins were discovered by the backend.</span>
         </template>
       </n-form-item>
     </n-form>
+
+    <section v-if="bundles.length" class="bundle-list" aria-label="Always-on bundles">
+      <h3 class="bundle-list-title">Always on</h3>
+      <p class="bundle-list-lead">
+        Declarative bundles are always discovered and cannot be disabled; they take no configurable
+        options.
+      </p>
+      <ul class="bundle-list-items">
+        <li v-for="bundle in bundles" :key="bundle.name" class="bundle-list-item">
+          <span class="bundle-list-name">{{ bundle.name }}</span>
+          <span v-if="bundle.description" class="bundle-list-desc">{{ bundle.description }}</span>
+        </li>
+      </ul>
+    </section>
 
     <div v-if="enabledDescriptors.length" class="plugin-editor-list">
       <section v-for="descriptor in enabledDescriptors" :key="descriptor.name" class="plugin-card">
@@ -291,6 +321,53 @@ async function applyOptions(descriptor: PluginDescriptor) {
 
 .settings-note {
   font-size: 0.75rem;
+}
+
+.bundle-list {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+
+.bundle-list-title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bundle-list-lead {
+  margin: 4px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.bundle-list-items {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bundle-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bundle-list-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bundle-list-desc {
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 .plugin-editor-list {

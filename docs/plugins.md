@@ -363,9 +363,11 @@ Settings entries may carry per-plugin settings:
   and the old keys are dropped on the next save.
   `SettingsStore.readPlugins()` returns the merged selection; `write()`
   accepts either shape.
-- **UI.** The Settings dialog has one shared plugins multi-select,
-  populated from `GET /api/plugins` (discovered plugin names +
-  descriptions).
+- **UI.** The Settings dialog has one shared plugins multi-select populated
+  from `GET /api/plugins` (discovered plugin names + descriptions).
+  Declarative plugin bundles are always on: the Settings dialog lists them as
+  read-only "Always on" entries, and the enabled-plugin multiselect covers code
+  plugins only.
 - **Env aliases (deprecated).** `TWO_BROTHERS_PLUGINS_SENIOR` /
   `TWO_BROTHERS_PLUGINS_JUNIOR` (comma-separated) are still accepted as
   additive aliases merged into the shared set; like the other
