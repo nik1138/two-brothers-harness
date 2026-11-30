@@ -6748,6 +6748,9 @@ async function scenarioCooperationSurfaces(runner) {
   const SECOND_TASK = 'Second cooperation turn for the rewind'
   const STEER_SESSION = 'E2E cooperation steering'
   const STEER_TASK = 'Slow cooperation task e2e-steer'
+  const QUEUED_HANDOFF_TASK = 'Slow cooperation handoff e2e-steer'
+  const RACE_PREDECESSOR_TASK = 'Slow cooperation predecessor e2e-steer'
+  const RACE_SUCCESSOR_TASK = 'Fast cooperation successor e2e-undo-race'
   const STEER_TEXT = 'Steer toward the safer migration path'
   const STEER_REJECT_DETAIL =
     "steering queue is full (8 pending); retry after the run's next step"
@@ -6757,6 +6760,9 @@ async function scenarioCooperationSurfaces(runner) {
   const wsName = path.basename(wsDir)
   const markerPath = path.join(wsDir, MARKER_FILE)
   const { context, page, consoleGuard } = await newScenarioPage()
+  let releaseRunListBarrier = null
+  let releaseDelayedRunListResponse = null
+  let releaseDelayedTerminalResponse = null
 
   const getJson = async (pathname) => {
     const res = await fetch(`${be.base}${pathname}`)
@@ -6897,9 +6903,14 @@ async function scenarioCooperationSurfaces(runner) {
     const sourceDetail = await waitFor(
       async () => {
         const detail = await sessionDetail(sourceName)
-        return operatorTurns(detail.events).length === 2 ? detail : null
+        const decisions = detail.events.filter(
+          (event) => event?.from === 'senior' && event.kind === 'decision',
+        ).length
+        // The UI can expose the second operator turn just before the terminal
+        // decision is flushed; fork only a quiescent two-run transcript.
+        return operatorTurns(detail.events).length === 2 && decisions === 2 ? detail : null
       },
-      { desc: 'two persisted operator turns before forking' },
+      { desc: 'two persisted operator turns and decisions before forking' },
     )
     const sourceBytesBefore = fs.readFileSync(path.join(be.dir, sourceName), 'utf-8')
 
@@ -7120,6 +7131,434 @@ async function scenarioCooperationSurfaces(runner) {
       runs.every((run) => !['running', 'queued', 'waiting'].includes(run.status)),
       `backend still reports an active run: ${JSON.stringify(runs.map((run) => run.status))}`,
     )
+    const steerName = await sessionNameByTitle(be.base, STEER_SESSION)
+    const steerRun = runs.find((run) => run.session === steerName)
+    assert.ok(steerRun, 'the steering run has a terminal record')
+    assert.equal(
+      steerRun.steering_dropped,
+      1,
+      'the accepted steer is accounted when the slow run is stopped before its next step',
+    )
+    const dropNotice = page.locator('.steering-drop-notice')
+    await dropNotice.waitFor({ state: 'visible', timeout: 20000 })
+    assert.equal(
+      (await dropNotice.locator('.steering-drop-text').innerText()).trim(),
+      '1 steering message was dropped and not applied to this run.',
+    )
+
+    // The backend steering suite proves real cap emission. The web notice is
+    // derived from the terminal run-record aggregate, not from ingestion of
+    // `steering_dropped` events, so inject only that aggregate and keep the
+    // valuable one-card rendering assertion below.
+    const runListRoute = /\/api\/runs(?:\?.*)?$/
+    let injectEqualSecondNoDrop = false
+    let runListRequestBarrier = null
+    let activeRunListRequests = 0
+    const runListIdleWaiters = new Set()
+    let delayNextRunListResponse = false
+    let onRunListResponseHeld = null
+    let onRunListResponseFulfilled = null
+
+    const waitForRunListIdle = () => {
+      if (activeRunListRequests === 0) return Promise.resolve()
+      return new Promise((resolve) => runListIdleWaiters.add(resolve))
+    }
+    const holdRunListRequests = () => {
+      let release
+      const barrier = new Promise((resolve) => {
+        release = resolve
+      })
+      runListRequestBarrier = barrier
+      releaseRunListBarrier = () => {
+        if (runListRequestBarrier === barrier) runListRequestBarrier = null
+        release()
+      }
+      return releaseRunListBarrier
+    }
+    const delayNextRunList = () => {
+      let held
+      let fulfilled
+      const heldPromise = new Promise((resolve) => {
+        held = resolve
+      })
+      const fulfilledPromise = new Promise((resolve) => {
+        fulfilled = resolve
+      })
+      delayNextRunListResponse = true
+      onRunListResponseHeld = held
+      onRunListResponseFulfilled = fulfilled
+      return { held: heldPromise, fulfilled: fulfilledPromise }
+    }
+    await page.route(runListRoute, async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue()
+        return
+      }
+      const barrier = runListRequestBarrier
+      if (barrier) await barrier
+      activeRunListRequests += 1
+      let delayed = false
+      try {
+        const url = new URL(route.request().url())
+        // Fetch through Node rather than route.fetch(): a page reload may cancel
+        // the intercepted request, but it must not dispose the fixture response.
+        const body = await getJson(`${url.pathname}${url.search}`)
+        if (Array.isArray(body)) {
+          for (const run of body) {
+            if (run.run_id === steerRun.run_id) run.steering_dropped = 2
+          }
+          if (injectEqualSecondNoDrop) {
+            const newer = { ...steerRun, run_id: 'e2e-equal-second-newer', status: 'completed' }
+            delete newer.steering_dropped
+            body.unshift(newer)
+          }
+        }
+        if (delayNextRunListResponse) {
+          delayNextRunListResponse = false
+          delayed = true
+          const held = new Promise((resolve) => {
+            releaseDelayedRunListResponse = resolve
+          })
+          onRunListResponseHeld?.()
+          await held
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body),
+        })
+        if (delayed) onRunListResponseFulfilled?.()
+      } catch (e) {
+        // A reload/unroute can close the target while this handler is settling.
+        if (!/closed|disposed|aborted/i.test(String(e))) throw e
+      } finally {
+        activeRunListRequests -= 1
+        if (activeRunListRequests === 0) {
+          for (const resolve of runListIdleWaiters) resolve()
+          runListIdleWaiters.clear()
+        }
+      }
+    })
+    const selectSession = async (title) => {
+      await rowWithTitle(title).locator('.session-item').click()
+      await waitFor(
+        async () => (await page.locator('.chat-title').innerText()).trim() === title,
+        { desc: `${title} to be selected` },
+      )
+    }
+    const reloadWithRunList = async (title) => {
+      const response = page.waitForResponse(
+        (candidate) => new URL(candidate.url()).pathname === '/api/runs',
+      )
+      await page.reload()
+      await response
+      await selectSession(title)
+    }
+    await reloadWithRunList(STEER_SESSION)
+    await dropNotice.waitFor({ state: 'visible', timeout: 20000 })
+    assert.equal(await dropNotice.count(), 1, 'the aggregate renders exactly one notice')
+    assert.equal(
+      (await dropNotice.locator('.steering-drop-text').innerText()).trim(),
+      '2 steering messages were dropped and not applied to this run.',
+    )
+    assert.doesNotMatch((await dropNotice.innerText()).toLowerCase(), /delivered|queued/)
+
+    await reloadWithRunList(STEER_SESSION)
+    await dropNotice.waitFor({ state: 'visible', timeout: 20000 })
+    assert.equal(await dropNotice.count(), 1, 'reloading keeps one aggregate notice card')
+
+    await selectSession(SESSION)
+    await waitFor(async () => (await dropNotice.count()) === 0, {
+      desc: 'a direct switch to the no-steer session to clear the notice',
+    })
+    await selectSession(STEER_SESSION)
+    await dropNotice.waitFor({ state: 'visible', timeout: 20000 })
+    assert.equal(await dropNotice.count(), 1, 'switching back restores only the aggregate notice')
+
+    // Hold an older snapshot after it has been fetched, then let a newer
+    // equal-second snapshot overtake it. This exercises the real response-order
+    // guard instead of merely changing array order before one response.
+    await waitForRunListIdle()
+    const olderResponse = delayNextRunList()
+    await olderResponse.held
+    injectEqualSecondNoDrop = true
+    const newerResponse = page.waitForResponse(
+      (candidate) => new URL(candidate.url()).pathname === '/api/runs',
+    )
+    await newerResponse
+    await waitFor(async () => (await dropNotice.count()) === 0, {
+      desc: 'the newer equal-second no-drop snapshot to suppress the older drop',
+    })
+    releaseDelayedRunListResponse?.()
+    await olderResponse.fulfilled
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    )
+    assert.equal(
+      await dropNotice.count(),
+      0,
+      'a delayed older /api/runs response must not restore the superseded drop notice',
+    )
+    injectEqualSecondNoDrop = false
+    await reloadWithRunList(STEER_SESSION)
+    await dropNotice.waitFor({ state: 'visible', timeout: 20000 })
+
+    await sendTask(page, STEER_TASK, { mode: 'work' })
+    await page.locator('form[aria-label="New task"] button:has-text("Stop")').waitFor({
+      state: 'visible',
+      timeout: 30000,
+    })
+    assert.equal(
+      await dropNotice.count(),
+      0,
+      'a subsequent active run must immediately hide the previous terminal notice',
+    )
+    const activeSteerRuns = await getJson('/api/runs')
+    const followUpRun = activeSteerRuns.find(
+      (run) => run.session === steerName && ['queued', 'running', 'waiting'].includes(run.status),
+    )
+    assert.ok(followUpRun, 'the follow-up run is active before the queued handoff')
+
+    // Give the follow-up a synthetic terminal drop only in its direct run-id
+    // response. That makes the transient notice deterministic without claiming
+    // the backend accepted steering on this run.
+    const terminalRecordRoute = /\/api\/runs\/[^/]+$/
+    let delayNextTerminalRecord = null
+    let onTerminalRecordHeld = null
+    let onTerminalRecordFulfilled = null
+    const delayTerminalRecord = (runId, finished) => {
+      let held
+      let fulfilled
+      const heldPromise = new Promise((resolve) => {
+        held = resolve
+      })
+      const fulfilledPromise = new Promise((resolve) => {
+        fulfilled = resolve
+      })
+      delayNextTerminalRecord = { runId, finished }
+      onTerminalRecordHeld = held
+      onTerminalRecordFulfilled = fulfilled
+      return { held: heldPromise, fulfilled: fulfilledPromise }
+    }
+    await page.route(terminalRecordRoute, async (route) => {
+      try {
+        const pathname = new URL(route.request().url()).pathname
+        const requestedRunId = decodeURIComponent(pathname.slice('/api/runs/'.length))
+        const body = await getJson(pathname)
+        let delayed = null
+        if (requestedRunId === followUpRun.run_id) {
+          if (['completed', 'failed', 'cancelled'].includes(body.status)) body.steering_dropped = 1
+        } else if (
+          delayNextTerminalRecord?.runId === requestedRunId &&
+          ['completed', 'failed', 'cancelled'].includes(body.status)
+        ) {
+          delayed = delayNextTerminalRecord
+          delayNextTerminalRecord = null
+          // Model the review finding exactly: the stale predecessor looks terminal
+          // with the same one-second finish stamp as the newer completed run.
+          body.status = 'completed'
+          body.finished = delayed.finished
+          delete body.error
+          delete body.steering_dropped
+        }
+        if (delayed) {
+          const held = new Promise((resolve) => {
+            releaseDelayedTerminalResponse = resolve
+          })
+          onTerminalRecordHeld?.()
+          await held
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body),
+        })
+        if (delayed) onTerminalRecordFulfilled?.()
+      } catch (e) {
+        if (!/closed|disposed|aborted/i.test(String(e))) throw e
+      }
+    })
+
+    // Queue a real successor, then stop the current run while the pool poll is
+    // held. finalizeRun clears liveRuns and promotes the optimistic queued row;
+    // queueView.current is non-null before the delayed poll can adopt it.
+    await sendTask(page, QUEUED_HANDOFF_TASK, { mode: 'work' })
+    const queuedRow = page.locator('.queue-row').filter({ hasText: QUEUED_HANDOFF_TASK })
+    await queuedRow.waitFor({ state: 'visible', timeout: 20000 })
+    const queuedRunId = await queuedRow.locator('[data-queued-run]').getAttribute('data-queued-run')
+    assert.ok(queuedRunId, 'the queued handoff has a stable run id')
+    await waitForRunListIdle()
+    const releaseQueuedHeadPoll = holdRunListRequests()
+    const followUpTerminalResponse = page.waitForResponse(
+      (candidate) => new URL(candidate.url()).pathname === `/api/runs/${followUpRun.run_id}`,
+    )
+    await page.locator('form[aria-label="New task"] button:has-text("Stop")').click()
+    await page.locator('.toast', { hasText: 'Run stopped' }).first().waitFor({ timeout: 20000 })
+    await waitForRunEnd(page)
+    await followUpTerminalResponse
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    )
+    assert.equal(
+      await dropNotice.count(),
+      0,
+      'a queued handoff must suppress the finished head notice before the held poll adopts it',
+    )
+    assert.equal(
+      await page.locator('.queue-dock').count(),
+      0,
+      'the promoted queued head is no longer a waiting row',
+    )
+
+    releaseQueuedHeadPoll()
+    await page.locator('form[aria-label="New task"] button:has-text("Stop")').waitFor({
+      state: 'visible',
+      timeout: 30000,
+    })
+    assert.equal(
+      await dropNotice.count(),
+      0,
+      'adopting the queued head keeps the predecessor drop notice hidden',
+    )
+    await page.locator('form[aria-label="New task"] button:has-text("Stop")').click()
+    await page.locator('.toast', { hasText: 'Run stopped' }).first().waitFor({ timeout: 20000 })
+    await waitForRunEnd(page)
+    const afterStop = await getJson('/api/runs')
+    const followUpTerminal = afterStop.find((run) => run.run_id === followUpRun.run_id)
+    assert.ok(followUpTerminal, 'the follow-up run has a terminal record')
+    assert.equal(followUpTerminal.status, 'cancelled')
+    assert.notEqual(followUpTerminal.run_id, steerRun.run_id, 'the follow-up is a distinct run')
+    assert.equal(
+      followUpTerminal.steering_dropped,
+      undefined,
+      'the real follow-up backend record accepted no steering',
+    )
+    const queuedTerminal = afterStop.find((run) => run.run_id === queuedRunId)
+    assert.ok(queuedTerminal, 'the queued handoff has a terminal record')
+    assert.equal(queuedTerminal.status, 'cancelled')
+    assert.notEqual(queuedTerminal.run_id, followUpRun.run_id, 'the queued handoff is a distinct run')
+    assert.equal(queuedTerminal.steering_dropped, undefined, 'the queued handoff accepted no steering')
+    await waitFor(async () => (await dropNotice.count()) === 0, {
+      desc: 'the newer no-drop terminal record to keep the old notice cleared',
+    })
+
+    // Equal-second Undo race: keep A in liveRuns, let queued B complete, then
+    // release the authoritative pool snapshot (B first) while holding A's direct
+    // terminal read. That delayed predecessor must not steal B's Undo target.
+    await sendTask(page, RACE_PREDECESSOR_TASK, { mode: 'work' })
+    await page.locator('form[aria-label="New task"] button:has-text("Stop")').waitFor({
+      state: 'visible',
+      timeout: 30000,
+    })
+    const raceActiveRuns = await getJson(`/api/runs?session=${encodeURIComponent(steerName)}`)
+    const racePredecessor = raceActiveRuns.find(
+      (run) => run.session === steerName && ['queued', 'running', 'waiting'].includes(run.status),
+    )
+    assert.ok(racePredecessor, 'the equal-second predecessor is active before its successor')
+    await sendTask(page, RACE_SUCCESSOR_TASK, { mode: 'work' })
+    const raceQueuedRow = page.locator('.queue-row').filter({ hasText: RACE_SUCCESSOR_TASK })
+    await raceQueuedRow.waitFor({ state: 'visible', timeout: 20000 })
+    const raceSuccessorId = await raceQueuedRow.locator('[data-queued-run]').getAttribute('data-queued-run')
+    assert.ok(raceSuccessorId, 'the equal-second successor has a stable run id')
+
+    // Unfollow A so its SSE terminal event cannot perform a legitimate local
+    // finalize before the pool reconciliation path under test runs.
+    await selectSession(SESSION)
+    await waitForRunListIdle()
+    const releaseRacePoll = holdRunListRequests()
+    const stopRacePredecessor = await fetch(
+      `${be.base}/api/runs/${encodeURIComponent(racePredecessor.run_id)}/stop`,
+      { method: 'POST' },
+    )
+    assert.equal(stopRacePredecessor.status, 200, 'the unattended predecessor stop is accepted')
+    const answeredRaceApprovals = new Set()
+    const raceSuccessor = await waitFor(
+      async () => {
+        const current = await getJson(`/api/runs?session=${encodeURIComponent(steerName)}`)
+        const run = current.find((candidate) => candidate.run_id === raceSuccessorId)
+        if (run?.status === 'waiting') {
+          const pendingRes = await fetch(
+            `${be.base}/api/runs/${encodeURIComponent(raceSuccessorId)}/approvals`,
+          )
+          assert.equal(pendingRes.status, 200, `GET successor approvals -> HTTP ${pendingRes.status}`)
+          const pending = (await pendingRes.json()).pending
+          for (const approval of pending) {
+            if (answeredRaceApprovals.has(approval.approval_id)) continue
+            const answered = await fetch(
+              `${be.base}/api/runs/${encodeURIComponent(raceSuccessorId)}/approvals/${encodeURIComponent(approval.approval_id)}`,
+              {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ allow: true, scope: 'once' }),
+              },
+            )
+            assert.equal(answered.status, 200, `POST successor approval -> HTTP ${answered.status}`)
+            answeredRaceApprovals.add(approval.approval_id)
+          }
+        }
+        return run?.status === 'completed' ? run : null
+      },
+      { timeout: 30000, desc: 'the queued successor to complete before the held pool poll' },
+    ).catch(async (error) => {
+      const current = await getJson(`/api/runs?session=${encodeURIComponent(steerName)}`)
+      throw new Error(`${error.message}; session runs: ${JSON.stringify(current)}`)
+    })
+    assert.equal(raceSuccessor.run_id, raceSuccessorId)
+
+    const delayedPredecessor = delayTerminalRecord(racePredecessor.run_id, raceSuccessor.finished)
+    releaseRacePoll()
+    await delayedPredecessor.held
+    // Block the immediate refresh started by finalizeRun until the Undo target
+    // has been observed, so a later authoritative poll cannot mask a bad target.
+    const releasePostRacePolls = holdRunListRequests()
+    releaseDelayedTerminalResponse?.()
+    await delayedPredecessor.fulfilled
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    )
+
+    await selectSession(STEER_SESSION)
+    const raceUndoBar = page.locator('.run-undo-bar')
+    await raceUndoBar.waitFor({ state: 'visible', timeout: 15000 })
+    const undoPreviewRoute = /\/api\/sessions\/[^/]+\/undo\/[^/]+$/
+    await page.route(undoPreviewRoute, async (route) => {
+      const pathname = new URL(route.request().url()).pathname
+      const runId = decodeURIComponent(pathname.slice(pathname.lastIndexOf('/') + 1))
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          session: steerName,
+          run_id: runId,
+          workspace_root: wsDir,
+          statuses: [],
+          counts: { total: 0 },
+        }),
+      })
+    })
+    const undoRequestPromise = page.waitForRequest((candidate) => undoPreviewRoute.test(candidate.url()))
+    await raceUndoBar.locator('button.run-undo-open').click()
+    const undoRequest = await undoRequestPromise
+    assert.equal(
+      new URL(undoRequest.url()).pathname,
+      `/api/sessions/${encodeURIComponent(steerName)}/undo/${encodeURIComponent(raceSuccessorId)}`,
+      'the actual Undo preview must name the newer equal-second completion, not stale A',
+    )
+    const raceUndoDialog = await openDialog("Undo this run's file changes")
+    assert.ok(
+      (await raceUndoDialog.locator('.app-dialog__description').innerText()).includes(raceSuccessorId),
+      'the open Undo dialog must name the newer equal-second completion',
+    )
+    await raceUndoDialog.locator('.undo-cancel').click()
+    await page.unroute(undoPreviewRoute)
+    releasePostRacePolls()
+
+    await page.unroute(terminalRecordRoute)
+    await page.unroute(runListRoute)
+    await reloadWithRunList(SESSION)
+    await waitFor(async () => (await dropNotice.count()) === 0, {
+      desc: 'a no-steer session to render no dropped-steering notice',
+    })
     await page.unroute('**/api/runs/*/steer')
 
     // The one synthetic 409 above is deliberate; Chromium logs every rejected
@@ -7128,6 +7567,9 @@ async function scenarioCooperationSurfaces(runner) {
     consoleGuard.assertClean([/Failed to load resource: the server responded with a status of 409 \(Conflict\)/])
     runner.pass('cooperation-surfaces')
   } finally {
+    releaseRunListBarrier?.()
+    releaseDelayedRunListResponse?.()
+    releaseDelayedTerminalResponse?.()
     await context.close().catch(() => {})
     await killBackend(be)
     rmTree(wsDir)

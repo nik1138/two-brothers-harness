@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { NButton, NConfigProvider, NMessageProvider, NPopover, darkTheme, lightTheme } from 'naive-ui'
 import { accentThemeOverrides, darkThemeOverrides, themeOverrides } from './theme'
 import {
@@ -66,11 +66,10 @@ import type {
 } from './types'
 import {
   EMPTY_QUEUE_VIEW,
-  sessionQueueViews,
   withQueuedRun,
   withoutRun,
 } from './queueState'
-import type { QueuedRunRow, SessionQueueView } from './queueState'
+import type { SessionQueueView } from './queueState'
 import { isBaseCommandAction } from './basecommands'
 import type { ComposerCommandRequest } from './basecommands'
 import {
@@ -84,6 +83,7 @@ import {
   steerAvailability,
   steerFailureNotice,
   steerTextError,
+  terminalSteeringDropNotice,
 } from './steering'
 import {
   operatorTurnIndexes,
@@ -152,10 +152,21 @@ import {
   deriveSessionStatus,
   loadLastSeen,
   markSessionSeen,
+  pollRunSnapshot,
+  pollSessionList,
   pruneLastSeen,
+  RunRecordLedger,
   saveLastSeen,
 } from './sessionStatus'
-import type { LastSeenMap, SessionStatusKind, SessionStatusView } from './sessionStatus'
+import type {
+  CompletedRunInfo,
+  LastRunInfo,
+  LastSeenMap,
+  RunRecordAcceptance,
+  RunRecordOrderHints,
+  SessionStatusKind,
+  SessionStatusView,
+} from './sessionStatus'
 import { tabTitle } from './tabTitle'
 import type { TabTitleStatus } from './tabTitle'
 import {
@@ -416,40 +427,32 @@ function forgetSessionUsage(session: string) {
 }
 
 /** Newest known run record per session; terminal state survives a reload via the 5 s pool poll. */
-interface LastRunInfo {
-  status: RunStatus
-  created: number
-  finished: number
-  error?: string
-  /** Additive auto-mode routing fields (absent on non-auto runs/old backends). */
-  route?: 'solo' | 'consult' | 'work'
-  route_reason?: string
-}
-const lastRunBySession = ref<Record<string, LastRunInfo>>({})
+const lastRunBySession = shallowRef<Record<string, LastRunInfo>>({})
 /**
  * Newest COMPLETED run per session — the session-scoped undo preview target
  * (`/api/sessions/{name}/undo/{run_id}`). `workspace_id` is only known for runs
  * started from this browser tab; null means "unknown", and the action then
  * says so honestly instead of claiming the run touched a workspace.
  */
-interface CompletedRunInfo {
-  run_id: string
-  finished: number
-  workspace_id: string | null
-}
-const latestCompletedRunBySession = ref<Record<string, CompletedRunInfo>>({})
+const latestCompletedRunBySession = shallowRef<Record<string, CompletedRunInfo>>({})
+/**
+ * The run-record lifecycle: monotonic request/session-list tokens, per-name
+ * incarnation cutoffs, bounded deletion tombstones and both caches above. The
+ * ledger owns the caches and replaces them immutably, so `onChange` only has to
+ * republish the two identities. `sessionStatus.ts` documents the model; the
+ * shell never mutates these maps directly.
+ */
+const runLedger = new RunRecordLedger({
+  onChange: () => {
+    lastRunBySession.value = runLedger.lastRuns
+    latestCompletedRunBySession.value = runLedger.completedRuns
+  },
+})
 /** Sessions/run ids whose undo preview answered 404: action stays hidden there. */
 const undoUnavailableRun = ref<Record<string, string>>({})
 /** Open undo preview (dialog state): the run and its normalized preview. */
 const undoPreview = ref<{ runId: string; preview: RunUndoPreview } | null>(null)
 const undoLoading = ref(false)
-/**
- * Workspace link captured when this tab submitted a run, keyed by run id. The
- * run record itself does not carry it; consuming it when the completed record
- * arrives lets the undo action name a known workspace link honestly (absent =
- * unknown, which the action copy says). Bounded by the tab's own submissions.
- */
-const workspaceByRunId = new Map<string, string | null>()
 /** Operator's last-open stamps, persisted so unread dots survive a reload. */
 const lastSeen = ref<LastSeenMap>(loadLastSeen())
 /** MRU workspace ids (persisted); `recentWorkspaces` resolves them against the live list. */
@@ -876,6 +879,14 @@ const activity = computed(() => {
 /** Failure text for the selected session's newest run, if it failed (G-5). */
 const runError = computed(() =>
   selected.value ? (runErrorBySession.value[selected.value] ?? null) : null,
+)
+/** One terminal notice from the newest run record; live/replay events cannot duplicate it. */
+const steeringDropNotice = computed(() =>
+  terminalSteeringDropNotice({
+    live: activeRun.value !== null,
+    queued: queueView.value.current !== null,
+    lastRun: selectedLastRun.value,
+  }),
 )
 /** The selected session's unanswered approval, if any — docked above the
  * composer so Allow/Deny stay visible and clickable without scrolling. */
@@ -1502,6 +1513,7 @@ function errText(e: unknown): string {
  * reports one; clears a stale entry when the newest run predates usage tracking. */
 async function refreshUsageForSession(session: string) {
   if (activeRun.value?.session === session) return
+  const request = runLedger.beginRunRead(session)
   try {
     const runs = await listRuns(session)
     const completed = runs
@@ -1512,7 +1524,9 @@ async function refreshUsageForSession(session: string) {
     // The newest completed record is also the session-scoped undo target. It is
     // discovered via the pool poll, so it cannot carry a workspace link; the
     // action copy says the link is unknown rather than pretending.
-    recordLastRun(latest)
+    // A rejected reply (deleted/unproven/superseded session) proves nothing:
+    // none of the usage/cost state below may be written next to it.
+    if (!recordRun(latest, request, { completed: true }).accepted) return
     runUsageBySession.value = { ...runUsageBySession.value, [session]: latest.usage ?? null }
     // Additive per-role split: a rebuilt pre-feature record omits the field,
     // so this clears to null instead of keeping another run's split.
@@ -1529,6 +1543,8 @@ async function refreshUsageForSession(session: string) {
     }
   } catch {
     // usage stats are best-effort; never block session loading on them
+  } finally {
+    runLedger.finishRunRead(request)
   }
 }
 
@@ -1557,13 +1573,20 @@ function clearRetryAction(session: string) {
  * to `consult`, which performs no workspace mutations.
  */
 async function syncRunOutcome(session: string) {
+  const request = runLedger.beginRunRead(session)
   try {
     const runs = await listRuns(session)
     const latest = [...runs].sort(
       (a, b) => (b.finished || b.created || 0) - (a.finished || a.created || 0),
     )[0]
     if (!latest) return
-    recordLastRun(latest)
+    // Rejected reply → no error card and no retry action either: both describe
+    // a run of this session, and the ledger just said this record is not one.
+    const accepted = recordRun(latest, request, {
+      newest: true,
+      completed: latest.status === 'completed',
+    })
+    if (!accepted.accepted) return
     if (latest.status === 'failed') {
       setRunError(session, latest.error || runErrorBySession.value[session] || 'Run failed')
       if (!retryBySession.value[session]) {
@@ -1587,6 +1610,8 @@ async function syncRunOutcome(session: string) {
     }
   } catch {
     // the inline error card is best-effort — never block session loading on it
+  } finally {
+    runLedger.finishRunRead(request)
   }
 }
 
@@ -1744,7 +1769,12 @@ function patchLiveRun(runId: string, patch: Partial<LiveRun>) {
   }
 }
 
-function finalizeRun(runId: string, status: RunStatus, error: string | null) {
+function finalizeRun(
+  runId: string,
+  status: RunStatus,
+  error: string | null,
+  authoritativeCompleted = true,
+) {
   const entry = Object.values(liveRuns.value).find((r) => r.run_id === runId)
   if (!entry) return
   const wasFollowed = entry.session === selected.value
@@ -1801,10 +1831,17 @@ function finalizeRun(runId: string, status: RunStatus, error: string | null) {
   // The per-role estimate is refreshed from the same terminal record, so it is
   // cleared together with the merged cost to avoid pairing new usage with it.
   runCostByRoleBySession.value = { ...runCostByRoleBySession.value, [entry.session]: null }
+  const recordRequest = runLedger.beginRunRead(entry.session)
   getRun(runId)
     .then((rec) => {
       // the record carries the authoritative finished timestamp for unread
-      recordLastRun(rec)
+      const accepted = recordRun(rec, recordRequest, {
+        completed: authoritativeCompleted && rec.status === 'completed',
+      })
+      // A rejected terminal record (deleted or superseded session) must not
+      // write usage, cost or the error card either — every one of those
+      // describes a run of a session the ledger says this record is not from.
+      if (!accepted.accepted) return
       if (rec.usage) {
         runUsageBySession.value = { ...runUsageBySession.value, [entry.session]: rec.usage }
       }
@@ -1827,6 +1864,7 @@ function finalizeRun(runId: string, status: RunStatus, error: string | null) {
       }
     })
     .catch(() => undefined)
+    .finally(() => runLedger.finishRunRead(recordRequest))
   // make sure the view holds everything the run persisted (also covers a
   // stream we gave up on) and pick up the derived metadata title
   if (selected.value === entry.session) {
@@ -1986,16 +2024,18 @@ function scheduleReconnect(runId: string) {
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
     // probe the run state first so we never reconnect to a finished stream
+    const recordRequest = runLedger.beginRunRead(activeRun.value?.session)
     getRun(runId)
       .then((rec) => {
         // the terminal record is also the source of the unread timestamp
-        recordLastRun(rec)
+        recordRun(rec, recordRequest, { completed: rec.status === 'completed' })
         // 'waiting' = parked on an operator approval; the stream must go on
         if (rec.status === 'queued' || rec.status === 'running' || rec.status === 'waiting')
           connectEvents(runId)
         else finalizeRun(runId, rec.status, rec.error ?? null)
       })
       .catch(() => connectEvents(runId))
+      .finally(() => runLedger.finishRunRead(recordRequest))
   }, 1200)
 }
 
@@ -2007,11 +2047,12 @@ function scheduleReconnect(runId: string) {
  * cadence — the app never finalizes a run the backend still reports active.
  */
 function reconcileDroppedStream(runId: string) {
+  const recordRequest = runLedger.beginRunRead(activeRun.value?.session)
   getRun(runId)
     .then((rec) => {
       if (activeRun.value?.run_id !== runId) return
       // the terminal record is also the source of the unread timestamp
-      recordLastRun(rec)
+      recordRun(rec, recordRequest, { completed: rec.status === 'completed' })
       if (rec.status === 'queued' || rec.status === 'running' || rec.status === 'waiting') {
         slowReconnect(runId)
       } else {
@@ -2022,6 +2063,7 @@ function reconcileDroppedStream(runId: string) {
       if (activeRun.value?.run_id !== runId) return
       slowReconnect(runId)
     })
+    .finally(() => runLedger.finishRunRead(recordRequest))
 }
 
 /** One slow reconnect round after the fast retry budget is gone. */
@@ -2077,60 +2119,39 @@ watch(
  * session, a reload, or the FIFO head that just took over after a finish) and
  * drop runs that reached a terminal state while unattended.
  *
- * `GET /api/runs` returns records newest first; `sessionQueueViews` restores
- * the per-session FIFO, so an adopted run is always the session's current run
- * and never one queued behind it. Only active records are projected — an older
- * backend that returns none simply yields an empty dock.
+ * `GET /api/runs` returns records newest first; `pollRunSnapshot` folds them
+ * through the ledger — which filters records of deleted/unproven names and
+ * rejects a response a newer poll already superseded — and `sessionQueueViews`
+ * restores the per-session FIFO, so an adopted run is always the session's
+ * current run and never one queued behind it. Only active records are
+ * projected — an older backend that returns none simply yields an empty dock.
  */
-let liveRunsRequest = 0
-
 async function refreshLiveRuns() {
-  // Last issued snapshot wins: a slow response must never overwrite a newer
-  // projection (it would resurrect a run that already left the queue).
-  const request = ++liveRunsRequest
-  let runs: RunRecord[]
-  try {
-    runs = await listRuns(null)
-  } catch {
-    // fail-soft: keep the last known state and retry on the next poll
-    return
-  }
-  if (request !== liveRunsRequest) return
-  // keep the per-session newest-record map current for the sidebar statuses
-  for (const rec of runs) recordLastRun(rec)
-  const views = sessionQueueViews(runs)
-  queueBySession.value = views
-  const activeBySession = new Map<string, QueuedRunRow>()
-  for (const [session, view] of Object.entries(views)) {
-    if (view.current) activeBySession.set(session, view.current)
-  }
-  for (const [session, run] of Object.entries(liveRuns.value)) {
-    const known = activeBySession.get(session)
-    if (known && known.run_id === run.run_id) {
-      // the stream carries the parked state for the run we follow; this poll
-      // reconciles runs we are not streaming (other sessions, adopted runs)
-      if (known.status !== run.status) patchLiveRun(run.run_id, { status: known.status })
-    } else {
-      // finished (or replaced) while unattended — fetch the terminal state
-      getRun(run.run_id)
-        .then((rec) => {
-          recordLastRun(rec)
-          finalizeRun(run.run_id, rec.status, rec.error ?? null)
-        })
-        .catch(() => undefined)
-    }
-  }
-  for (const [session, row] of activeBySession) {
-    const current = liveRuns.value[session]
-    if (!current || current.run_id !== row.run_id) {
+  const snapshot = await pollRunSnapshot(runLedger, () => listRuns(null), liveRuns.value)
+  // null = the fetch failed (keep the last known state, retry next poll) or a
+  // newer poll/deletion superseded this response (commit nothing at all)
+  if (snapshot === null) return
+  queueBySession.value = snapshot.views
+  if (snapshot.liveChanged) {
+    for (const session of snapshot.adopted) {
       // a new head run (the one before it finished): follow it, so the next
       // queued run's stream, transcript and Stop control take over
       forgetSessionUsage(session)
-      liveRuns.value = {
-        ...liveRuns.value,
-        [session]: { run_id: row.run_id, session, status: row.status },
-      }
     }
+    liveRuns.value = snapshot.live
+  }
+  for (const { session, run_id } of snapshot.unattended) {
+    // finished (or replaced) while unattended — fetch the terminal state.
+    // This predecessor read is not a newest-first ordering authority: a
+    // newer equal-second completion may already be in the completed cache.
+    const terminalRequest = runLedger.beginRunRead(session)
+    getRun(run_id)
+      .then((rec) => {
+        recordRun(rec, terminalRequest)
+        finalizeRun(run_id, rec.status, rec.error ?? null, false)
+      })
+      .catch(() => undefined)
+      .finally(() => runLedger.finishRunRead(terminalRequest))
   }
 }
 
@@ -2168,61 +2189,31 @@ function pruneSeen(validNames: string[]) {
   saveLastSeen(next)
 }
 
-/** Track the newest run record per session, ignoring out-of-order responses. */
-function recordLastRun(run: RunRecord) {
-  const stamp = run.finished || run.created || 0
-  const prev = lastRunBySession.value[run.session]
-  const prevStamp = prev ? prev.finished || prev.created || 0 : -1
-  if (prev && stamp < prevStamp) return
-  lastRunBySession.value = {
-    ...lastRunBySession.value,
-    [run.session]: {
-      status: run.status,
-      created: run.created,
-      finished: run.finished,
-      error: run.error,
-      ...(run.route !== undefined ? { route: run.route } : {}),
-      ...(run.route_reason !== undefined ? { route_reason: run.route_reason } : {}),
-    },
-  }
-  if (run.status === 'completed') {
-    const prior = latestCompletedRunBySession.value[run.session]
-    const captured = workspaceByRunId.get(run.run_id)
-    if (captured !== undefined) workspaceByRunId.delete(run.run_id)
-    latestCompletedRunBySession.value = {
-      ...latestCompletedRunBySession.value,
-      [run.session]: {
-        run_id: run.run_id,
-        finished: stamp,
-        // A record discovered by the pool poll cannot know the workspace link;
-        // keep what this tab captured, else a same-run prior value, else unknown.
-        workspace_id:
-          captured ?? (prior?.run_id === run.run_id ? prior.workspace_id : null),
-      },
-    }
-  }
+/**
+ * Fold one run-record reply through the ledger and report whether it was
+ * accepted. Every caller gates its associated mutations (usage, cost, error,
+ * retry, undo target) on `accepted` — a rejected reply is evidence about a
+ * session that no longer exists or a response that was superseded, so nothing
+ * may be written next to it.
+ */
+function recordRun(
+  run: RunRecord,
+  request: number,
+  order: RunRecordOrderHints = {},
+): RunRecordAcceptance {
+  return runLedger.acceptRun(run, request, order)
 }
 
-/** Drop cached run outcomes for sessions that no longer exist. */
-function pruneLastRuns(validNames: string[]) {
+/** Drop the local "undo preview answered 404" marks of departed sessions. */
+function pruneUndoUnavailable(validNames: string[]) {
   const valid = new Set(validNames)
-  const keys = Object.keys(lastRunBySession.value)
-  if (keys.every((key) => valid.has(key))) return
-  const next: Record<string, LastRunInfo> = {}
-  for (const key of keys) {
-    if (valid.has(key)) next[key] = lastRunBySession.value[key]
-  }
-  lastRunBySession.value = next
-  const completed: Record<string, CompletedRunInfo> = {}
-  for (const [key, info] of Object.entries(latestCompletedRunBySession.value)) {
-    if (valid.has(key)) completed[key] = info
-  }
-  latestCompletedRunBySession.value = completed
-  const unavailable: Record<string, string> = {}
+  let changed = false
+  const next: Record<string, string> = {}
   for (const [key, runId] of Object.entries(undoUnavailableRun.value)) {
-    if (valid.has(key)) unavailable[key] = runId
+    if (valid.has(key)) next[key] = runId
+    else changed = true
   }
-  undoUnavailableRun.value = unavailable
+  if (changed) undoUnavailableRun.value = next
 }
 
 /** Record a workspace selection in the persisted MRU list (memory survives blocked storage). */
@@ -2324,13 +2315,34 @@ function onWorkspaceStartSelect(workspaceId: string) {
   }
 }
 
-async function refreshSessions(silent = true) {
+/**
+ * At most one session-list read is in flight at a time. Callers that await a
+ * refresh (`onCreateSession`, the fork/rewind flows) rely on the list they get
+ * back being the COMMITTED one, and serializing is also what lets the monotonic
+ * token below mean exactly one thing: "a deletion superseded this response".
+ */
+let sessionListQueue: Promise<void> = Promise.resolve()
+
+function refreshSessions(silent = true): Promise<void> {
+  const task = sessionListQueue.then(
+    () => refreshSessionsNow(silent),
+    () => refreshSessionsNow(silent),
+  )
+  sessionListQueue = task
+  return task
+}
+
+async function refreshSessionsNow(silent: boolean): Promise<void> {
   try {
-    const next = await listSessions()
+    // Monotonic, deletion-aware response token: a stale pre-delete list can
+    // never commit after the deletion that superseded it, and the commit is
+    // also what proves every listed name for the ledger's incarnation model.
+    const next = await pollSessionList(runLedger, listSessions)
+    if (next === null) return
     sessions.value = next
     const names = next.map((session) => session.name)
     pruneSeen(names)
-    pruneLastRuns(names)
+    pruneUndoUnavailable(names)
     // drop overrides the list now reports identically (and vanished sessions)
     const overrides = sessionWorkspaceOverrides.value
     if (Object.keys(overrides).length > 0) {
@@ -2374,6 +2386,10 @@ let sessionLoadRequest = 0
 /** Session pick or create: close the mobile drawer, then load. */
 async function loadSession(name: string) {
   const request = ++sessionLoadRequest
+  // The ledger's incarnation of this name at issue time. A deletion while this
+  // read is in flight bumps it, and the load must then commit nothing: a late
+  // session load can never reselect — or revalidate — a deleted name.
+  const incarnation = runLedger.incarnationOf(name)
   // a session choice (row click or create) dismisses the mobile drawer
   if (drawerQuery?.matches && !sidebarCollapsed.value) sidebarCollapsed.value = true
   // never show the previous session's live draft while this one loads
@@ -2393,6 +2409,11 @@ async function loadSession(name: string) {
     ])
     // a newer load superseded this one: its commits are the only ones that count
     if (request !== sessionLoadRequest) return
+    // deleted while this load was in flight: nothing below may commit
+    if (runLedger.incarnationOf(name) !== incarnation) return
+    // This successful detail read is an EXISTENCE PROOF: the name is usable
+    // again, and only for the incarnation the ledger now holds.
+    runLedger.proveSession(name)
     events.value = detail.events
     maxSeq = detail.events.reduce((m, e) => Math.max(m, e.seq), 0)
     setRuntimeHistory(runtime.events)
@@ -2463,6 +2484,11 @@ async function startNewRun(payload: {
       stream_tokens: true,
     })
     accepted = true
+    // The backend accepted a run for this session: that is an existence proof
+    // (it also covers a name recreated after a deletion), and the new run
+    // supersedes every cached or in-flight outcome recorded before it.
+    runLedger.proveSession(res.session)
+    runLedger.supersedeRun(res.session)
     // The backend links a fresh session to this workspace; mirror it locally so
     // the composer never flashes the prompt while the list refresh is in flight.
     bindSessionLocally(res.session, request.workspace_id)
@@ -2470,7 +2496,9 @@ async function startNewRun(payload: {
     workspaceBindError.value = null
     workspacePromptForced.value = false
     requestByRun.value = { ...requestByRun.value, [res.run_id]: request }
-    workspaceByRunId.set(res.run_id, request.workspace_id)
+    // The run record itself carries no workspace link; the ledger consumes this
+    // when the completed record arrives so the undo action can name it honestly.
+    runLedger.captureWorkspace(res.run_id, request.workspace_id)
     setLastEventId(res.run_id, 0)
     setReconnectAttempts(res.run_id, 0)
     // A session without a followed run gets this one; a submission behind a
@@ -2996,10 +3024,28 @@ function onSessionDeleted(name: string) {
     setSubagentHistory([])
     closeSubagent()
   }
+  // Run ids this tab knows belong to the DEAD incarnation: the ledger keeps
+  // them as a cutoff so a recreated session with the same name can never adopt
+  // a record the backend retained for the deleted one.
+  const staleRunIds = new Set<string>()
+  const live = liveRuns.value[name]
+  if (live) staleRunIds.add(live.run_id)
+  for (const row of queueBySession.value[name]?.rows ?? []) staleRunIds.add(row.run_id)
+  const lastRun = lastRunBySession.value[name]
+  if (lastRun) staleRunIds.add(lastRun.run_id)
+  const completedRun = latestCompletedRunBySession.value[name]
+  if (completedRun) staleRunIds.add(completedRun.run_id)
   if (queueBySession.value[name]) {
     const queues = { ...queueBySession.value }
     delete queues[name]
     queueBySession.value = queues
+  }
+  // the live run of a deleted session can never finalize or be followed again
+  if (live) {
+    if (stoppingRunId.value === live.run_id) stoppingRunId.value = null
+    const rest = { ...liveRuns.value }
+    delete rest[name]
+    liveRuns.value = rest
   }
   // submission bookkeeping for the deleted session can never finalize
   const staleRequests = Object.entries(requestByRun.value).filter(
@@ -3010,9 +3056,9 @@ function onSessionDeleted(name: string) {
     for (const [runId] of staleRequests) delete requests[runId]
     requestByRun.value = requests
   }
-  const rest = { ...runUsageBySession.value }
-  delete rest[name]
-  runUsageBySession.value = rest
+  const restUsage = { ...runUsageBySession.value }
+  delete restUsage[name]
+  runUsageBySession.value = restUsage
   // the split belongs to the deleted session too; never resurrect it
   const splits = { ...runUsageByRoleBySession.value }
   delete splits[name]
@@ -3031,11 +3077,15 @@ function onSessionDeleted(name: string) {
     lastSeen.value = seen
     saveLastSeen(seen)
   }
-  if (lastRunBySession.value[name]) {
-    const runs = { ...lastRunBySession.value }
-    delete runs[name]
-    lastRunBySession.value = runs
+  if (undoUnavailableRun.value[name]) {
+    const unavailable = { ...undoUnavailableRun.value }
+    delete unavailable[name]
+    undoUnavailableRun.value = unavailable
   }
+  // Bumps the name's incarnation, tombstones it, drops both run-record caches
+  // for it and supersedes every outstanding session-list read — so neither a
+  // stale pre-delete list nor a late run-record reply can commit afterwards.
+  runLedger.deleteSession(name, staleRunIds)
   clearRunError(name)
   clearRetryAction(name)
   refreshSessions()
@@ -3051,6 +3101,9 @@ async function onCreateSession(payload: { title: string; workspace_id: string })
     })
     noteRecentWorkspace(payload.workspace_id)
     bindSessionLocally(created.name, payload.workspace_id)
+    // The backend created this name: an existence proof, so a same-named
+    // session deleted earlier in this tab starts a clean, usable incarnation.
+    runLedger.proveSession(created.name)
     newSessionOpen.value = false
     await refreshSessions()
     await loadSession(created.name)
@@ -3428,6 +3481,7 @@ onUnmounted(() => {
         :answer-question="answerQuestion"
         :docked-approval-id="pendingApproval?.approvalId ?? null"
         :run-error="runError"
+        :steering-drop-notice="steeringDropNotice"
         :on-retry="retryLastRun"
       >
         <!-- Empty transcript: the hero replaces the bare hint. Slot content is

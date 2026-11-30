@@ -283,6 +283,8 @@ export interface RunRecord {
    */
   route?: 'solo' | 'consult' | 'work'
   route_reason?: string
+  /** Additive aggregate of accepted steering texts this run did not apply. */
+  steering_dropped?: number
 }
 
 /** One model's model-declared reasoning effort levels (`GET /api/model-efforts`). */
@@ -815,6 +817,15 @@ export interface SubagentDetail extends SubagentInfo {
 }
 
 /** Typed runtime events streamed from GET /api/runs/{id}/events. */
+export interface SteeringDroppedEvent {
+  type: 'steering_dropped'
+  dropped: number
+  applied: number
+  limit: number
+  run_id: string
+  at: number
+}
+
 export type RunEvent =
   | { type: 'run_status'; status: 'queued' | 'running' | 'waiting'; run_id: string; at: number }
   | { type: 'envelope'; seq: number; envelope: Envelope; run_id: string; at: number }
@@ -841,6 +852,7 @@ export type RunEvent =
   | ReasoningEvent
   | UsageEvent
   | CallUsageEvent
+  | SteeringDroppedEvent
   | AutoRouteEvent
   | SubagentStartedEvent
   | SubagentActivityEvent

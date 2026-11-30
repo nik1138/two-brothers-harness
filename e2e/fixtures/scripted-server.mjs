@@ -603,7 +603,7 @@ function decide(body) {
         // run 1 writes the marker file once (the undo record to apply); later
         // runs only deliver, so the session can grow a second operator turn
         // without parking on another approval
-        if (completedRuns === 0 && toolResults === 0) {
+        if (completedRuns === 0 && toolResults === 0 && !transcriptHasMarker(messages, STEER_MARKER)) {
           return toolCall('workspace_write_file', {
             path: COOPERATION_FILE,
             content: COOPERATION_CONTENT,
@@ -647,12 +647,14 @@ function decide(body) {
 
   const events = parseEvents(messages)
   const last = events[events.length - 1] ?? null
+  const currentTaskText =
+    last?.payload && typeof last.payload === 'object' ? String(last.payload.text ?? '') : ''
 
   // slow scenario: only the senior's opening answer lingers; the abortable
   // delay (not a truthy flag) is what makes a run stop unwind in ~1 s.
-  // cooperation: a task carrying the `e2e-steer` marker gets the same
-  // abortable slow opening, so the browser has a deterministic steering
-  // window on a genuinely running run.
+  // cooperation: each new task carrying the `e2e-steer` marker gets the same
+  // abortable slow opening, so later runs in the same session still provide a
+  // deterministic steering window on a genuinely running run.
   const slowLinger =
     OPTS.scenario === 'slow' && role === 'senior' && !events.some((e) => e.from === 'senior')
       ? OPTS.lingerMs
@@ -660,8 +662,8 @@ function decide(body) {
   const steerLinger =
     OPTS.scenario === 'cooperation' &&
     role === 'senior' &&
-    !events.some((e) => e.from === 'senior') &&
-    transcriptHasMarker(messages, STEER_MARKER)
+    isNewTask(last) &&
+    currentTaskText.includes(STEER_MARKER)
       ? OPTS.lingerMs
       : 0
   // title scenario: the first senior opening of an `e2e-title` task lingers so

@@ -72,6 +72,8 @@ const props = defineProps<{
   dockedApprovalId?: string | null
   /** Inline failure card at the tail of the stream (G-5 contract, optional). */
   runError?: string | null
+  /** One neutral terminal notice when accepted steering was not applied. */
+  steeringDropNotice?: string | null
   /** Retry handler for the failure card; the button hides when omitted. */
   onRetry?: () => void
   /**
@@ -1928,9 +1930,14 @@ watch(
         <p class="run-error-text">{{ runError }}</p>
       </article>
 
+      <article v-if="steeringDropNotice" class="steering-drop-notice" role="status">
+        <span class="steering-drop-title">Steering dropped</span>
+        <p class="steering-drop-text">{{ steeringDropNotice }}</p>
+      </article>
+
       <!-- Empty transcript: the shell supplies the welcome hero; the fallback
            stays for hosts that do not pass the slot. -->
-      <template v-if="timeline.length === 0 && !runError">
+      <template v-if="timeline.length === 0 && !runError && !steeringDropNotice">
         <slot name="empty">
           <p class="empty-hint">This session has no messages yet.</p>
         </slot>
@@ -2312,6 +2319,27 @@ watch(
   margin: 0.35rem 0 0;
   font-size: 0.86rem;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.steering-drop-notice {
+  max-width: 46rem;
+  margin: var(--space-2) 0;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  padding: 0.55rem 0.8rem;
+}
+
+.steering-drop-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.steering-drop-text {
+  margin: 0.35rem 0 0;
+  font-size: 0.86rem;
   overflow-wrap: anywhere;
 }
 

@@ -1,25 +1,40 @@
 // Focused tests for src/sessionStatus.ts — run directly:
 //   node --import ./tests/register-ts.mjs tests/sessionStatus.test.ts
 // The derivation is pure; the lastSeen persistence takes an injected
-// Storage-like backend, so nothing here touches a DOM.
+// Storage-like backend. The deletion/recreation races below drive the REAL
+// `api.ts` reads through a stubbed `fetch` that can hold a response, and
+// assert the resulting shell state (cache, dropped-steering notice, live runs,
+// Undo target) — never a helper's internal counters.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
   MAX_LAST_SEEN,
+  MAX_PENDING_RUN_READS,
+  MAX_SESSION_TOMBSTONES,
+  RUN_READ_TIMEOUT_MS,
+  RunRecordLedger,
   SESSION_SEEN_STORAGE_KEY,
   deriveSessionStatus,
   isRunUnread,
   loadLastSeen,
   markSessionSeen,
   parseLastSeen,
+  pollRunSnapshot,
+  pollSessionList,
   pruneLastSeen,
   runFinishedAtMs,
+  runRecordOrder,
   saveLastSeen,
+  shouldRecordRun,
 } from '../src/sessionStatus.ts'
-import type { LastSeenMap } from '../src/sessionStatus.ts'
+import type { LiveRunState } from '../src/sessionStatus.ts'
 import type { StorageLike } from '../src/drafts.ts'
+import { READ_TIMEOUT_MS, listRuns, listSessions } from '../src/api.ts'
+import type { SessionQueueView } from '../src/queueState.ts'
+import { terminalSteeringDropNotice } from '../src/steering.ts'
+import type { RunRecord } from '../src/types.ts'
 
 class MemoryStorage implements StorageLike {
   data = new Map<string, string>()
@@ -153,6 +168,399 @@ test('read: no runs, or malformed run input, yields the inert state', () => {
   assert.equal(read.kind, 'read')
   assert.equal(read.label, '')
   assert.equal(deriveSessionStatus({ lastRun: null, lastSeen: 5 }).kind, 'read')
+})
+
+test('run ordering: delayed equal-second siblings cannot restore an older notice', () => {
+  const older = { run_id: 'run-a', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const newer = { run_id: 'run-b', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const prev = runRecordOrder(newer, 2)
+  assert.equal(shouldRecordRun(prev, older, 1), false, 'an older request is ignored')
+  assert.equal(shouldRecordRun(prev, older, 2), false, 'the first run in one snapshot wins the tie')
+  assert.equal(shouldRecordRun(prev, older, 3), false, 'a later non-authoritative read cannot restore A')
+  assert.equal(
+    shouldRecordRun(prev, older, 3, true),
+    true,
+    'a newer authoritative newest-first snapshot may replace the projection',
+  )
+  assert.equal(
+    shouldRecordRun(prev, newer, 2),
+    true,
+    'the same run may gain its terminal fields without changing identity',
+  )
+  assert.equal(
+    shouldRecordRun(prev, { ...older, finished: FINISHED_SEC + 1 }, 3),
+    true,
+    'a strictly newer timestamp remains authoritative',
+  )
+})
+
+test('completed cache: a newer non-authoritative equal-stamp predecessor cannot replace it', () => {
+  const predecessor = { run_id: 'run-predecessor', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const newest = { run_id: 'run-newest', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const prev = runRecordOrder(newest, 2)
+  assert.equal(
+    shouldRecordRun(prev, predecessor, 3),
+    false,
+    'a later unattended predecessor read cannot steal the completed/Undo target on a tie',
+  )
+  assert.equal(
+    shouldRecordRun(prev, predecessor, 3, true),
+    true,
+    'a known active run-id read may remain authoritative for completed ordering',
+  )
+})
+
+test('completed cache: a local terminal read wins an equal-second predecessor tie', () => {
+  const predecessor = { run_id: 'run-predecessor', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const localCompletion = { run_id: 'run-local', created: FINISHED_SEC, finished: FINISHED_SEC }
+  const prev = runRecordOrder(predecessor, 2)
+  assert.equal(
+    shouldRecordRun(prev, localCompletion, 3),
+    false,
+    'an arbitrary global read must not guess completed order on an equal stamp',
+  )
+  assert.equal(
+    shouldRecordRun(prev, localCompletion, 3, true),
+    true,
+    'the known terminal run-id read is authoritative for the completed/Undo cache',
+  )
+})
+
+/** Minimal complete `RunRecord` for the lifecycle tests. */
+function runRecord(
+  over: Partial<RunRecord> & { run_id: string; session: string },
+): RunRecord {
+  return {
+    task: 'task',
+    status: 'completed',
+    created: FINISHED_SEC - 20,
+    started: FINISHED_SEC - 20,
+    finished: FINISHED_SEC - 10,
+    ...over,
+  }
+}
+
+test('run-record requests: a deleted session is dropped from the caches, the notice and live runs', async () => {
+  let now = FINISHED_MS
+  const ledger = new RunRecordLedger({ now: () => now })
+  assert.deepEqual(
+    (await pollSessionList(ledger, async () => [{ name: 'deleted' }, { name: 'kept' }]))?.map(
+      (session) => session.name,
+    ),
+    ['deleted', 'kept'],
+  )
+
+  // The shell first holds a terminal run whose dropped steering produced a notice.
+  const before = ledger.beginRunRead('deleted')
+  assert.equal(
+    ledger.acceptRun(
+      runRecord({ run_id: 'run-live', session: 'deleted', steering_dropped: 2 }),
+      before,
+    ).accepted,
+    true,
+  )
+  ledger.finishRunRead(before)
+  assert.match(
+    String(terminalSteeringDropNotice({ lastRun: ledger.lastRuns.deleted })),
+    /2 steering messages were dropped/,
+  )
+
+  // A retained global read and a scoped read are in flight when the deletion lands.
+  const retainedGlobal = ledger.beginGlobalRunRead()
+  const staleScoped = ledger.beginRunRead('deleted')
+  ledger.deleteSession('deleted')
+
+  assert.equal(ledger.lastRuns.deleted, undefined, 'the deleted session cache is gone')
+  assert.equal(
+    terminalSteeringDropNotice({ lastRun: ledger.lastRuns.deleted }),
+    null,
+    'a deleted session must not keep showing a drop notice',
+  )
+  assert.equal(ledger.tombstoneCount, 1, 'the tombstone stays while an older read can still return')
+
+  const late = ledger.acceptRun(runRecord({ run_id: 'run-live', session: 'deleted' }), staleScoped)
+  assert.equal(late.accepted, false)
+  assert.equal(late.reason, 'stale-incarnation', 'a pre-delete scoped reply cannot reinsert caches')
+
+  const folded = ledger.acceptSnapshot(
+    [runRecord({ run_id: 'run-live', session: 'deleted' })],
+    retainedGlobal,
+  )
+  assert.equal(folded?.accepted.length, 0, 'the retained record is filtered out of the projection')
+  assert.equal(folded?.rejected[0]?.run_id, 'run-live')
+  assert.equal(ledger.lastRuns.deleted, undefined, 'a later global poll does not re-import it')
+
+  ledger.finishRunRead(staleScoped)
+  ledger.finishRunRead(retainedGlobal)
+  assert.equal(ledger.pendingReadCount, 0)
+
+  // Once the read horizon passes the tombstone is released, but the incarnation
+  // cutoff still keeps the dead incarnation's records out of the projection.
+  now += RUN_READ_TIMEOUT_MS + 1
+  const later = ledger.beginRunRead('deleted')
+  const stale = ledger.acceptRun(runRecord({ run_id: 'run-live', session: 'deleted' }), later)
+  assert.equal(stale.accepted, false)
+  assert.equal(stale.reason, 'stale-record')
+  ledger.finishRunRead(later)
+})
+
+test('run-record requests: the first global reply cannot create a never-observed session', async () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const firstGlobal = ledger.beginGlobalRunRead()
+  await pollSessionList(ledger, async () => [{ name: 'kept' }])
+
+  const folded = ledger.acceptSnapshot(
+    [
+      runRecord({ run_id: 'run-kept', session: 'kept' }),
+      runRecord({ run_id: 'run-ghost', session: 'deleted' }),
+    ],
+    firstGlobal,
+  )
+  assert.deepEqual(folded?.accepted.map((run) => run.session), ['kept'])
+  assert.deepEqual(folded?.rejected.map((run) => run.session), ['deleted'])
+  assert.equal(
+    ledger.tombstoneCount,
+    0,
+    'a never-observed absent name needs no tombstone; the list proof covers it',
+  )
+  ledger.finishRunRead(firstGlobal)
+
+  // A list that names the session is the existence proof a later read may trust.
+  const laterGlobal = ledger.beginGlobalRunRead()
+  await pollSessionList(ledger, async () => [{ name: 'kept' }, { name: 'discovered' }])
+  const discovered = ledger.acceptSnapshot(
+    [runRecord({ run_id: 'run-new', session: 'discovered', created: FINISHED_SEC - 1 })],
+    laterGlobal,
+  )
+  assert.equal(discovered?.accepted.length, 1)
+  ledger.finishRunRead(laterGlobal)
+})
+
+test('run-record requests: a deletion tombstones the name until a proof starts a new incarnation', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['reused']), true)
+
+  const stale = ledger.beginRunRead('reused')
+  ledger.deleteSession('reused')
+  assert.equal(ledger.tombstoneCount, 1)
+  assert.equal(
+    ledger.acceptRun(runRecord({ run_id: 'run-old', session: 'reused' }), stale).reason,
+    'stale-incarnation',
+  )
+
+  // An existence proof (detail/create/run acceptance) starts the new incarnation.
+  ledger.proveSession('reused')
+  assert.equal(ledger.tombstoneCount, 0)
+  const fresh = ledger.beginRunRead('reused')
+  assert.equal(
+    ledger.acceptRun(
+      runRecord({ run_id: 'run-old', session: 'reused', created: FINISHED_SEC - 5 }),
+      fresh,
+    ).reason,
+    'stale-record',
+    'the dead incarnation ids and pre-delete timestamps stay filtered',
+  )
+
+  const accepted = ledger.acceptRun(
+    runRecord({
+      run_id: 'run-new',
+      session: 'reused',
+      created: FINISHED_SEC + 1,
+      finished: FINISHED_SEC + 2,
+      steering_dropped: 3,
+    }),
+    fresh,
+  )
+  assert.equal(accepted.accepted, true)
+  assert.equal(ledger.lastRuns.reused.steering_dropped, 3)
+  assert.match(
+    String(terminalSteeringDropNotice({ lastRun: ledger.lastRuns.reused })),
+    /3 steering messages were dropped/,
+    'the new incarnation shows its own terminal notice',
+  )
+  assert.equal(ledger.incarnationOf('reused'), 1)
+  ledger.finishRunRead(stale)
+  ledger.finishRunRead(fresh)
+  assert.equal(ledger.pendingReadCount, 0)
+})
+
+test('run-record requests: a recreated session supersedes pre-delete global responses', async () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['recreated']), true)
+
+  const staleGlobal = ledger.beginGlobalRunRead()
+  const live: Record<string, LiveRunState> = {
+    recreated: { run_id: 'run-old', session: 'recreated', status: 'running' },
+  }
+  const liveRead = ledger.beginRunRead('recreated')
+  assert.equal(
+    ledger.acceptRun(
+      runRecord({
+        run_id: 'run-old',
+        session: 'recreated',
+        status: 'running',
+        created: FINISHED_SEC - 5,
+        finished: 0,
+      }),
+      liveRead,
+    ).accepted,
+    true,
+  )
+  ledger.finishRunRead(liveRead)
+
+  ledger.deleteSession('recreated')
+  ledger.proveSession('recreated')
+  const newerGlobal = ledger.beginGlobalRunRead()
+  assert.equal(newerGlobal > staleGlobal, true)
+  assert.equal(
+    ledger.acceptSnapshot([runRecord({ run_id: 'run-old', session: 'recreated' })], staleGlobal),
+    null,
+    'a pre-delete global response is superseded outright',
+  )
+
+  const retained = await pollRunSnapshot(
+    ledger,
+    async () => [
+      runRecord({
+        run_id: 'run-old',
+        session: 'recreated',
+        status: 'running',
+        created: FINISHED_SEC - 5,
+        finished: 0,
+      }),
+    ],
+    live,
+  )
+  assert.deepEqual(retained?.accepted, [])
+  assert.equal(retained?.rejected.length, 1)
+  assert.deepEqual(retained?.views, {}, 'the old incarnation projects no queue/live row')
+
+  const fresh = await pollRunSnapshot(
+    ledger,
+    async () => [
+      runRecord({
+        run_id: 'run-new',
+        session: 'recreated',
+        status: 'running',
+        created: FINISHED_SEC + 1,
+        finished: 0,
+      }),
+    ],
+    retained?.live ?? live,
+  )
+  assert.equal(fresh?.accepted.length, 1)
+  assert.deepEqual(fresh?.adopted, ['recreated'])
+  assert.equal(fresh?.live.recreated?.run_id, 'run-new')
+  ledger.finishRunRead(staleGlobal)
+})
+
+test('run ordering: a late terminal update of the same run survives a newer snapshot', () => {
+  const running = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'running',
+    created: FINISHED_SEC - 5,
+    finished: 0,
+  })
+  const done = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC - 5,
+    finished: FINISHED_SEC - 1,
+  })
+  assert.equal(
+    shouldRecordRun(runRecordOrder(running, 5), done, 3),
+    true,
+    'the terminal state of the same run is not displaced by an earlier request',
+  )
+  assert.equal(
+    shouldRecordRun(runRecordOrder(done, 5), running, 3),
+    false,
+    'a late running snapshot never regresses the terminal state of the same run',
+  )
+  assert.equal(
+    shouldRecordRun(runRecordOrder(running, 5), { ...running, run_id: 'run-2' }, 3),
+    false,
+    'an earlier-issued reply cannot swap in a different run',
+  )
+})
+
+test('run-record requests: a late terminal record reaches the shell after a newer snapshot', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const terminalRead = ledger.beginRunRead('s')
+  // A newest-first snapshot issued later caches the run while it is still running.
+  const snapToken = ledger.beginGlobalRunRead()
+  const running = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'running',
+    created: FINISHED_SEC - 5,
+    finished: 0,
+  })
+  assert.equal(ledger.acceptSnapshot([running], snapToken)?.accepted.length, 1)
+  ledger.finishRunRead(snapToken)
+
+  // The earlier-issued terminal read now carries the finished record: the
+  // shell's usage/cost/identity projection must still be written from it.
+  const done = runRecord({
+    run_id: 'run-1',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC - 5,
+    finished: FINISHED_SEC - 1,
+    steering_dropped: 1,
+  })
+  const accepted = ledger.acceptRun(done, terminalRead)
+  assert.equal(accepted.accepted, true, 'the terminal update is accepted')
+  assert.equal(accepted.recordedLast, true, 'the terminal fields displace the running snapshot')
+  assert.equal(ledger.lastRuns.s.steering_dropped, 1)
+  assert.equal(ledger.completedRuns.s?.run_id, 'run-1', 'the completed/undo target is recorded')
+  assert.equal(terminalSteeringDropNotice({ lastRun: ledger.lastRuns.s }), '1 steering message was dropped and not applied to this run.')
+  ledger.finishRunRead(terminalRead)
+})
+
+test('run-record requests: an older-issued reply still cannot displace a newer record', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const staleRead = ledger.beginRunRead('s')
+  const snapToken = ledger.beginGlobalRunRead()
+  const newer = runRecord({
+    run_id: 'run-2',
+    session: 's',
+    created: FINISHED_SEC - 1,
+    finished: FINISHED_SEC,
+  })
+  assert.equal(ledger.acceptSnapshot([newer], snapToken)?.accepted.length, 1)
+
+  const older = ledger.acceptRun(
+    runRecord({ run_id: 'run-1', session: 's', created: FINISHED_SEC - 5, finished: FINISHED_SEC - 4 }),
+    staleRead,
+  )
+  assert.equal(older.accepted, false)
+  assert.equal(older.reason, 'stale-order', 'an older run from an earlier read is refused')
+
+  const staleRunning = ledger.acceptRun(
+    runRecord({
+      run_id: 'run-2',
+      session: 's',
+      status: 'running',
+      created: FINISHED_SEC - 1,
+      finished: 0,
+    }),
+    staleRead,
+  )
+  assert.equal(staleRunning.accepted, false)
+  assert.equal(staleRunning.reason, 'stale-order', 'a running snapshot never regresses the terminal state')
+  assert.equal(ledger.lastRuns.s.run_id, 'run-2')
+  ledger.finishRunRead(staleRead)
 })
 
 test('helpers: finishedAtMs and isRunUnread agree with the derivation', () => {
