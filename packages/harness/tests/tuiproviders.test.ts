@@ -46,6 +46,7 @@ import {
   openManualProviderForm,
   openProviderPresets,
   providerConnectKey,
+  providerConnectRowCount,
   providerConnectView,
   setProviderConnectError,
 } from "../src/tui/view/provider.ts";
@@ -181,6 +182,7 @@ test("provider resolution: no persisted settings keeps the flags/env config", ()
   assert.equal(senior.model, "");
   assert.equal(senior.baseUrl, "");
   assert.equal(senior.apiKeySet, false);
+  assert.equal(senior.storedApiKeySet, false);
   assert.equal(junior.provider, "mock");
   assert.deepEqual(state.warnings, []);
   assert.equal(state.loadError, undefined);
@@ -205,6 +207,7 @@ test("provider resolution: persisted manual fields drive the effective endpoints
   const [senior, junior] = providerRoleSummaries(state, resolveConfig({}), NO_ENV);
   assert.equal(senior.model, "senior-m");
   assert.equal(senior.apiKeySet, true);
+  assert.equal(senior.storedApiKeySet, true);
   assert.equal(junior.model, "junior-m");
 });
 
@@ -241,7 +244,7 @@ test("provider resolution: env pairs beat persisted settings all-or-nothing", ()
     TWO_BROTHERS_API_KEY: "shared-env-key",
   };
   const state = resolveTuiProviderState({
-    snapshot: fullSnapshot({ provider_ref: "acme", base_url: "http://stored/v1", api_key: "stored-key" }),
+    snapshot: fullSnapshot({ provider_ref: "acme", base_url: "http://stored/v1" }),
     storedPresets: [storedPreset()],
     cfg: resolveConfig({}),
     env,
@@ -253,6 +256,22 @@ test("provider resolution: env pairs beat persisted settings all-or-nothing", ()
   // The other role takes the shared env pair, never the preset key/URL mix.
   assert.equal(state.endpoints.junior.baseUrl, "http://shared-env/v1");
   assert.equal(state.endpoints.junior.apiKey, "shared-env-key");
+  const [senior] = providerRoleSummaries(state, resolveConfig({}), env);
+  assert.equal(senior.apiKeySet, true);
+  assert.equal(senior.storedApiKeySet, false, "an env key is not a saved manual key");
+  assert.ok(senior.pinned.includes("api_key"));
+  const withStoredKey = resolveTuiProviderState({
+    snapshot: fullSnapshot({ base_url: "http://stored/v1", api_key: "stored-key" }),
+    storedPresets: [],
+    cfg: resolveConfig({}),
+    env,
+  });
+  const [storedSenior, fallbackJunior] = providerRoleSummaries(withStoredKey, resolveConfig({}), env);
+  assert.equal(storedSenior.apiKeySet, true);
+  assert.equal(storedSenior.storedApiKeySet, true, "the raw key remains distinct from the env overlay");
+  assert.ok(storedSenior.pinned.includes("api_key"));
+  assert.equal(fallbackJunior.apiKeySet, true, "the shared env key is effective for Junior");
+  assert.equal(fallbackJunior.storedApiKeySet, false, "the shared env key is not Junior's stored key");
 });
 
 test("provider resolution: explicit CLI flags beat persisted settings per role", () => {
@@ -276,6 +295,10 @@ test("provider resolution: explicit CLI flags beat persisted settings per role",
   // The junior role has no flag: its persisted connection survives.
   assert.equal(state.endpoints.junior.baseUrl, "http://stored-junior/v1");
   assert.equal(state.endpoints.junior.model, "stored-junior-model");
+  const [senior, junior] = providerRoleSummaries(state, cfg, NO_ENV);
+  assert.equal(senior.apiKeySet, true);
+  assert.equal(senior.storedApiKeySet, true, "a CLI override does not erase raw-key provenance");
+  assert.equal(junior.storedApiKeySet, true);
 });
 
 test("provider resolution: an explicit default-valued --provider beats persisted role providers", async () => {
@@ -440,6 +463,119 @@ test("provider save: manual connect writes the encrypted key through the store",
   }
 });
 
+test("provider save: key-only clearance preserves stored connection fields", () => {
+  const tmp = tmpdir("tb-tui-provider-clear-");
+  try {
+    const store = createProviderStore(tmp.root);
+    store.write({
+      senior: {
+        provider: "openai",
+        base_url: "http://stored/v1",
+        model: "stored-model",
+        api_key: "sk-stored-secret",
+      },
+    });
+    const cfg = resolveConfig({
+      seniorBaseUrl: "http://cli-only/v1",
+      seniorApiKey: "cli-only-key",
+      seniorModel: "cli-only-model",
+    });
+    const result = saveTuiProviderConnection(
+      store,
+      { role: "senior", clearApiKey: true },
+      { cfg, env: NO_ENV, modelOverrides: { senior: "session-only-model" } },
+    );
+    assert.equal(result.ok, true, result.error);
+    const raw = fs.readFileSync(path.join(tmp.root, "settings.json"), "utf-8");
+    assert.ok(!raw.includes("sk-stored-secret"), "the cleared key is absent at rest");
+    const loaded = store.read();
+    assert.equal(loaded.senior?.api_key ?? "", "");
+    assert.equal(loaded.senior?.api_key_cleared, true);
+    assert.equal(loaded.senior?.base_url, "http://stored/v1");
+    assert.equal(loaded.senior?.model, "stored-model");
+    assert.equal(result.state?.endpoints.senior.baseUrl, "http://cli-only/v1");
+    assert.equal(result.state?.endpoints.senior.apiKey, "cli-only-key");
+    assert.equal(result.state?.endpoints.senior.model, "session-only-model");
+    assert.ok(result.state);
+    const summary = providerRoleSummaries(result.state, cfg, NO_ENV)[0];
+    assert.equal(summary.apiKeySet, true, "the CLI-only key remains effective");
+    assert.equal(summary.storedApiKeySet, false);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("provider save: replacement and explicit clearance conflict before writing", () => {
+  const tmp = tmpdir("tb-tui-provider-clear-conflict-");
+  try {
+    const file = path.join(tmp.root, "settings.json");
+    const store = createProviderStore(tmp.root);
+    store.write({ senior: { provider: "openai", base_url: "http://stored/v1", model: "m", api_key: "old-key" } });
+    const before = fs.readFileSync(file, "utf-8");
+    const result = saveTuiProviderConnection(
+      store,
+      {
+        role: "senior",
+        manual: {
+          baseUrl: "http://stored/v1",
+          model: "m",
+          apiKey: "replacement-key",
+          clearApiKey: true,
+        },
+      },
+      { cfg: resolveConfig({}), env: NO_ENV },
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /cannot be used together/);
+    assert.equal(fs.readFileSync(file, "utf-8"), before);
+    assert.equal(store.read().senior?.api_key, "old-key");
+    const combined = saveTuiProviderConnection(
+      store,
+      {
+        role: "senior",
+        clearApiKey: true,
+        manual: { baseUrl: "http://stored/v1", model: "m" },
+      },
+      { cfg: resolveConfig({}), env: NO_ENV },
+    );
+    assert.equal(combined.ok, false);
+    assert.match(combined.error ?? "", /cannot be combined/);
+    assert.equal(fs.readFileSync(file, "utf-8"), before);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("provider save: env-pinned API keys refuse explicit clearance without writing", () => {
+  const tmp = tmpdir("tb-tui-provider-clear-pin-");
+  try {
+    const file = path.join(tmp.root, "settings.json");
+    const store = createProviderStore(tmp.root);
+    store.write({ senior: { provider: "openai", base_url: "http://stored/v1", model: "m", api_key: "stored-key" } });
+    const before = fs.readFileSync(file, "utf-8");
+    const env = {
+      TWO_BROTHERS_SENIOR_BASE_URL: "http://env/v1",
+      TWO_BROTHERS_SENIOR_API_KEY: "env-key",
+    };
+    for (const request of [
+      { role: "senior", clearApiKey: true },
+      { role: "senior", manual: { baseUrl: "http://stored/v1", model: "m", clearApiKey: true } },
+    ] as const) {
+      const result = saveTuiProviderConnection(
+        store,
+        request,
+        { cfg: resolveConfig({}), env },
+      );
+      assert.equal(result.ok, false);
+      assert.match(result.error ?? "", /pinned by a TWO_BROTHERS_\* env var/);
+      assert.equal(fs.readFileSync(file, "utf-8"), before);
+      assert.equal(store.read().senior?.api_key, "stored-key");
+    }
+  } finally {
+    tmp.cleanup();
+  }
+});
+
 test("provider save: preset connect stores provider_ref + model, not a URL/key copy", () => {
   const tmp = tmpdir("tb-tui-provider-preset-");
   try {
@@ -467,6 +603,44 @@ test("provider save: preset connect stores provider_ref + model, not a URL/key c
     );
     assert.equal(unknown.ok, false);
     assert.match(unknown.error ?? "", /unknown provider preset: ghost/);
+  } finally {
+    tmp.cleanup();
+  }
+});
+
+test("provider save: an active preset hides stale manual-key clearance", () => {
+  const tmp = tmpdir("tb-tui-provider-preset-clear-");
+  try {
+    const store = createProviderStore(tmp.root);
+    store.write({}, undefined, [storedPreset()]);
+    const manual = saveTuiProviderConnection(
+      store,
+      {
+        role: "senior",
+        manual: { baseUrl: "http://stored/v1", model: "stored-model", apiKey: "stale-manual-key" },
+      },
+      { cfg: resolveConfig({}), env: NO_ENV },
+    );
+    assert.equal(manual.ok, true, manual.error);
+    const saved = saveTuiProviderConnection(
+      store,
+      { role: "senior", preset: { name: "acme", model: "acme-small" } },
+      { cfg: resolveConfig({}), env: NO_ENV },
+    );
+    assert.equal(saved.ok, true, saved.error);
+    assert.ok(saved.state);
+    assert.equal(store.read().senior?.api_key, "stale-manual-key");
+    const [summary] = providerRoleSummaries(saved.state, resolveConfig({}), NO_ENV);
+    assert.equal(summary.providerRef, "acme");
+    assert.equal(summary.apiKeySet, true);
+    assert.equal(summary.storedApiKeySet, false);
+    const data = {
+      roles: providerRoleSummaries(saved.state, resolveConfig({}), NO_ENV),
+      presets: providerPresetChoices(saved.state, NO_ENV),
+    };
+    const form = openManualProviderForm(createProviderConnectState(), data);
+    assert.equal(providerConnectRowCount(form, data), 5);
+    assert.doesNotMatch(providerConnectView(form, data, { width: 72 }).lines.join("\n"), /Clear saved key/);
   } finally {
     tmp.cleanup();
   }
@@ -578,6 +752,11 @@ function typeText(state: ReturnType<typeof createProviderConnectState>, data: Re
   return next;
 }
 
+function clearConfirmation(data: ReturnType<typeof connectData>) {
+  const manual = { ...openManualProviderForm(createProviderConnectState(), data), selected: 4 };
+  return providerConnectKey(manual, data, KEY.enter).state;
+}
+
 test("provider view: role -> preset -> model returns a preset save request", () => {
   const data = connectData();
   let state = createProviderConnectState();
@@ -648,8 +827,10 @@ test("provider view: the manual form types fields and never renders the key", ()
   state = press(state, data, KEY.enter);
   assert.equal(state.editing, null);
   assert.equal(state.manual.apiKey, "sk-typed-secret");
+  assert.equal(providerConnectRowCount(state, data), 5, "typing a replacement removes the Clear row");
   const afterCommit = providerConnectView(state, data, { width: 72 }).lines.join("\n");
   assert.ok(!afterCommit.includes("sk-typed-secret"), "the key is masked after commit");
+  assert.doesNotMatch(afterCommit, /Clear saved key/);
   // Connect row is selected right after the last field commit.
   const result = providerConnectKey(state, data, KEY.enter);
   assert.equal(result.action.type, "save");
@@ -661,6 +842,75 @@ test("provider view: the manual form types fields and never renders the key", ()
       apiKey: "sk-typed-secret",
     });
   }
+});
+
+test("provider view: saved-key clearance requires confirmation and defaults to Cancel", () => {
+  const data = connectData();
+  const confirmation = clearConfirmation(data);
+  assert.equal(confirmation.stage, "clearKeyConfirm");
+  assert.equal(confirmation.selected, 0);
+  assert.equal(providerConnectRowCount(confirmation, data), 2);
+  const frame = providerConnectView(confirmation, data, { width: 72 }).lines.join("\n");
+  assert.match(frame, /Remove this role's saved API key/);
+  assert.match(frame, /› Cancel/);
+  const failedFrame = providerConnectView(
+    setProviderConnectError(confirmation, "write refused"),
+    data,
+    { width: 30, height: 10 },
+  ).lines.join("\n");
+  assert.match(failedFrame, /Cancel/);
+  assert.match(failedFrame, /Clear saved key/);
+  assert.match(failedFrame, /error: write refused/);
+
+  const cancelled = providerConnectKey(confirmation, data, KEY.enter);
+  assert.equal(cancelled.action.type, "none");
+  assert.equal(cancelled.state.stage, "manual");
+  assert.equal(cancelled.state.selected, 4);
+
+  const escaped = providerConnectKey(confirmation, data, KEY.escape);
+  assert.equal(escaped.action.type, "none");
+  assert.equal(escaped.state.stage, "manual");
+
+  const selected = press(confirmation, data, KEY.down);
+  const confirmed = providerConnectKey(selected, data, KEY.enter);
+  assert.equal(confirmed.action.type, "save");
+  if (confirmed.action.type === "save") {
+    assert.deepEqual(confirmed.action.request, {
+      role: "senior",
+      clearApiKey: true,
+    });
+    assert.equal(confirmed.action.request.manual, undefined);
+    assert.equal(confirmed.action.request.preset, undefined);
+  }
+});
+
+test("provider view: clearance is hidden for typed replacements, env pins and absent stored keys", () => {
+  const data = connectData();
+  const manual = openManualProviderForm(createProviderConnectState(), data);
+  assert.equal(providerConnectRowCount(manual, data), 6);
+  assert.match(providerConnectView(manual, data, { width: 72 }).lines.join("\n"), /Clear saved key/);
+
+  const typed = { ...manual, manual: { ...manual.manual, apiKey: "replacement" } };
+  assert.equal(providerConnectRowCount(typed, data), 5);
+  assert.doesNotMatch(providerConnectView(typed, data, { width: 72 }).lines.join("\n"), /Clear saved key/);
+
+  const pinned = {
+    ...data,
+    roles: data.roles.map((role) => role.role === "senior"
+      ? { ...role, pinned: [...role.pinned, "api_key"] }
+      : role),
+  };
+  assert.equal(providerConnectRowCount(manual, pinned), 5);
+  assert.doesNotMatch(providerConnectView(manual, pinned, { width: 72 }).lines.join("\n"), /Clear saved key/);
+
+  const absent = {
+    ...data,
+    roles: data.roles.map((role) => role.role === "senior"
+      ? { ...role, storedApiKeySet: false }
+      : role),
+  };
+  assert.equal(providerConnectRowCount(manual, absent), 5);
+  assert.doesNotMatch(providerConnectView(manual, absent, { width: 72 }).lines.join("\n"), /Clear saved key/);
 });
 
 test("provider view: rows are width-safe and plain at narrow widths", () => {
@@ -687,6 +937,7 @@ test("provider view: 20/25/29-column frames are exactly width-safe for every sta
     ["presetModel", presetModel],
     ["manual", openManualProviderForm(createProviderConnectState(), data)],
     ["manualEditing", editing],
+    ["clearKeyConfirm", clearConfirmation(data)],
     [
       "withError",
       setProviderConnectError(
@@ -1004,6 +1255,77 @@ test("TUI /provider manual connect encrypts the key and never renders it", async
         assert.equal(loaded.senior?.base_url, "http://127.0.0.1:9/v1");
         assert.equal(loaded.senior?.model, "manual-model");
         assert.ok(!textOf(output).includes(secret), "the key never reaches the transcript");
+        const code = await quit(input, app);
+        assert.equal(code, 0);
+      } finally {
+        await quit(input, app);
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+test("TUI /provider clears a saved key only after confirmation and never echoes it", async () => {
+  await withCleanProviderEnv(async () => {
+    const tmp = tmpdir("tb-tui-clear-key-");
+    const secret = "sk-tui-clear-sentinel";
+    const file = path.join(tmp.root, "settings.json");
+    try {
+      const store = new SettingsStore(file);
+      store.write({
+        senior: {
+          provider: "openai",
+          base_url: "http://127.0.0.1:9/v1",
+          model: "stored-model",
+          api_key: secret,
+        },
+      });
+      const before = fs.readFileSync(file, "utf-8");
+      const { app, input, output } = startApp(tmp.root);
+      try {
+        assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+        input.type("/provider");
+        input.key("escape");
+        input.enter();
+        assert.ok(await waitFor(() => textOf(output).includes("PROVIDER SETTINGS")));
+        input.enter();
+        assert.ok(await waitFor(() => textOf(output).includes("SENIOR PROVIDER")));
+        for (let i = 0; i < mergeSeedPresets().length; i += 1) input.key("down");
+        input.enter();
+        assert.ok(await waitFor(() => textOf(output).includes("MANUAL CONNECTION")));
+        for (let i = 0; i < 4; i += 1) input.key("down");
+        input.enter();
+        assert.ok(await waitFor(() => textOf(output).includes("CLEAR SAVED API KEY?")));
+        const cancelAt = output.data.length;
+        input.enter(); // preselected Cancel
+        assert.ok(await waitFor(() =>
+          stripAnsi(output.data.slice(cancelAt)).includes("MANUAL CONNECTION"),
+        ));
+        assert.equal(fs.readFileSync(file, "utf-8"), before, "cancel changes no settings bytes");
+
+        input.enter(); // reopen confirmation from the retained Clear row
+        assert.ok(await waitFor(() => textOf(output).includes("CLEAR SAVED API KEY?")));
+        const escapeAt = output.data.length;
+        input.key("escape");
+        assert.ok(await waitFor(() =>
+          stripAnsi(output.data.slice(escapeAt)).includes("MANUAL CONNECTION"),
+        ));
+        assert.equal(fs.readFileSync(file, "utf-8"), before, "Escape changes no settings bytes");
+
+        input.enter();
+        assert.ok(await waitFor(() => textOf(output).includes("CLEAR SAVED API KEY?")));
+        input.key("down");
+        input.enter();
+        assert.ok(await waitFor(() => textOf(output).includes("Senior saved API key cleared")));
+        const loaded = store.read();
+        assert.equal(loaded.senior?.api_key ?? "", "");
+        assert.equal(loaded.senior?.api_key_cleared, true);
+        assert.equal(loaded.senior?.base_url, "http://127.0.0.1:9/v1");
+        assert.equal(loaded.senior?.model, "stored-model");
+        const raw = fs.readFileSync(file, "utf-8");
+        assert.ok(!raw.includes(secret), "the sentinel is absent from persisted JSON");
+        assert.ok(!textOf(output).includes(secret), "the sentinel never reaches terminal output");
         const code = await quit(input, app);
         assert.equal(code, 0);
       } finally {

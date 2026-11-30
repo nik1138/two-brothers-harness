@@ -80,6 +80,8 @@ export interface ProviderRoleSummary {
   kind: string;
   /** True when a stored/env-backed/preset key resolves — never the value. */
   apiKeySet: boolean;
+  /** True only when the persisted role record contains a manual key. */
+  storedApiKeySet: boolean;
   /** Persisted `provider_ref` currently in effect ('' for manual fields). */
   providerRef: string;
   /** Role fields currently forced by `TWO_BROTHERS_*` env vars. */
@@ -109,6 +111,8 @@ export interface ProviderModelChoice {
 export interface TuiProviderState {
   /** Persisted role snapshot (decrypted keys included — never display this). */
   snapshot: RuntimeSettingsSnapshot;
+  /** Key-free provenance for the explicit saved-key clearance action. */
+  storedApiKeySet: Record<"senior" | "junior", boolean>;
   /** Seed presets with stored overrides layered on top (keys resolved). */
   presets: Preset[];
   /** Effective endpoints handed to the harness / provider construction. */
@@ -336,6 +340,7 @@ export function resolveTuiProviderState(options: ResolveTuiProviderOptions): Tui
       .filter((name): name is string => Boolean(name)),
   );
   const resolvedPresets = resolvablePresets(presets, env, requiredNames);
+  const presetNames = new Set(presets.map((preset) => preset.name));
   const endpoints = resolveRoleEndpoints(
     snapshot,
     resolvedPresets,
@@ -366,6 +371,10 @@ export function resolveTuiProviderState(options: ResolveTuiProviderOptions): Tui
   );
   return {
     snapshot,
+    storedApiKeySet: {
+      senior: Boolean(options.snapshot.senior.api_key) && !presetNames.has(snapshot.senior.provider_ref),
+      junior: Boolean(options.snapshot.junior.api_key) && !presetNames.has(snapshot.junior.provider_ref),
+    },
     presets,
     endpoints,
     subagentEndpoint,
@@ -422,6 +431,7 @@ export function loadTuiProviderState(options: {
     });
     return {
       snapshot: empty,
+      storedApiKeySet: { senior: false, junior: false },
       presets: mergeTuiPresets(storedPresets),
       endpoints,
       subagentEndpoint: null,
@@ -517,6 +527,7 @@ export function providerRoleSummary(
     baseUrl: pair.baseUrl,
     kind: effectiveProviderKind(endpoint, cfg, role),
     apiKeySet: Boolean(pair.apiKey),
+    storedApiKeySet: state.storedApiKeySet[role],
     providerRef: state.snapshot[role].provider_ref ?? "",
     pinned: pinnedFields(role, env),
   };
@@ -647,6 +658,8 @@ export interface ProviderConnectRequest {
   role: "senior" | "junior";
   preset?: ConnectViaPreset;
   manual?: ConnectManual;
+  /** Clear only the persisted role key without rewriting connection fields. */
+  clearApiKey?: boolean;
 }
 
 /** Outcome of a `/provider` save; a failure changed nothing on disk. */
@@ -683,7 +696,18 @@ export function saveTuiProviderConnection(
   const role = request.role === "junior" ? "junior" : "senior";
   // Validate everything BEFORE touching the store: one update == one write.
   let patch: Record<string, string | boolean>;
-  if (request.preset !== undefined) {
+  if (request.clearApiKey === true) {
+    if (request.preset !== undefined || request.manual !== undefined) {
+      return { ok: false, error: "key clearance cannot be combined with preset or manual fields" };
+    }
+    if (envPinnedPairs(env).has(`${role}:api_key`)) {
+      return {
+        ok: false,
+        error: `${role} API key is pinned by a TWO_BROTHERS_* env var and cannot be changed here`,
+      };
+    }
+    patch = { clear_api_key: true };
+  } else if (request.preset !== undefined) {
     if (request.manual !== undefined) {
       return { ok: false, error: "choose either a preset or manual fields, not both" };
     }
@@ -729,7 +753,7 @@ export function saveTuiProviderConnection(
     if (clearApiKey && apiKey !== "") {
       return { ok: false, error: "API key and explicit key clearance cannot be used together" };
     }
-    if (apiKey !== "" && envPinnedPairs(env).has(`${role}:api_key`)) {
+    if ((apiKey !== "" || clearApiKey) && envPinnedPairs(env).has(`${role}:api_key`)) {
       // Honest: env wins and the store would strip the value anyway.
       return {
         ok: false,
