@@ -12,7 +12,7 @@ import {
 } from "./sidepanel.ts";
 import { spinnerFrame } from "./spinner.ts";
 import { renderStatusBar, type StatusBarState } from "./statusbar.ts";
-import { renderToasts, type Toast } from "./toast.ts";
+import { renderToastsFitted, type Toast } from "./toast.ts";
 import { transcriptView, type TranscriptScroll, type TranscriptView } from "./transcript.ts";
 import type { ReplayedReasoningBlock } from "./reasoning.ts";
 import { renderWelcome } from "./welcome.ts";
@@ -221,7 +221,7 @@ export function screenView(options: ScreenOptions): ScreenView {
   }
 
   const toastRows = options.overlay === undefined && options.toasts !== undefined && options.toasts.length > 0
-    ? renderToasts(options.toasts, { width: Math.min(width, 64), theme })
+    ? renderToastsFitted(options.toasts, { width: Math.min(width, 64), theme }, height)
     : undefined;
   const overlay = options.overlay ?? toastRows;
   const lines = composeScreen({

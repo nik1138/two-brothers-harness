@@ -49,3 +49,42 @@ export function renderToast(toast: Toast, options: ToastOptions): string[] {
 export function renderToasts(toasts: readonly Toast[], options: ToastOptions): string[] {
   return toasts.flatMap((toast) => renderToast(toast, options));
 }
+
+/**
+ * Select the newest whole toast blocks that fit within `availableRows`.
+ *
+ * Blocks are in caller (chronological) order, one rendered block per toast.
+ * Oldest blocks are dropped first; the returned blocks keep their original
+ * order and are never partially cropped. When even the newest block does not
+ * fit, it is returned clipped to `availableRows` as a last resort so the
+ * operator still sees the most recent notice.
+ */
+export function fitToastBlocks(
+  blocks: readonly (readonly string[])[],
+  availableRows: number,
+): string[][] {
+  const limit = Math.max(0, Math.floor(availableRows));
+  if (limit === 0 || blocks.length === 0) return [];
+  let start = 0;
+  let total = 0;
+  for (const block of blocks) total += block.length;
+  while (total > limit && start < blocks.length - 1) {
+    total -= blocks[start]!.length;
+    start += 1;
+  }
+  const selected = blocks.slice(start).map((block) => [...block]);
+  if (selected.length === 1 && selected[0]!.length > limit) {
+    return [selected[0]!.slice(0, limit)];
+  }
+  return selected;
+}
+
+/** Render toasts, dropping whole oldest boxes until they fit `availableRows`. */
+export function renderToastsFitted(
+  toasts: readonly Toast[],
+  options: ToastOptions,
+  availableRows: number,
+): string[] {
+  const blocks = toasts.map((toast) => renderToast(toast, options));
+  return fitToastBlocks(blocks, availableRows).flat();
+}
