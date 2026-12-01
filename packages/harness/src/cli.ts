@@ -124,6 +124,7 @@ import {
   SessionLayoutLockedError,
 } from "./sessionlayout.ts";
 import { backupSessionsStore } from "./sessionbackup.ts";
+import { restoreSessionsStore } from "./sessionrestore.ts";
 import { mergeSeedPresets, presetById, presetIds, seedPresets } from "./presets.ts";
 import { repeatToolGuardFromEnv } from "./repeatguard.ts";
 import { toNdjsonLine, type StreamEvent } from "./runstream.ts";
@@ -3106,6 +3107,7 @@ const SESSIONS_OPTIONS = {
   format: { type: "string" as const },
   output: { type: "string" as const },
   out: { type: "string" as const },
+  from: { type: "string" as const },
   at: { type: "string" as const },
   name: { type: "string" as const },
   turns: { type: "string" as const },
@@ -3977,6 +3979,89 @@ async function backupSessionsCommand(
   return 0;
 }
 
+async function restoreSessionsCommand(
+  fromDir: string | undefined,
+  sessionsDir: string | undefined,
+  jsonMode: boolean,
+  dryRun: boolean,
+  force: boolean,
+  io: CliIO,
+): Promise<number> {
+  if (typeof fromDir !== "string" || !fromDir.trim()) {
+    const msg = "missing --from";
+    if (jsonMode) io.log(JSON.stringify({ ok: false, error: msg, kind: "usage" }));
+    else io.error(`[error] ${msg}`);
+    return 2;
+  }
+  if (typeof sessionsDir !== "string" || !sessionsDir.trim()) {
+    const msg = "missing --sessions-dir";
+    if (jsonMode) io.log(JSON.stringify({ ok: false, error: msg, kind: "usage" }));
+    else io.error(`[error] ${msg}`);
+    return 2;
+  }
+  const result = await restoreSessionsStore({
+    fromDir,
+    sessionsDir,
+    dryRun,
+    force,
+  });
+  if (!result.ok) {
+    if (jsonMode) {
+      io.log(
+        JSON.stringify({
+          ok: false,
+          error: result.error,
+          kind: result.kind,
+          ...(result.issues ? { issues: result.issues } : {}),
+          ...(result.lock ? { lock: result.lock } : {}),
+        }),
+      );
+    } else {
+      io.error(`[error] ${result.error}`);
+      if (result.issues) {
+        for (const issue of result.issues) io.error(`  - ${issue}`);
+      }
+    }
+    return result.kind === "usage" ? 2 : 1;
+  }
+  if (jsonMode) {
+    io.log(
+      JSON.stringify(
+        {
+          ok: true,
+          from: result.from,
+          to: result.to,
+          files: result.files,
+          bytes: result.bytes,
+          ignored: result.ignored,
+          layout: result.layout,
+          dry_run: result.dryRun,
+          replaced: result.replaced,
+          ...(result.notes.length > 0 ? { notes: result.notes } : {}),
+          ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  }
+  for (const note of result.notes) io.log(`[warn] ${note}`);
+  for (const warning of result.warnings) io.log(`[warn] ${warning}`);
+  if (result.dryRun) {
+    io.log(
+      `dry run — would restore ${result.files} file(s), ${result.bytes} bytes from ${result.from} to ${result.to}`,
+    );
+  } else {
+    io.log(`restored ${result.files} file(s), ${result.bytes} bytes to ${result.to}`);
+    io.log("restore complete");
+  }
+  if (result.ignored > 0) {
+    io.log(`ignored ${result.ignored} extra backup file(s) not in manifest`);
+  }
+  return 0;
+}
+
 async function doSessions(
   argv: string[],
   io: CliIO,
@@ -4068,10 +4153,24 @@ async function doSessions(
       io,
     );
   }
+  if (subcommand === "restore") {
+    const rawSessionsDir =
+      typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+        ? values["sessions-dir"]
+        : undefined;
+    return restoreSessionsCommand(
+      typeof values.from === "string" ? values.from : undefined,
+      rawSessionsDir,
+      jsonMode,
+      values["dry-run"] === true,
+      values.force === true,
+      io,
+    );
+  }
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'undo', 'migrate' or 'backup')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'undo', 'migrate', 'backup' or 'restore')`,
   );
 }
 

@@ -119,7 +119,8 @@ keep the backup or move the sessions back before downgrading.
 ## Backup
 
 `sessions backup` takes a quiescent local snapshot of a sessions store. There
-is no restore command, no compression, and no remote upload.
+is no compression and no remote upload. Pair it with `sessions restore` for a
+local round-trip.
 
 ```powershell
 two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]
@@ -150,7 +151,7 @@ two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--jso
   `created_at`, `source` (absolute sessions dir), `layout`
   (`flat`/`dirs`/unknown), `package_version`, `included_roots`, `excluded`,
   per-file relative path + bytes + sha256, and `totals`. It is machine-readable
-  by a later restore tool.
+  by `sessions restore`.
 
 `--dry-run` reports what would be copied and a best-effort lock status without
 writing. The dry-run lock check uses pid liveness; a real backup applies
@@ -163,6 +164,41 @@ Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent
 source mutation during a backup is not fully atomic on all platforms. A
 detected source change, escape, or symlink/reparse replacement fails the backup
 and removes staging/incomplete output.
+
+## Restore
+
+`sessions restore` verifies a backup snapshot and restores it atomically into a
+target sessions directory.
+
+```powershell
+two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]
+```
+
+- **Verify first:** restore validates `backup-manifest.json` (`format_version`,
+  safe relative file paths with no absolute/`..`/drive/empty components, hex
+  sha256, integer bytes) and verifies every manifest entry exists as a regular
+  file with matching size and sha256. Any mismatch, missing file, symlink/reparse
+  point, or invalid manifest is a bounded refusal that writes nothing.
+- **Manifest safety:** a manifest naming `.writer.json` is refused. Extra files
+  in the backup not named in the manifest are ignored and counted; they are not
+  restored.
+- **Target lock safety:** if the target has existing entries, restore refuses
+  unless `--force`. If the target contains `.writer.json`, a live owner is
+  refused unconditionally even with `--force`; a stale or malformed lock is
+  refused unless `--force`. A live lock is never deleted.
+- **Atomic swap with rollback:** verified files are staged in a same-volume
+  sibling staging directory. For `--force` over an existing target, the old
+  target is moved aside, the staged restore is swapped in, and the old target is
+  restored if anything fails. Restore never leaves a partial final tree, and a
+  failed forced restore preserves the previous target.
+- **Layout round-trip:** restore copies every manifest file as recorded,
+  including `.layout.json`, `settings.json`, `workspaces.json`, `undo/`, `spill/`,
+  `subagents/`, and unknown top-level entries included by backup. Both flat and
+  directory layouts round-trip.
+- **Output and exit codes:** `--dry-run` verifies and reports the plan without
+  writing. `--json` emits one object with at least `{ok, from, to, files, bytes,
+  ignored, layout, dry_run, replaced}`. Exit codes: `0` success, `1` refusal/IO,
+  `2` usage.
 
 ## Operational checks
 
