@@ -140,6 +140,21 @@ const post = <T = unknown>(base: string, route: string, body?: unknown) =>
   api<T>(base, "POST", route, body);
 const get = <T = unknown>(base: string, route: string) => api<T>(base, "GET", route);
 
+async function getRaw(base: string, route: string): Promise<{ status: number; headers: Record<string, string>; text: string }> {
+  const res = await fetch(base + route, { method: "GET" });
+  const text = await res.text();
+  const headers: Record<string, string> = {};
+  res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+  return { status: res.status, headers, text };
+}
+async function headRaw(base: string, route: string): Promise<{ status: number; headers: Record<string, string>; text: string }> {
+  const res = await fetch(base + route, { method: "HEAD" });
+  const text = await res.text();
+  const headers: Record<string, string> = {};
+  res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+  return { status: res.status, headers, text };
+}
+
 /** SSE reader: collects `data:` events until `stop` holds or the stream ends. */
 function sseEvents(
   base: string,
@@ -6392,5 +6407,83 @@ test("wedged MCP client close: the run still reaches terminal state and releases
     console.warn = originalWarn;
     if (srv) await srv.close();
     else tmp.cleanup();
+  }
+});
+
+test("static web responses include security headers and caching rules", async () => {
+  const webTmp = tmpdir("tb-srv-web-");
+  try {
+    fs.mkdirSync(path.join(webTmp.root, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(webTmp.root, "index.html"), "<!doctype html><html><head></head><body>hi</body></html>", "utf-8");
+    fs.writeFileSync(path.join(webTmp.root, "assets", "main-abc12345.js"), "console.log('ok');", "utf-8");
+    fs.writeFileSync(path.join(webTmp.root, "assets", "main.js"), "console.log('nohash');", "utf-8");
+    const srv = await startServer({ webDist: webTmp.root, configFactory: mockConfig() });
+    try {
+      const rRoot = await getRaw(srv.base, "/");
+      assert.equal(rRoot.status, 200);
+      assert.equal(rRoot.headers["x-content-type-options"], "nosniff");
+      assert.equal(rRoot.headers["referrer-policy"], "no-referrer");
+      assert.equal(rRoot.headers["x-frame-options"], "DENY");
+      assert.equal(rRoot.headers["cross-origin-opener-policy"], "same-origin");
+      assert.equal(rRoot.headers["cache-control"], "no-cache");
+      assert.equal(
+        rRoot.headers["content-security-policy"],
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      );
+      assert.ok(String(rRoot.headers["content-type"] ?? "").includes("text/html"));
+
+      const hRoot = await headRaw(srv.base, "/");
+      assert.equal(hRoot.status, 200);
+      assert.equal(hRoot.headers["x-content-type-options"], "nosniff");
+      assert.equal(hRoot.headers["cache-control"], "no-cache");
+      assert.equal(
+        hRoot.headers["content-security-policy"],
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      );
+
+      // Vite-hashed asset: immutable
+      const rAssetHashed = await getRaw(srv.base, "/assets/main-abc12345.js");
+      assert.equal(rAssetHashed.status, 200);
+      assert.equal(rAssetHashed.headers["x-content-type-options"], "nosniff");
+      assert.equal(rAssetHashed.headers["cache-control"], "public, max-age=31536000, immutable");
+
+      const hAssetHashed = await headRaw(srv.base, "/assets/main-abc12345.js");
+      assert.equal(hAssetHashed.status, 200);
+      assert.equal(hAssetHashed.headers["cache-control"], "public, max-age=31536000, immutable");
+
+      // Non-hashed asset under /assets/: must NOT be immutable
+      const rAssetPlain = await getRaw(srv.base, "/assets/main.js");
+      assert.equal(rAssetPlain.status, 200);
+      assert.equal(rAssetPlain.headers["cache-control"], "no-cache");
+
+      const rSpa = await getRaw(srv.base, "/some/deep/path");
+      assert.equal(rSpa.status, 200);
+      assert.equal(rSpa.headers["cache-control"], "no-cache");
+      assert.equal(
+        rSpa.headers["content-security-policy"],
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      );
+
+      const hSpa = await headRaw(srv.base, "/another/path");
+      assert.equal(hSpa.status, 200);
+      assert.equal(hSpa.headers["cache-control"], "no-cache");
+
+      const r404 = await getRaw(srv.base, "/assets/missing.js");
+      assert.equal(r404.status, 404);
+      assert.equal(r404.headers["cache-control"], "no-cache");
+      assert.equal(r404.headers["x-content-type-options"], "nosniff");
+
+      const h404 = await headRaw(srv.base, "/assets/missing.js");
+      assert.equal(h404.status, 404);
+      assert.equal(h404.headers["cache-control"], "no-cache");
+
+      const rHealth = await getRaw(srv.base, "/api/health");
+      assert.equal(rHealth.status, 200);
+      assert.equal(rHealth.headers["content-security-policy"], undefined);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    webTmp.cleanup();
   }
 });

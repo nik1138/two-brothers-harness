@@ -5071,6 +5071,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     filePath: string,
+    opts: { isAsset: boolean },
   ): boolean {
     let stat: fs.Stats;
     try {
@@ -5079,10 +5080,32 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       return false;
     }
     if (!stat.isFile()) return false;
-    res.writeHead(200, {
-      "Content-Type": MIME[path.extname(filePath).toLowerCase()] ?? "application/octet-stream",
+    const ext = path.extname(filePath).toLowerCase();
+    const isHtml = ext === ".html";
+    const headers: Record<string, string | number> = {
+      "Content-Type": MIME[ext] ?? "application/octet-stream",
       "Content-Length": stat.size,
-    });
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Cross-Origin-Opener-Policy": "same-origin",
+    };
+    if (isHtml) {
+      headers["Cache-Control"] = "no-cache";
+      headers["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+    } else if (opts.isAsset) {
+      const base = path.basename(filePath);
+      // Vite-style content hash: -<8+ chars>.<ext> (e.g. main-abc12345.js)
+      if (/-[A-Za-z0-9_-]{8,}\.[^.]+$/.test(base)) {
+        headers["Cache-Control"] = "public, max-age=31536000, immutable";
+      } else {
+        headers["Cache-Control"] = "no-cache";
+      }
+    } else {
+      headers["Cache-Control"] = "no-cache";
+    }
+    res.writeHead(200, headers);
     if (req.method === "HEAD") {
       res.end();
       return true;
@@ -5098,13 +5121,20 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     const index = path.join(webDist, "index.html");
     if (!fs.existsSync(index)) return false;
     if (pathname === "/") {
-      serveStaticFile(req, res, index);
+      serveStaticFile(req, res, index, { isAsset: false });
       return true;
     }
     const candidate = path.join(webDist, pathname.replace(/^\/+/, ""));
     if (pathname.startsWith("/assets/")) {
-      if (serveStaticFile(req, res, candidate)) return true;
-      res.writeHead(404, { "Content-Type": "application/json" });
+      if (serveStaticFile(req, res, candidate, { isAsset: true })) return true;
+      res.writeHead(404, {
+        "Content-Type": "application/json",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cache-Control": "no-cache",
+      });
       if (req.method === "HEAD") {
         res.end();
         return true;
@@ -5112,9 +5142,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       res.end(JSON.stringify({ detail: "Not Found" }));
       return true;
     }
-    if (serveStaticFile(req, res, candidate)) return true;
+    if (serveStaticFile(req, res, candidate, { isAsset: false })) return true;
     // SPA fallback
-    serveStaticFile(req, res, index);
+    serveStaticFile(req, res, index, { isAsset: false });
     return true;
   }
 

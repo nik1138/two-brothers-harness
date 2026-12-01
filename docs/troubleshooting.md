@@ -308,6 +308,19 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 | Cache is low even though the transcript barely changed | The assembled system prompt includes the node's tool belt (plus its skills and workspace instructions); a node with a different belt, such as the senior's verify slice vs. its empty-belt decision call, starts a new prefix. The per-node payload example now rides in the user turn and no longer changes the system prompt. Full access/workspace edits do not change caching. | This is a token-layout trade-off, not an error. Nodes sharing a belt/role still reuse the same prefix, and a single-node tool loop reuses its own. |
 | Cache writes are non-zero but the percentage is low | `cache_write_tokens` is the one-time cache-write premium, not a hit; only `cached_tokens` counts toward the percentage (`cached / prompt_tokens`, falling back to `input_tokens` for OpenAI-compatible records that omit the normalized total). | No action; the cost footer already prices writes at the provider's cache-write rate when known, and the footer shows `write N` when the write is billed. |
 
+## Served web app security headers and caching
+
+The `two-brothers serve` backend sets headers on **served app files** (HTML, SPA fallback, and files under `/assets/*`, plus the `/assets/*` 404 response) in `packages/harness/src/server.ts` (static file handler). API JSON/SSE responses keep their existing headers and are not modified by this layer.
+
+All served app files include: `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cross-Origin-Opener-Policy: same-origin`.
+
+HTML responses (`/`, SPA fallback, and any `.html`): `Cache-Control: no-cache` (must revalidate) plus a strict `Content-Security-Policy`:
+`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. `style-src 'unsafe-inline'` is required because the web UI (naive-ui) injects inline styles at runtime; we do not allow `unsafe-eval` or inline scripts. The app uses same-origin `fetch`/SSE to `/api/*`, so `connect-src 'self'` is sufficient (no extra connect sources needed).
+
+Vite-hashed `/assets/*` files (200, basename matching Vite content hash, e.g. `name-<hash>.<ext>`): `Cache-Control: public, max-age=31536000, immutable`. Non-hashed files under `/assets/*` (200) use conservative `Cache-Control: no-cache`. The `/assets/*` 404 and other non-hashed static files use conservative `Cache-Control: no-cache` and must not claim immutability. HEAD responses use the same headers as GET with no body.
+
+Notes: this is enforced by the backend that serves the built `web/dist`; a browser-gate verification in a merged tree is the practical proof that CSP does not break the built app.
+
 ## Usage errors and exit codes
 
 Usage errors are rejected before `doctor` runs, so they have no check id.
