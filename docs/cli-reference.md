@@ -619,8 +619,9 @@ with readable titles derived from the first operator message, envelope counts
 and the last-modified time. Mostly read-only: listing, `show`, `search` and
 `export` never change a file; `sessions fork` creates a new session file (the
 source is never modified), `sessions undo` previews, applies or discards a
-run's workspace undo record (a preview and a discard change no session file)
-and `sessions rewind` rewrites one. The store keeps the legacy flat layout
+run's workspace undo record (a preview and a discard change no session file),
+`sessions rewind` rewrites one, and `sessions repair <name>` atomically repairs
+exactly one repairable corruption — a torn trailing JSONL record. The store keeps the legacy flat layout
 until `sessions migrate` switches it to project/session directories; every
 read path accepts both ([Session storage](session-storage.md)). A read also
 tolerates a crash-torn final line: `sessions search` (and the web search
@@ -812,6 +813,42 @@ usage error (exit 2). `--json` prints the full cut object (`rewritten`,
 ```powershell
 node dist/cli.js sessions rewind session --turns 1
 node dist/cli.js sessions rewind session --turns 2 --json
+```
+
+#### `sessions repair <name> [--sessions-dir <dir>] [--dry-run] [--json]`
+
+Repair one repairable session corruption: a torn trailing JSONL record (a crash
+mid-append). The command resolves `<name>` strictly in both layouts (flat
+`<name>.jsonl` and `<project>/<stem>/session.jsonl`). It reads the raw session
+bytes; a single trailing newline at EOF is not a record. If every non-empty
+line parses, the command is a no-op (exit 0, "nothing to repair").
+
+Repair happens only when exactly the last non-empty line fails to parse and
+every earlier line parses. The repair truncates to the byte offset after the
+last complete good line (keeping one trailing newline), then rewrites the
+session file atomically in the same directory (temp file + rename). It reports
+the dropped byte count and never renumbers `seq`.
+
+Safety and refusals (nothing written, exit 1): unknown session; interior
+corruption; multiple bad lines; no good prefix to keep (`no-good-lines`);
+any ambiguity/read error; concurrent write detected by identity recheck; or a
+sessions store writer lock that cannot be acquired (live holder, or a recent
+malformed lock; stale locks are reclaimed by acquire semantics). The command
+acquires the store writer lock around the read-classify-write window and
+re-checks file identity (size/mtime/dev/ino) before rename. CLI `run`/`chat`
+writers bypass the advisory store lock, so this is exclusion with
+lock-honoring writers plus a best-effort identity recheck, not an OS-level
+CAS. The command never touches runtime sidecars, metadata files, the layout
+marker, or other sessions.
+
+Flags: `--dry-run` reports the planned repair and writes nothing; `--json`
+emits one object `{ok,name,path,layout,repaired,dropped_bytes,dry_run,reason?}`
+with bounded strings. Exit codes: `0` success/no-op/dry-run plan, `1` refusal or
+repair failure, `2` usage error.
+
+```powershell
+node dist/cli.js sessions repair session --sessions-dir sessions
+node dist/cli.js sessions repair session --dry-run --json --sessions-dir sessions
 ```
 
 #### `sessions undo <name> [--run <id>] [--apply | --discard] [--json]`

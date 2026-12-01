@@ -234,6 +234,7 @@ metadata/title sidecars are created. See
 ## Operational checks
 
 - `two-brothers doctor --sessions-dir <dir>` checks writability, session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic), and session-store footprint (`storage`: read-only session count/bytes split by layout and bounded `spill`/`undo`/`subagents`/`runtime` bytes; useful for disk-usage inspection).
+- `two-brothers sessions repair <name> [--sessions-dir <dir>] [--dry-run] [--json]` repairs exactly one torn trailing JSONL record (the last non-empty line fails to parse and every earlier line parses). It acquires the store writer lock around the read-classify-write window, refuses no good prefix to keep (`no-good-lines`), interior corruption, multiple bad lines, ambiguity, read errors, unknown names, concurrent writes detected by identity recheck (size/mtime/dev/ino), and writer locks it cannot acquire (live holders; stale locks are reclaimed; recent malformed locks may refuse). The repair truncates to the last complete good line, keeps one trailing newline, rewrites atomically in the same directory, and never touches sidecars, metadata, the layout marker, or other sessions. CLI `run`/`chat` bypass the advisory store lock, so exclusion is with lock-honoring writers plus a best-effort identity recheck, not an OS-level CAS.
 - `two-brothers sessions --sessions-dir <dir>` lists both layouts.
 - `serve`/TUI hold `<sessions-dir>/.writer.json` while running; migration and
   `spill gc` briefly take the same lock and refuse while it names a live pid.

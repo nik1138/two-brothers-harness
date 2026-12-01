@@ -60,6 +60,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the skipped part. No files are written or deleted and no size-threshold
   warnings are invented. Docs: `docs/cli-reference.md`,
   `docs/troubleshooting.md`, `docs/session-storage.md`.
+- **`sessions repair <name>`:** explicit, safe repair for the one repairable
+  corruption `doctor` reports — a torn trailing JSONL record. The command
+  resolves `<name>` strictly in both layouts (flat and directory), reads raw
+  bytes (a single trailing EOF newline is not a record), and repairs only when
+  exactly the last non-empty line fails to parse and every earlier line parses.
+  It acquires the store writer lock around the read-classify-write window and
+  re-checks file identity (size/mtime/dev/ino) before rename. It truncates to
+  the byte offset after the last complete good line (keeping one trailing
+  newline), rewrites atomically in the same directory (temp + rename), reports
+  dropped bytes, and never renumbers `seq` or touches runtime sidecars,
+  metadata, the layout marker, or other sessions. It refuses unknown names,
+  interior corruption, multiple bad lines, no good prefix to keep
+  (`no-good-lines`), ambiguity/read errors, concurrent writes detected by
+  identity recheck, and writer locks it cannot acquire (live holders; stale
+  locks are reclaimed; recent malformed locks may refuse). `--dry-run` reports
+  the planned repair without writing; `--json` emits one bounded object
+  `{ok,name,path,layout,repaired,dropped_bytes,dry_run,reason?}`. CLI
+  `run`/`chat` bypass the advisory store lock, so exclusion is with
+  lock-honoring writers plus a best-effort identity recheck, not an OS-level
+  CAS. Exit codes: 0 success/no-op/dry-run plan, 1 refusal/failure, 2 usage.
+  Docs: `docs/cli-reference.md`, `docs/troubleshooting.md`,
+  `docs/session-storage.md`.
 - **Explicit work mode without a workspace warns:** when requested/effective
   mode is `work` and no workspace is bound, the harness adds one stable
   `result.warnings` entry (`WORK_MODE_NO_WORKSPACE_WARNING`) stating the junior

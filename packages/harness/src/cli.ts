@@ -173,6 +173,7 @@ import {
   sessionToMarkdown,
   type SessionSearchDoc,
 } from "./sessionsearch.ts";
+import { repairSession, sanitizeRepairResult } from "./sessionrepair.ts";
 import { rewindSession, validateRewindTurns } from "./sessionrewind.ts";
 import { discoverSkills, type SkillCatalog } from "./skills.ts";
 import {
@@ -3648,6 +3649,66 @@ function rewindSessionCommand(
 }
 
 /**
+ * `sessions repair <name> [--dry-run] [--json]`: repair one repairable session
+ * corruption (a torn trailing JSONL record). Unknown name, live writer lock,
+ * interior corruption, multiple bad lines or any ambiguity are refusals: exit 1,
+ * nothing written. A clean session is a no-op (exit 0).
+ */
+function repairSessionCommand(
+  sessionsDir: string,
+  args: string[],
+  dryRun: boolean,
+  jsonMode: boolean,
+  io: CliIO,
+): number {
+  if (args.length === 0) {
+    return sessionsUsageError(
+      "no session name: sessions repair <name> [--sessions-dir <dir>] [--dry-run] [--json]",
+      io,
+    );
+  }
+  if (args.length > 1) {
+    return sessionsUsageError(`unexpected argument: ${args.slice(1).join(" ")}`, io);
+  }
+  const requested = args[0];
+  const result = sanitizeRepairResult(repairSession(sessionsDir, requested, { dryRun }));
+
+  if (jsonMode) {
+    io.log(JSON.stringify(result));
+    return result.ok ? 0 : 1;
+  }
+
+  if (result.reason === "unknown-session") {
+    io.error(`[error] unknown session: ${requested} (in ${path.resolve(sessionsDir)})`);
+    return 1;
+  }
+  if (result.reason === "live-writer-lock") {
+    io.error(
+      `[error] sessions store is locked by a live writer; refusing to repair ${result.name || requested}`,
+    );
+    return 1;
+  }
+  if (result.ok && !result.repaired) {
+    io.log(`nothing to repair: ${result.name}`);
+    return 0;
+  }
+  if (result.ok && result.repaired) {
+    if (result.dry_run) {
+      io.log(
+        `dry run — would repair ${result.name}: drop ${result.dropped_bytes} byte(s) of torn trailing record`,
+      );
+    } else {
+      io.log(`repaired ${result.name}: dropped ${result.dropped_bytes} byte(s) of torn trailing record`);
+    }
+    return 0;
+  }
+
+  const detail = result.reason ? ` (${result.reason})` : "";
+  io.error(`[error] cannot repair ${result.name || requested}${detail}`);
+  return 1;
+}
+
+/**
  * `sessions undo <name> [--run <id>] [--apply] [--discard] [--json]`: preview,
  * apply or discard one run's captured file mutations through the shared
  * workspace-history store (`src/workspacehistory.ts`, `<sessions>/undo`) and
@@ -4207,6 +4268,15 @@ async function doSessions(
   if (subcommand === "rewind") {
     return rewindSessionCommand(sessionsDir, positionals.slice(1), values.turns, jsonMode, io);
   }
+  if (subcommand === "repair") {
+    return repairSessionCommand(
+      sessionsDir,
+      positionals.slice(1),
+      values["dry-run"] === true,
+      jsonMode,
+      io,
+    );
+  }
   if (subcommand === "undo") {
     return undoSessionCommand(
       sessionsDir,
@@ -4270,7 +4340,7 @@ async function doSessions(
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'undo', 'migrate', 'import', 'backup' or 'restore')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup' or 'restore')`,
   );
 }
 

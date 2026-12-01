@@ -20,6 +20,7 @@ import "./sessionsmigrate.test.ts";
 import "./sessionbackup.test.ts";
 import "./sessionrestore.test.ts";
 import "./sessionimport.test.ts";
+import "./sessionrepair.test.ts";
 import "./prompts.test.ts";
 import "./promptsections.test.ts";
 import "./instructions.test.ts";
