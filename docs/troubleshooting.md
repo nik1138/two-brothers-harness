@@ -17,6 +17,7 @@ Exit codes: `0` when no check failed, `1` when at least one check failed, `2` on
 a usage error. Warnings never fail the report. In `--json`, each check carries
 `id`, `label`, `status` and an optional `detail`; the ids are `engine` (Node
 engine), `settings` (Settings file), `sessions-dir` (Sessions directory),
+`sessions-integrity` (Session store integrity),
 `writer-lock` (Writer lock), `roles` (Role configuration), `endpoint`
 (Provider endpoint), `web-assets` (Web assets), `plugins` (Plugins directory),
 `tui-keys` (TUI keys file), `tui-history` (TUI prompt history) and
@@ -135,6 +136,7 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 | `sessions-dir` fails: `exists but is not a directory` | `sessions-dir` | Point `--sessions-dir` at a directory, or remove the file occupying that path. |
 | `sessions-dir` fails: `is not writable — check directory permissions` | `sessions-dir` | Grant write permission or choose another directory. The writability probe writes and deletes one `.doctor-*.tmp` file. |
 | `sessions-dir` warns: `not found — it will be created on first run` | `sessions-dir` | No action needed; `doctor` deliberately does not create it. `serve` creates the directory on startup, or create it yourself. |
+| `sessions-integrity` warns | torn trailing, interior-corrupt, or unreadable session JSONL files; or leftover `.tmp-*/.old-*` staging dirs from interrupted `sessions backup`/`restore` at the store root | Inspect reported examples (no file contents shown). For corrupt JSONL, restore from a backup (`sessions restore`) or remove the affected session after confirming. Leftover staging dirs mean a prior backup/restore was interrupted; remove them only when no backup/restore is running. Missing sessions dir is reported by `sessions-dir`, not this check. |
 | `writer-lock` warns: `stale writer lock on this host: ... is not running here ...` | `writer-lock` | `doctor` found a `.writer.json` whose pid is not running on this host. If the sessions directory is shared across machines, verify on the owning host before removing; otherwise remove `<sessions-dir>/.writer.json` only when no `serve`/TUI writer is running, or let the next `serve`/TUI replace it. Never remove a lock while a writer is alive. If `doctor` reports a live writer (`a live ... writer holds the store; writes may refuse`), do not delete the lock — stop that writer or wait for it to finish. Malformed/unknown-shape/unreadable/unknown-liveness locks are warnings; inspect the named path and do not remove it until you confirm no writer holds it. |
 | `settings` fails: `is not valid JSON — fix or delete it` | `settings` | Fix or delete `<sessions-dir>/settings.json`; it is recreated on the first settings save. The generic message is intentional — a parser message could quote the file's bytes, including a key. |
 | `settings` warns: `not found — it will be created on the first settings save` | `settings` | No action needed; `onboard` writes the file, or save Settings in the web UI. |

@@ -970,7 +970,9 @@ any file could not be removed.
 Local, read-only diagnostics: one `[pass]` / `[warn]` / `[fail]` / `[skip]`
 line per check, in this order — Node engine (the package's `>= 22.19` floor),
 settings file (`<sessions-dir>/settings.json`), sessions-directory
-writability, the sessions-store writer lock (`.writer.json`: absent, live,
+writability, session-store integrity (`sessions-integrity`: read-only JSONL
+parse across both layouts plus interrupted backup/restore staging leftovers at
+the store root; bounded and warn-only), the sessions-store writer lock (`.writer.json`: absent, live,
 stale, malformed or unknown-liveness — read-only; never written or deleted),
 per-role provider configuration (kind, base URL, model, key presence), the
 provider endpoint (`GET {base-url}/models`; skipped for `mock`), built web
