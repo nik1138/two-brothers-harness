@@ -141,6 +141,21 @@ export interface StorageDirScan {
   note?: string;
 }
 
+/** Structured session-store footprint summary (read-only). */
+export interface SessionStorageSummary {
+  sessions: {
+    total: number;
+    flat: number;
+    dirs: number;
+    bytes: number;
+    statSkipped: number;
+  };
+  subdirs: Record<string, { bytes: number; entries: number; skipped: number; partial: boolean; note?: string }>;
+  skippedEntries: number;
+  partial: boolean;
+  partialNotes: string[];
+}
+
 /**
  * Everything `runDoctor` needs, all injectable so tests never touch the
  * network or the real home directory. Relative paths resolve against `cwd`.
@@ -193,6 +208,13 @@ export interface DoctorOptions {
    * storage check. Additive seam for hermetic partial/unreadable scan tests.
    */
   scanStorageSubdir?: (dirPath: string) => StorageDirScan;
+  /**
+   * Run only the local, no-network checks (writer-lock, sessions-integrity,
+   * storage, roles, web-assets, plugins, tui-keys). Skips engine, settings,
+   * sessions-dir, endpoint, tui-history and mcp-config. The default full report
+   * is unchanged.
+   */
+  localOnly?: boolean;
 }
 
 /** Endpoint probe timeout used when `timeoutMs` is unset or non-positive. */
@@ -623,29 +645,37 @@ function scanStorageSubdir(dirPath: string): StorageDirScan {
   return { bytes, entries, skipped, partial, note: notes.length > 0 ? notes.join(", ") : undefined };
 }
 
-function checkStorage(
-  sessionsDir: string,
-  scanSubdir: (dirPath: string) => StorageDirScan = scanStorageSubdir,
-): DoctorCheck {
-  const id = "storage";
-  const label = "Session storage";
+export interface SessionStorageScanOptions {
+  scanSubdir?: (dirPath: string) => StorageDirScan;
+}
 
+/**
+ * Read-only session-store footprint summary. Returns `null` when the sessions
+ * directory is missing or not a directory (the caller decides how to report it).
+ */
+export function scanSessionStorage(
+  sessionsDir: string,
+  options: SessionStorageScanOptions = {},
+): SessionStorageSummary | null {
+  const scanSubdir = options.scanSubdir ?? scanStorageSubdir;
   try {
-    if (!fs.statSync(sessionsDir).isDirectory()) {
-      return makeCheck(id, label, "skip", "sessions directory is not a directory — see Sessions directory check");
-    }
+    if (!fs.statSync(sessionsDir).isDirectory()) return null;
   } catch (exc) {
-    if (isMissingPath(exc)) {
-      return makeCheck(id, label, "skip", "sessions directory not found — see Sessions directory check");
-    }
-    return makeCheck(id, label, "skip", "cannot inspect sessions directory — see Sessions directory check");
+    if (isMissingPath(exc)) return null;
+    return null;
   }
 
   let locations;
   try {
     locations = new SessionLayout(sessionsDir).list();
   } catch (exc) {
-    return makeCheck(id, label, "warn", `could not enumerate sessions: ${shortError(exc)}`);
+    return {
+      sessions: { total: 0, flat: 0, dirs: 0, bytes: 0, statSkipped: 0 },
+      subdirs: Object.fromEntries(STORAGE_SUBDIRS.map((name) => [name, { bytes: 0, entries: 0, skipped: 0, partial: false }])),
+      skippedEntries: 0,
+      partial: true,
+      partialNotes: [`session enumeration unreadable: ${shortError(exc)}`],
+    };
   }
 
   let flatCount = 0;
@@ -662,7 +692,7 @@ function checkStorage(
     }
   }
 
-  const subdirParts: string[] = [];
+  const subdirs: SessionStorageSummary["subdirs"] = {};
   let totalSkipped = sessionStatSkipped;
   let partial = sessionStatSkipped > 0;
   const partialNotes: string[] = [];
@@ -681,24 +711,23 @@ function checkStorage(
         partial = true;
         totalSkipped += 1;
         partialNotes.push(`${name}: unreadable`);
-        subdirParts.push(`${name} 0`);
+        subdirs[name] = { bytes: 0, entries: 0, skipped: 0, partial: true, note: "unreadable" };
         continue;
       }
     }
     if (!exists) {
-      subdirParts.push(`${name} 0`);
+      subdirs[name] = { bytes: 0, entries: 0, skipped: 0, partial: false };
       continue;
     }
     if (!isDir) {
-      // Present but not a directory/symlinked directory - count as 0, note skip.
       partial = true;
       totalSkipped += 1;
       partialNotes.push(`${name}: not a directory`);
-      subdirParts.push(`${name} 0`);
+      subdirs[name] = { bytes: 0, entries: 0, skipped: 0, partial: true, note: "not a directory" };
       continue;
     }
     const scan = scanSubdir(subdirPath);
-    subdirParts.push(`${name} ${formatStorageBytes(scan.bytes)}`);
+    subdirs[name] = { bytes: scan.bytes, entries: scan.entries, skipped: scan.skipped, partial: scan.partial, ...(scan.note ? { note: scan.note } : {}) };
     totalSkipped += scan.skipped;
     if (scan.partial) {
       partial = true;
@@ -706,13 +735,59 @@ function checkStorage(
     }
   }
 
-  const sessionCount = flatCount + dirCount;
-  const detail =
-    `${sessionCount} sessions (${flatCount} flat/${dirCount} dirs) ${formatStorageBytes(sessionBytes)}; ` +
-    `${subdirParts.join("; ")}; skipped ${totalSkipped} entries` +
-    (partialNotes.length > 0 ? `; partial: ${partialNotes.join(", ")}` : "");
+  return {
+    sessions: {
+      total: flatCount + dirCount,
+      flat: flatCount,
+      dirs: dirCount,
+      bytes: sessionBytes,
+      statSkipped: sessionStatSkipped,
+    },
+    subdirs,
+    skippedEntries: totalSkipped,
+    partial,
+    partialNotes,
+  };
+}
 
-  return makeCheck(id, label, partial ? "warn" : "pass", detail);
+function checkStorage(
+  sessionsDir: string,
+  scanSubdirOpt?: (dirPath: string) => StorageDirScan,
+): DoctorCheck {
+  const id = "storage";
+  const label = "Session storage";
+
+  try {
+    if (!fs.statSync(sessionsDir).isDirectory()) {
+      return makeCheck(id, label, "skip", "sessions directory is not a directory — see Sessions directory check");
+    }
+  } catch (exc) {
+    if (isMissingPath(exc)) {
+      return makeCheck(id, label, "skip", "sessions directory not found — see Sessions directory check");
+    }
+    return makeCheck(id, label, "skip", "cannot inspect sessions directory — see Sessions directory check");
+  }
+
+  const summary = scanSessionStorage(sessionsDir, scanSubdirOpt ? { scanSubdir: scanSubdirOpt } : {});
+  if (summary === null) {
+    return makeCheck(id, label, "skip", "cannot inspect sessions directory — see Sessions directory check");
+  }
+  const enumNote = summary.partialNotes.find((note) => note.startsWith("session enumeration unreadable"));
+  if (summary.partial && enumNote) {
+    const suffix = enumNote.slice("session enumeration unreadable".length);
+    return makeCheck(id, label, "warn", `could not enumerate sessions${suffix}`);
+  }
+
+  const subdirParts = STORAGE_SUBDIRS.map((name) => {
+    const sub = summary.subdirs[name];
+    return `${name} ${formatStorageBytes(sub?.bytes ?? 0)}`;
+  });
+  const detail =
+    `${summary.sessions.total} sessions (${summary.sessions.flat} flat/${summary.sessions.dirs} dirs) ${formatStorageBytes(summary.sessions.bytes)}; ` +
+    `${subdirParts.join("; ")}; skipped ${summary.skippedEntries} entries` +
+    (summary.partialNotes.length > 0 ? `; partial: ${summary.partialNotes.join(", ")}` : "");
+
+  return makeCheck(id, label, summary.partial ? "warn" : "pass", detail);
 }
 
 // ---------------------------------------------------------------------------
@@ -1520,25 +1595,32 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
             .filter((root): root is string => typeof root === "string" && root.trim() !== "")
             .map((root) => path.resolve(cwd, root));
 
-    await runCheck("engine", "Node engine", () => checkEngine());
-    await runCheck("settings", "Settings file", () => checkSettings(settingsPath));
-    await runCheck("sessions-dir", "Sessions directory", () => checkSessionsDir(sessionsDir));
+    const localOnly = raw.localOnly === true;
+    if (!localOnly) {
+      await runCheck("engine", "Node engine", () => checkEngine());
+      await runCheck("settings", "Settings file", () => checkSettings(settingsPath));
+      await runCheck("sessions-dir", "Sessions directory", () => checkSessionsDir(sessionsDir));
+    }
     await runCheck("sessions-integrity", "Session store integrity", () => checkSessionsIntegrity(sessionsDir, raw.readSessionFileForIntegrity));
     await runCheck("storage", "Session storage", () => checkStorage(sessionsDir, raw.scanStorageSubdir));
     await runCheck("writer-lock", "Writer lock", () => checkWriterLock(sessionsDir, isProcessAlive));
     await runCheck("roles", "Role configuration", () => checkRoles(config));
-    await runCheck("endpoint", "Provider endpoint", () => checkEndpoint(config, raw));
+    if (!localOnly) {
+      await runCheck("endpoint", "Provider endpoint", () => checkEndpoint(config, raw));
+    }
     await runCheck("web-assets", "Web assets", () => checkWebAssets(webRoots));
     await runCheck("plugins", "Plugins directory", () => checkPlugins(cwd));
     await runCheck("tui-keys", "TUI keys file", () =>
       checkTuiKeys(tuiKeysSource(env, home, cwd)),
     );
-    await runCheck("tui-history", "TUI history file", () =>
-      checkTuiHistory(tuiHistoryFile(env, home, cwd)),
-    );
-    await runCheck("mcp-config", "MCP config", () =>
-      checkMcpConfig(mcpConfigFile(env, cwd)),
-    );
+    if (!localOnly) {
+      await runCheck("tui-history", "TUI history file", () =>
+        checkTuiHistory(tuiHistoryFile(env, home, cwd)),
+      );
+      await runCheck("mcp-config", "MCP config", () =>
+        checkMcpConfig(mcpConfigFile(env, cwd)),
+      );
+    }
   } catch (exc) {
     checks.push(makeCheck("doctor", "Doctor", "fail", `unexpected failure: ${shortError(exc)}`));
   }

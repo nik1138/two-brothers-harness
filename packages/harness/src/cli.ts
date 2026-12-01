@@ -105,6 +105,7 @@ import {
   sanitizeOneLine,
 } from "./clilayout.ts";
 import { formatDoctorReport, runDoctor } from "./doctor.ts";
+import { formatSupportBundleResult, writeSupportBundle } from "./supportbundle.ts";
 import {
   TwoBrothersHarness,
   WORK_MODE_NO_WORKSPACE_WARNING,
@@ -4879,6 +4880,52 @@ function doMcp(argv: string[], io: CliIO, style: CliStyle = plainCliStyle): numb
  * flags: diagnostics read the provider, endpoints, models and wire kinds, and
  * nothing else). `--timeout` doubles as the endpoint-probe timeout below.
  */
+const SUPPORT_OPTIONS = {
+  "sessions-dir": { type: "string" as const },
+  out: { type: "string" as const },
+  force: { type: "boolean" as const, default: false },
+  json: { type: "boolean" as const, default: false },
+  ...HELP_OPTIONS,
+} satisfies ParseArgsOptionsConfig;
+
+async function doSupport(
+  argv: string[],
+  io: CliIO,
+  style: CliStyle = plainCliStyle,
+): Promise<number> {
+  const parsed = parseCommandArgs(argv, SUPPORT_OPTIONS, "support", io);
+  if (parsed === null) return 2;
+  const { values } = parsed;
+  if (isHelpRequested(values)) {
+    io.log(renderCommandHelp("support", style));
+    return 0;
+  }
+  const sessionsDir =
+    typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+      ? values["sessions-dir"].trim()
+      : "sessions";
+  const out = typeof values.out === "string" ? values.out : undefined;
+  const force = values.force === true;
+  try {
+    const result = await writeSupportBundle({
+      cwd: process.cwd(),
+      sessionsDir,
+      ...(out !== undefined ? { out } : {}),
+      force,
+    });
+    if (values.json === true) {
+      io.log(JSON.stringify({ path: result.path, bytes: result.bytes }));
+      return 0;
+    }
+    for (const line of formatSupportBundleResult(result, style)) io.log(line);
+    return 0;
+  } catch (exc) {
+    io.error(`[error] ${exc instanceof Error ? exc.message : String(exc)}`);
+    io.error(`Usage: ${commandUsage("support")}`);
+    return 2;
+  }
+}
+
 const DOCTOR_OPTIONS = {
   provider: { type: "string" as const },
   "provider-kind": { type: "string" as const },
@@ -5740,6 +5787,7 @@ export async function main(
     if (command === "models") return await doModels(argv.slice(1), io, cliStyle);
     if (command === "onboard") return await doOnboard(argv.slice(1), io, cliStyle);
     if (command === "doctor") return await doDoctor(argv.slice(1), io, cliStyle);
+    if (command === "support") return await doSupport(argv.slice(1), io, cliStyle);
     if (command === "config") return await doConfig(argv.slice(1), io, cliStyle);
     if (command === "completions") return await doCompletions(argv.slice(1), io, cliStyle);
     // An option in the command position (`two-brothers --bogus`) is an unknown

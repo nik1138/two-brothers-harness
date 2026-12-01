@@ -1143,6 +1143,53 @@ node dist/cli.js doctor --json --sessions-dir sessions --timeout 10
 per-role endpoint flags, `--senior-model`, `--junior-model`) resolve exactly
 like `run`, so the report describes the run configuration.
 
+### `support`
+
+Write a local, read-only diagnostics bundle as one JSON file for sharing with a
+maintainer. The command never contacts provider endpoints, never acquires the
+sessions-store writer lock, never creates the sessions directory, never mutates
+settings, and works with a missing store.
+
+```powershell
+node dist/cli.js support
+node dist/cli.js support --sessions-dir ./sessions --out support.json --force
+node dist/cli.js support --json
+```
+
+Default output is `two-brothers-support-<UTC yyyyMMdd-HHmmss>.json` in the
+current directory. If that name already exists, the command appends `-1`, `-2`,
+and so on instead of overwriting. `--out <path>` names the file; if the target
+already exists, the command refuses to overwrite it unless `--force` is set.
+Writes are atomic (temp file + rename).
+
+The bundle is one JSON object containing: `generated_at`, package `name` and
+`version`, runtime `node`/`platform`/`arch`, absolute `sessions_dir`, `layout`
+(mode and whether the sessions directory exists), `writer_lock` state (read
+only), `doctor_local` checks (`ok` and the check list) for the local doctor set
+only (`sessions-integrity`, `storage`, `writer-lock`, `roles`, `web-assets`,
+`plugins`, `tui-keys`) with no network/endpoint probe, a `storage`
+counts/bytes summary from the same read-only storage scan, a curated `settings`
+summary, and `env.two_brothers_names` listing `TWO_BROTHERS_*` environment
+variable names only (never values).
+
+Privacy: the bundle never includes API keys, tokens, secrets, passwords,
+encrypted blobs, session payloads, task text, prompt text, or tool output. The
+curated settings summary includes only safe metadata such as provider names,
+role `provider_ref`/`kind`/`model` names, booleans like `base_url_configured`
+and `api_key_configured`, approval policy, and compaction thresholds; it does
+not include raw key material or URLs with credentials. Review the bundle before
+sharing it.
+
+Human output prints the written path, byte count, and a `review before sharing`
+line. `--json` prints only `{path, bytes}`.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--sessions-dir <dir>` | `sessions` | Sessions directory to inspect |
+| `--out <path>` | `two-brothers-support-<UTC yyyyMMdd-HHmmss>.json` in cwd | Output file path; default name collisions append `-1` |
+| `--force` | off | Overwrite an existing `--out` target |
+| `--json` | off | Print only `{path, bytes}` as JSON |
+
 ### `config`
 
 Print the resolved configuration without making a model call. Per role it
