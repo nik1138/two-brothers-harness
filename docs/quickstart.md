@@ -677,6 +677,10 @@ folder per session with `session.jsonl`, `meta.json` and `events.jsonl`), run
 without `--dry-run`; readers accept both layouts. See
 [Session storage](session-storage.md).
 
+### Monitor a running server
+
+With the web workspace connected to a running `serve` backend, open **Settings → Advanced → Telemetry** to view the read-only `GET /api/metrics` snapshot. The card loads once when opened and has a manual **Refresh** button (no polling). It shows uptime, since, and the fixed counter/gauge keys; all-zero values are normal, errors are shown inline, and an older backend that does not expose `/api/metrics` reports an unsupported state.
+
 ## The terminal workspace
 
 The **TUI** is the same harness as a full-screen chat in the terminal (it

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { NButton, NCheckbox } from 'naive-ui'
 
+import { ApiError, getMetrics } from '../../api'
 import {
   ACCEPTANCE_UNSUPPORTED_REASON,
   acceptanceFormOf,
@@ -25,6 +26,15 @@ import type {
   CompactionInputs,
   CompactionState,
 } from '../../compactionSettings'
+import {
+  METRICS_UNSUPPORTED_REASON,
+  counterRows,
+  formatSince,
+  formatUptime,
+  gaugeRows,
+  normalizeMetricsSnapshot,
+} from '../../metricsView'
+import type { MetricsSnapshot } from '../../types'
 
 /**
  * Advanced settings. The conversation preference here is device-local (a
@@ -116,6 +126,39 @@ function onInput(key: CompactionFieldKey, event: Event) {
   const target = event.target as HTMLInputElement | null
   emit('update:compaction-input', key, target?.value ?? '')
 }
+
+const metrics = ref<MetricsSnapshot | null>(null)
+const metricsLoading = ref(false)
+const metricsError = ref<string | null>(null)
+const metricsUnsupported = ref(false)
+
+async function loadMetrics() {
+  metricsLoading.value = true
+  metricsError.value = null
+  metricsUnsupported.value = false
+  try {
+    const snapshot = normalizeMetricsSnapshot(await getMetrics())
+    if (snapshot === null) {
+      metrics.value = null
+      metricsError.value = 'The backend returned an invalid metrics snapshot.'
+      return
+    }
+    metrics.value = snapshot
+  } catch (e) {
+    metrics.value = null
+    if (e instanceof ApiError && e.status === 404) {
+      metricsUnsupported.value = true
+      return
+    }
+    metricsError.value = e instanceof ApiError ? e.message : String(e)
+  } finally {
+    metricsLoading.value = false
+  }
+}
+
+onMounted(() => {
+  void loadMetrics()
+})
 </script>
 
 <template>
@@ -286,6 +329,64 @@ function onInput(key: CompactionFieldKey, event: Event) {
           <span v-if="acceptanceDirty" class="acceptance-dirty" role="status">
             Unsaved acceptance changes — Save applies them.
           </span>
+        </div>
+      </template>
+    </section>
+
+    <section class="advanced-card" aria-labelledby="advanced-telemetry-heading">
+      <div class="telemetry-head">
+        <h3 id="advanced-telemetry-heading">Telemetry</h3>
+        <n-button
+          attr-type="button"
+          size="small"
+          :loading="metricsLoading"
+          :disabled="metricsLoading"
+          @click="loadMetrics"
+        >
+          Refresh
+        </n-button>
+      </div>
+      <p class="advanced-helper">
+        Read-only process metrics from <code>GET /api/metrics</code>. Nothing is written and no
+        settings are changed.
+      </p>
+      <p v-if="metricsLoading && metrics === null" class="telemetry-note" role="status">
+        Loading telemetry…
+      </p>
+      <p v-else-if="metricsUnsupported" class="telemetry-note" role="status">
+        {{ METRICS_UNSUPPORTED_REASON }}
+      </p>
+      <p v-else-if="metricsError" class="telemetry-error" role="alert">{{ metricsError }}</p>
+      <template v-else-if="metrics !== null">
+        <dl class="telemetry-meta">
+          <div class="telemetry-meta-row">
+            <dt>Uptime</dt>
+            <dd>{{ formatUptime(metrics.uptime_seconds) }}</dd>
+          </div>
+          <div class="telemetry-meta-row">
+            <dt>Since</dt>
+            <dd><code>{{ formatSince(metrics.since) }}</code></dd>
+          </div>
+        </dl>
+        <div class="telemetry-groups">
+          <div class="telemetry-group">
+            <h4 class="telemetry-group-title">Counters</h4>
+            <dl class="telemetry-list">
+              <div v-for="row in counterRows(metrics)" :key="row.key" class="telemetry-row">
+                <dt>{{ row.label }}</dt>
+                <dd>{{ row.value }}</dd>
+              </div>
+            </dl>
+          </div>
+          <div class="telemetry-group">
+            <h4 class="telemetry-group-title">Gauges</h4>
+            <dl class="telemetry-list">
+              <div v-for="row in gaugeRows(metrics)" :key="row.key" class="telemetry-row">
+                <dt>{{ row.label }}</dt>
+                <dd>{{ row.value }}</dd>
+              </div>
+            </dl>
+          </div>
         </div>
       </template>
     </section>
@@ -579,5 +680,87 @@ code {
 
 .advanced-env-list li {
   line-height: 1.5;
+}
+
+.telemetry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.telemetry-head h3 {
+  margin: 0;
+}
+
+.telemetry-note,
+.telemetry-error {
+  margin: 8px 0 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.telemetry-note {
+  color: var(--text-primary);
+}
+
+.telemetry-error {
+  border-color: var(--danger);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.telemetry-meta {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 4px;
+}
+
+.telemetry-meta-row,
+.telemetry-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.telemetry-meta-row dt,
+.telemetry-row dt {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.telemetry-meta-row dd,
+.telemetry-row dd {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.telemetry-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.telemetry-group-title {
+  margin: 0 0 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.telemetry-list {
+  margin: 0;
+  display: grid;
+  gap: 4px;
 }
 </style>
