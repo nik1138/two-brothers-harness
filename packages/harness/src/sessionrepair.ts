@@ -14,13 +14,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 
-import { SessionLayout, type SessionLayoutMode } from "./sessionlayout.ts";
+import { SessionLayout, SessionLayoutLockedError, type SessionLayoutMode } from "./sessionlayout.ts";
 
 export const SESSION_REPAIR_REASON = {
   ok: "ok",
   nothingToRepair: "nothing-to-repair",
   unknownSession: "unknown-session",
   liveLock: "live-writer-lock",
+  noGoodLines: "no-good-lines",
+  concurrentWrite: "concurrent-write",
   interiorCorruption: "interior-corruption",
   multipleBadLines: "multiple-bad-lines",
   ambiguous: "ambiguous",
@@ -94,6 +96,8 @@ function atomicWriteFile(targetPath: string, data: Buffer): void {
 
 export interface RepairSessionOptions {
   dryRun?: boolean;
+  /** Test seam: invoked after read/classification, immediately before identity recheck/write. */
+  beforeWrite?: () => void;
 }
 
 /**
@@ -122,15 +126,12 @@ export function repairSessionFile(
     dry_run: dryRun,
   };
 
-  const storeLayout = new SessionLayout(sessionsDir);
-  if (hasLiveWriterLock(storeLayout)) {
-    return { ...base, reason: SESSION_REPAIR_REASON.liveLock };
-  }
-
   let buffer: Buffer;
+  let beforeStat: fs.Stats;
   try {
     buffer = fs.readFileSync(resolvedPath);
-  } catch (exc) {
+    beforeStat = fs.statSync(resolvedPath);
+  } catch {
     return {
       ...base,
       reason: SESSION_REPAIR_REASON.readError,
@@ -217,15 +218,19 @@ export function repairSessionFile(
     if (lines[i].nonEmpty && lines[i].parses) {
       // end includes trailing \n when present; that keeps one trailing newline.
       lastCompleteEnd = lines[i].end;
-      // But if the line had no \n (shouldn't happen for non-final), normalize.
-      // For a good line that was the final buffer content with no \n, we still
-      // keep it as-is by using its end; the truncation below will drop the torn
-      // tail that follows.
-      if (buffer[lastCompleteEnd - 1] !== 0x0a) {
-        // No trailing newline on the last good line - keep as-is up to end.
-      }
       break;
     }
+  }
+
+  // No good prefix to keep: truncating would destroy the only content. Refuse.
+  if (lastCompleteEnd === 0) {
+    return {
+      ...base,
+      ok: false,
+      repaired: false,
+      dropped_bytes: 0,
+      reason: SESSION_REPAIR_REASON.noGoodLines,
+    };
   }
 
   const safeEnd = Math.max(0, Math.min(lastCompleteEnd, buffer.length));
@@ -235,6 +240,7 @@ export function repairSessionFile(
   }
 
   const repairedBuffer = buffer.subarray(0, safeEnd);
+  options.beforeWrite?.();
 
   if (dryRun) {
     return {
@@ -243,6 +249,33 @@ export function repairSessionFile(
       repaired: true,
       dropped_bytes: dropped,
       reason: SESSION_REPAIR_REASON.ok,
+    };
+  }
+
+  // Best-effort identity recheck: refuse if the file changed since we read it.
+  try {
+    const afterStat = fs.statSync(resolvedPath);
+    if (
+      afterStat.dev !== beforeStat.dev ||
+      afterStat.ino !== beforeStat.ino ||
+      afterStat.size !== beforeStat.size ||
+      afterStat.mtimeMs !== beforeStat.mtimeMs
+    ) {
+      return {
+        ...base,
+        ok: false,
+        repaired: false,
+        dropped_bytes: 0,
+        reason: SESSION_REPAIR_REASON.concurrentWrite,
+      };
+    }
+  } catch {
+    return {
+      ...base,
+      ok: false,
+      repaired: false,
+      dropped_bytes: 0,
+      reason: SESSION_REPAIR_REASON.concurrentWrite,
     };
   }
 
@@ -264,6 +297,10 @@ export function repairSessionFile(
 /**
  * Resolve `<name>` strictly in both layouts and repair it. Unknown names are
  * refused (exit 1 semantics by ok=false, reason=unknown-session), no write.
+ *
+ * Acquires the store writer lock around the read-classify-write window so
+ * lock-honoring writers are excluded. A live holder is refused; stale locks
+ * are reclaimed by acquire semantics; recent malformed locks may also refuse.
  */
 export function repairSession(
   sessionsDir: string,
@@ -271,6 +308,7 @@ export function repairSession(
   options: RepairSessionOptions = {},
 ): SessionRepairResult {
   const layout = new SessionLayout(sessionsDir);
+  const dryRun = options.dryRun === true;
   const resolved = layout.resolve(requestedName);
   if (resolved === null) {
     const cleanName = boundReason(requestedName, 120);
@@ -281,12 +319,39 @@ export function repairSession(
       layout: "unknown",
       repaired: false,
       dropped_bytes: 0,
-      dry_run: options.dryRun === true,
+      dry_run: dryRun,
       reason: SESSION_REPAIR_REASON.unknownSession,
     };
   }
   const mode: SessionLayoutMode = resolved.legacy ? "flat" : "dirs";
-  return repairSessionFile(sessionsDir, resolved.name, resolved.sessionPath, mode, options);
+  const base: SessionRepairResult = {
+    ok: false,
+    name: resolved.name,
+    path: path.resolve(resolved.sessionPath),
+    layout: mode,
+    repaired: false,
+    dropped_bytes: 0,
+    dry_run: dryRun,
+  };
+
+  let release: (() => void) | null = null;
+  try {
+    release = layout.acquireWriterLock("sessions repair");
+  } catch (exc) {
+    if (exc instanceof SessionLayoutLockedError) {
+      return { ...base, reason: SESSION_REPAIR_REASON.liveLock };
+    }
+    return { ...base, reason: SESSION_REPAIR_REASON.readError };
+  }
+  try {
+    return repairSessionFile(sessionsDir, resolved.name, resolved.sessionPath, mode, options);
+  } finally {
+    try {
+      release?.();
+    } catch {
+      // best-effort release; repair result already determined
+    }
+  }
 }
 
 /** Sanitize a repair result for --json output: bounded strings, stable keys. */

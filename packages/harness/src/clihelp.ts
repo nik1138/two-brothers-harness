@@ -975,9 +975,11 @@ defineCommand({
     "--turns <n>` drops the last n operator turns from a session, and " +
     "`sessions repair <name>` repairs exactly one repairable corruption: a torn " +
     "trailing JSONL record (the last non-empty line fails to parse and every " +
-    "earlier line parses). Repair refuses interior corruption, multiple bad " +
-    "lines, ambiguity, read errors, unknown names, and live writer locks; " +
-    "`--dry-run` reports the planned repair without writing. " +
+    "earlier line parses). It acquires the store writer lock, re-checks file " +
+    "identity before rename, and refuses interior corruption, multiple bad " +
+    "lines, no good prefix, ambiguity, read errors, unknown names, concurrent " +
+    "write, and writer locks it cannot acquire; `--dry-run` reports the planned " +
+    "repair without writing. " +
     "`sessions undo <name>` previews/apply/discards a workspace-bound run's " +
     "captured file mutations through the session's linked workspace. " +
     "`sessions migrate` moves flat `<sessions-dir>/<name>.jsonl` files into the " +

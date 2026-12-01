@@ -786,10 +786,16 @@ session file atomically in the same directory (temp file + rename). It reports
 the dropped byte count and never renumbers `seq`.
 
 Safety and refusals (nothing written, exit 1): unknown session; interior
-corruption; multiple bad lines; any ambiguity/read error; or a live sessions
-store writer lock (a pid-alive lock, including EPERM). A stale or malformed
-writer lock may proceed. The command never touches runtime sidecars, metadata
-files, the layout marker, or other sessions.
+corruption; multiple bad lines; no good prefix to keep (`no-good-lines`);
+any ambiguity/read error; concurrent write detected by identity recheck; or a
+sessions store writer lock that cannot be acquired (live holder, or a recent
+malformed lock; stale locks are reclaimed by acquire semantics). The command
+acquires the store writer lock around the read-classify-write window and
+re-checks file identity (size/mtime/dev/ino) before rename. CLI `run`/`chat`
+writers bypass the advisory store lock, so this is exclusion with
+lock-honoring writers plus a best-effort identity recheck, not an OS-level
+CAS. The command never touches runtime sidecars, metadata files, the layout
+marker, or other sessions.
 
 Flags: `--dry-run` reports the planned repair and writes nothing; `--json`
 emits one object `{ok,name,path,layout,repaired,dropped_bytes,dry_run,reason?}`

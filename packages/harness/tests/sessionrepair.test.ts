@@ -205,6 +205,68 @@ test("empty and only-newline files are no-op", () => {
   }
 });
 
+test("single torn line with no good prefix is refused byte-identical", () => {
+  const root = tmpdir();
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const file = path.join(sessionsDir, "only-bad.jsonl");
+    writeText(file, '{"broken":');
+    const before = fs.readFileSync(file);
+
+    const result = repairSession(sessionsDir, "only-bad.jsonl", {});
+    assert.equal(result.ok, false);
+    assert.equal(result.repaired, false);
+    assert.equal(result.dropped_bytes, 0);
+    assert.equal(result.reason, "no-good-lines");
+    assert.deepEqual(fs.readFileSync(file), before);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("whitespace plus single torn line is refused byte-identical", () => {
+  const root = tmpdir();
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const file = path.join(sessionsDir, "ws-bad.jsonl");
+    writeText(file, "\n \n{\"broken\":\n");
+    const before = fs.readFileSync(file);
+
+    const result = repairSession(sessionsDir, "ws-bad.jsonl", {});
+    assert.equal(result.ok, false);
+    assert.equal(result.repaired, false);
+    assert.equal(result.dropped_bytes, 0);
+    assert.equal(result.reason, "no-good-lines");
+    assert.deepEqual(fs.readFileSync(file), before);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("dry-run of no-good-lines case is refused and writes nothing", async () => {
+  const root = tmpdir();
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const file = path.join(sessionsDir, "only-bad.jsonl");
+    writeText(file, '{"broken":');
+    const before = fs.readFileSync(file);
+
+    const io = cliIO();
+    const code = await main(
+      ["sessions", "repair", "only-bad", "--sessions-dir", sessionsDir, "--dry-run", "--json"],
+      io,
+    );
+    assert.equal(code, 1);
+    const payload = JSON.parse(io.out.join("\n"));
+    assert.equal(payload.ok, false);
+    assert.equal(payload.repaired, false);
+    assert.equal(payload.reason, "no-good-lines");
+    assert.deepEqual(fs.readFileSync(file), before);
+  } finally {
+    cleanup(root);
+  }
+});
+
 test("CRLF torn trailing is repaired", () => {
   const root = tmpdir();
   try {
@@ -303,7 +365,30 @@ test("stale writer lock may proceed", () => {
   }
 });
 
-test("malformed writer lock may proceed", () => {
+test("concurrent write during repair is refused and file left unchanged by repair", () => {
+  const root = tmpdir();
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const file = path.join(sessionsDir, "demo.jsonl");
+    const torn = `${GOOD_1}\n{"broken":`;
+    writeText(file, torn);
+    const concurrent = `${GOOD_1}\n${GOOD_2}\n{"seq":3,"broken":`;
+
+    const result = repairSession(sessionsDir, "demo.jsonl", {
+      beforeWrite: () => {
+        fs.writeFileSync(file, concurrent, "utf-8");
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.repaired, false);
+    assert.equal(result.reason, "concurrent-write");
+    assert.equal(fs.readFileSync(file, "utf-8"), concurrent);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test("recent malformed writer lock is refused (acquire semantics)", () => {
   const root = tmpdir();
   try {
     const sessionsDir = path.join(root, "sessions");
@@ -311,10 +396,13 @@ test("malformed writer lock may proceed", () => {
     writeText(file, `${GOOD_1}\n{"broken":`);
     fs.mkdirSync(sessionsDir, { recursive: true });
     fs.writeFileSync(path.join(sessionsDir, SESSION_LOCK_FILE), "not-json", "utf-8");
+    const before = fs.readFileSync(file);
 
     const result = repairSession(sessionsDir, "demo.jsonl", {});
-    assert.equal(result.ok, true);
-    assert.equal(result.repaired, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.repaired, false);
+    assert.equal(result.reason, "live-writer-lock");
+    assert.deepEqual(fs.readFileSync(file), before);
   } finally {
     cleanup(root);
   }
