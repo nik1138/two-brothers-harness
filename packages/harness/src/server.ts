@@ -5177,12 +5177,19 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   const sseResponses = new Set<http.ServerResponse>();
   const sseClients = new Set<http.ServerResponse>();
   const trackSseClient = (res: http.ServerResponse): void => {
-    sseClients.add(res);
-    state.metrics.set("sse_clients", sseClients.size);
-    res.on("close", () => {
+    let counted = false;
+    const decrement = (): void => {
+      if (!counted) return;
+      counted = false;
       sseClients.delete(res);
-      state.metrics.set("sse_clients", sseClients.size);
-    });
+      state.metrics.set("sse_clients", Math.max(0, sseClients.size));
+    };
+    counted = true;
+    sseClients.add(res);
+    state.metrics.set("sse_clients", Math.max(0, sseClients.size));
+    res.on("close", decrement);
+    res.on("error", decrement);
+    res.on("finish", decrement);
   };
 
   function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
