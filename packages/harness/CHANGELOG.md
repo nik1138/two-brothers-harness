@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Explicit work mode without a workspace warns:** when requested/effective
+  mode is `work` and no workspace is bound, the harness adds one stable
+  `result.warnings` entry (`WORK_MODE_NO_WORKSPACE_WARNING`) stating the junior
+  has no workspace tools and file changes/commands are unavailable. The warning
+  is not emitted for `auto` (which has its own downgrade warning), `consult`,
+  or a bound workspace; CLI/serve/TUI surfaces carry it through their existing
+  warning paths.
+
 - **`doctor` reports the sessions-store writer lock:** `two-brothers doctor`
   now includes a read-only `writer-lock` check (deterministic order, after
   `sessions-dir`) for `<sessions-dir>/.writer.json`. An absent lock passes; a

@@ -628,41 +628,29 @@ test("chat: a TTY REPL turn streams live per turn and keeps the footer once", as
 });
 
 // ---------------------------------------------------------------------------
-// work mode without a tool belt warns honestly (stderr only)
+// explicit work mode without a workspace warns honestly (stderr only)
 // ---------------------------------------------------------------------------
 
-const WORK_WARNING_ROW = /^\[warn\] work mode has no tools bound/;
+const WORK_NO_WORKSPACE_WARNING =
+  "work mode requested without a workspace: the junior has no workspace tools, so file changes and commands are unavailable; bind --workspace or use consult";
+const WORK_WARNING_ROW = /^\[warn\] work mode requested without a workspace:/;
 
-const fakeTool = {
-  name: "echo",
-  description: "Echo the arguments.",
-  parameters: { type: "object", properties: {}, additionalProperties: false },
-  execute: () => "ok",
-};
-
-test("run: work mode with no tool belt emits exactly one stderr warning", async () => {
+test("run: explicit work mode with no workspace emits exactly one stderr warning", async () => {
   const io = makeIO();
   const code = await main([...MOCK_RUN_ARGS, "--mode", "work"], io);
   assert.equal(code, 0, io.err.join("\n"));
 
   const warnings = io.err.filter((line) => WORK_WARNING_ROW.test(line));
   assert.equal(warnings.length, 1, io.err.join("\n"));
-  const warning = warnings[0] as string;
-  assert.match(warning, /not workspace-bound/);
-  assert.match(warning, /has no shared\/junior tools and cannot read or write files/);
-  assert.match(warning, /deliverable it claims may not exist/);
-  assert.match(warning, /bind a shared or junior tool/);
-  assert.match(warning, /MCP server with role shared\/junior/);
-  assert.match(warning, /`serve`\/TUI/);
+  assert.equal(warnings[0], `[warn] ${WORK_NO_WORKSPACE_WARNING}`);
 
   // stdout is untouched: the warning is a diagnostic, never a transcript block
   const stdout = io.out.join("\n");
-  assert.doesNotMatch(stdout, /work mode has no tools bound/);
+  assert.doesNotMatch(stdout, /work mode requested without a workspace/);
   assert.ok(io.out.some((line) => line.includes("[senior -> user] decision")));
 });
 
-test("run: the work-mode warning fires unless the junior has a shared/junior tool", async () => {
-  // No tool belt but not work mode: no warning at all.
+test("run: work-no-workspace warning fires only for explicit work without workspace", async () => {
   for (const mode of ["consult", "auto"]) {
     const io = makeIO();
     assert.equal(await main([...MOCK_RUN_ARGS, "--mode", mode], io), 0, io.err.join("\n"));
@@ -673,29 +661,13 @@ test("run: the work-mode warning fires unless the junior has a shared/junior too
     );
   }
 
-  // The predicate is the single source of truth: only the junior's belt
-  // (shared + junior) suppresses it; a senior-only MCP/plugin tool does not.
-  assert.equal(workModeWithoutToolsWarning("work", { junior: [fakeTool] }), null);
-  assert.equal(workModeWithoutToolsWarning("work", { shared: [fakeTool] }), null);
-  assert.equal(
-    workModeWithoutToolsWarning("work", { shared: [fakeTool], junior: [fakeTool] }),
-    null,
-  );
-  assert.equal(workModeWithoutToolsWarning("consult", {}), null);
-
-  const seniorOnly = workModeWithoutToolsWarning("work", { senior: [fakeTool] });
-  assert.ok(seniorOnly !== null, "a senior-only tool leaves the junior belt empty");
-  assert.match(seniorOnly, /work mode has no tools bound/);
-  assert.match(seniorOnly, /has no shared\/junior tools/);
-
-  const missing = workModeWithoutToolsWarning("work", { junior: [] });
-  assert.ok(missing !== null, "empty scope lists are still an empty belt");
-  assert.match(missing, /work mode has no tools bound/);
-  assert.ok(workModeWithoutToolsWarning("work", {}) !== null);
-  assert.ok(workModeWithoutToolsWarning("work", { shared: [], senior: [], junior: [] }) !== null);
+  assert.equal(workModeWithoutToolsWarning("work", false), WORK_NO_WORKSPACE_WARNING);
+  assert.equal(workModeWithoutToolsWarning("work", true), null);
+  assert.equal(workModeWithoutToolsWarning("consult", false), null);
+  assert.equal(workModeWithoutToolsWarning("auto", false), null);
 });
 
-test("run: a bound MCP tool suppresses the work-mode warning", async (t) => {
+test("run: work-no-workspace warning still fires when an MCP tool is bound", async (t) => {
   const serverPath = fileURLToPath(new URL("./fixtures/mcp-demo-server.mjs", import.meta.url));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tb-cli-work-tools-"));
   let code: number | null = null;
@@ -717,21 +689,15 @@ test("run: a bound MCP tool suppresses the work-mode warning", async (t) => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   if (io.err.some((line) => line.startsWith("[warn] MCP server 'demo'"))) {
-    // spawning unavailable in this environment: with no loaded tool the honest
-    // warning must fire instead; a CI host with process spawning asserts absence.
-    t.diagnostic("MCP stdio spawn unavailable; skipping the suppression assertion");
-    assert.ok(
-      io.err.some((line) => WORK_WARNING_ROW.test(line)),
-      "an unloadable server leaves an empty belt, which must warn",
-    );
-    return;
+    t.diagnostic("MCP stdio spawn unavailable; warning still expected on empty belt");
   }
   assert.equal(code, 0, io.err.join("\n"));
-  assert.deepEqual(io.err.filter((line) => WORK_WARNING_ROW.test(line)), []);
+  const warnings = io.err.filter((line) => WORK_WARNING_ROW.test(line));
+  assert.equal(warnings.length, 1, io.err.join("\n"));
   assert.ok(io.out.some((line) => line.includes("[senior -> user] decision")));
 });
 
-test("run: the work-mode warning is stderr-only in machine output modes", async () => {
+test("run: the work-no-workspace warning is stderr-only in machine output modes", async () => {
   const work = makeIO();
   assert.equal(await main([...MOCK_RUN_ARGS, "--mode", "work", "--json"], work), 0);
   assert.equal(work.out.length, 1, "one machine object on stdout");
@@ -743,10 +709,16 @@ test("run: the work-mode warning is stderr-only in machine output modes", async 
     ["cost", "decision", "errors", "events", "rounds", "task", "usage", "usage_by_role"],
     "the machine object shape is unchanged apart from the additive split",
   );
-  assert.ok(work.err.some((line) => WORK_WARNING_ROW.test(line)), "the warning still reaches stderr");
-  assert.doesNotMatch(work.out[0], /work mode has no tools bound/, "stdout carries no warning text");
+  assert.ok(
+    work.err.some((line) => WORK_WARNING_ROW.test(line)),
+    "the warning still reaches stderr",
+  );
+  assert.doesNotMatch(
+    work.out[0],
+    /work mode requested without a workspace/,
+    "stdout carries no warning text",
+  );
 
-  // A consult machine run is byte-identical to before: no warning, one object.
   const consult = makeIO();
   assert.equal(await main([...MOCK_RUN_ARGS, "--json"], consult), 0);
   assert.deepEqual(consult.err, [], "clean machine runs keep stderr silent");

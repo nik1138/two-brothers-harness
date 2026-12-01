@@ -693,6 +693,14 @@ export const ROUTING_WORK_AVAILABLE =
 export const ROUTING_WORK_UNAVAILABLE =
   "Work mode is NOT available in this run (no workspace is bound); choosing work falls back to consult.";
 
+/**
+ * Emitted once per run when explicit `work` mode is requested but no workspace
+ * is bound: the junior has no workspace tools, so file changes and commands are
+ * unavailable. Auto mode has its own downgrade warning; consult never needs it.
+ */
+export const WORK_MODE_NO_WORKSPACE_WARNING =
+  "work mode requested without a workspace: the junior has no workspace tools, so file changes and commands are unavailable; bind --workspace or use consult";
+
 /** The routing directive's closing instruction (after the availability line). */
 const ROUTING_REASON_INSTRUCTION = " Give a one-sentence reason.";
 
@@ -1936,6 +1944,8 @@ export class TwoBrothersHarness {
   private steeringWarnings: string[] = [];
   /** Fail-soft auto-routing degradation/downgrade warnings (folded into `result.warnings`). */
   private routeWarnings: string[] = [];
+  /** Fail-soft run-configuration warnings (folded into `result.warnings`). */
+  private configWarnings: string[] = [];
   /**
    * Per-call seam for the review node: true when the MOST RECENT
    * {@link structuredReply} fell back to the tolerant pipeline (strict parse and
@@ -5577,6 +5587,10 @@ export class TwoBrothersHarness {
     this.steeringFailed = false;
     this.steeringCount = 0;
     this.routeWarnings = [];
+    this.configWarnings = [];
+    if (this.cfg.mode === "work" && this.options.workspace === undefined) {
+      this.configWarnings.push(WORK_MODE_NO_WORKSPACE_WARNING);
+    }
     const ctx = context ?? new SharedContext();
     const release = await acquireSession(ctx);
     const sessionId = this.sessionId(ctx);
@@ -5679,6 +5693,7 @@ export class TwoBrothersHarness {
           ...this.compactionWarnings,
           ...this.steeringWarnings,
           ...this.routeWarnings,
+          ...this.configWarnings,
           ...this.spillWarnings,
           ...this.subagentWarnings,
           ...this.instructionWarnings,
@@ -5723,6 +5738,7 @@ export class TwoBrothersHarness {
             ...this.compactionWarnings,
             ...this.steeringWarnings,
             ...this.routeWarnings,
+            ...this.configWarnings,
             ...this.spillWarnings,
             ...this.subagentWarnings,
             ...this.instructionWarnings,

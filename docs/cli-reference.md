@@ -1866,14 +1866,15 @@ revision-budget exhaustion throws and has no returned JSON/stream result;
 operator cancellation can return the field but does not emit a terminal stream
 `result`.
 
-A CLI `work` run binds no workspace, so it binds no tools — the junior cannot
-read, edit or run a command, and a `deliverable` cannot be verified against
-real files. `run` states that instead of silently producing an unverifiable
-deliverable: one `[warn] work mode has no tools bound: ...` line goes to stderr
-before the run starts (a `chat` turn in `work` mode warns the same way). stdout,
-the exit code and `--json` output are byte-identical to a run without the
-warning. Use `serve` (workspace-bound web runs) or `consult` mode when the
-junior must touch the workspace.
+Explicit `work` mode without a workspace is tool-less: the junior has no
+workspace tools, so file changes and commands are unavailable. The harness
+records one stable warning in `result.warnings` —
+`work mode requested without a workspace: the junior has no workspace tools, so file changes and commands are unavailable; bind --workspace or use consult`
+— and the CLI prints it as one `[warn]` line on stderr. stdout, the exit code
+and `--json` output keep their shape; the warning is not added for `auto`
+(which has its own downgrade warning), `consult`, or when a workspace is bound.
+Use `serve`/TUI with a workspace, or `consult` mode when the junior must not
+touch the workspace.
 
 ## Executable work acceptance (TS package)
 
