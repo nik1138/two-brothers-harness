@@ -1098,9 +1098,16 @@ export interface ServerOptions {
   spillRetentionDays?: number;
   /**
    * Opt-in structured serve log: append one bounded JSON object per line for
-   * operator diagnosis. Default off; no behavior change without it.
+   * operator diagnosis. Default off; no behavior change without it. A log file
+   * at or above `SERVE_LOG_ROTATE_BYTES` (10 MiB) is rotated to `<path>.1` on
+   * startup; rotation failure is fail-soft (stderr warning, append to original).
    */
   logFile?: string;
+  /**
+   * Test seam: override the startup rotation threshold for `logFile`.
+   * Not a public CLI flag.
+   */
+  logRotateBytes?: number;
   /**
    * Test/integration hook: the shared models.dev catalog. One instance serves
    * `/api/model-efforts` and the two read-only browse routes, so the ~6 MB
@@ -1297,6 +1304,7 @@ function normalizeServerAcceptanceOptions(
 }
 
 const SERVE_LOG_LINE_LIMIT = 4096;
+export const SERVE_LOG_ROTATE_BYTES = 10 * 1024 * 1024;
 
 function clipServeLogString(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
@@ -1328,20 +1336,41 @@ function serializeServeLogLine(event: Record<string, unknown>): string {
   return line.length <= SERVE_LOG_LINE_LIMIT ? line : line.slice(0, SERVE_LOG_LINE_LIMIT);
 }
 
+export interface ServeLogWriterOptions {
+  rotateBytes?: number;
+}
+
 class ServeLogWriter {
   private readonly filePath: string;
   private failed = false;
 
-  constructor(filePath: string) {
+  constructor(filePath: string, options: ServeLogWriterOptions = {}) {
+    const rotateBytes = options.rotateBytes ?? SERVE_LOG_ROTATE_BYTES;
     const resolved = path.resolve(filePath);
     const st = fs.statSync(resolved, { throwIfNoEntry: false });
     if (st?.isDirectory()) {
       throw new Error(`serve log path is a directory: ${filePath}`);
     }
+    if (st?.isFile() && st.size >= rotateBytes) {
+      this.rotate(resolved);
+    }
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
     const fd = fs.openSync(resolved, "a");
     fs.closeSync(fd);
     this.filePath = resolved;
+  }
+
+  private rotate(resolved: string): void {
+    const rotated = `${resolved}.1`;
+    try {
+      fs.rmSync(rotated, { force: true });
+      fs.renameSync(resolved, rotated);
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : String(exc);
+      console.warn(
+        `[two-brothers] serve log rotation failed, appending to original: ${message}`,
+      );
+    }
   }
 
   write(event: Record<string, unknown>): void {
@@ -1377,7 +1406,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : path.join(process.cwd(), "sessions");
-  const serveLog = options.logFile ? new ServeLogWriter(options.logFile) : null;
+  const serveLog = options.logFile
+    ? new ServeLogWriter(options.logFile, { rotateBytes: options.logRotateBytes })
+    : null;
   const serveLogStartedAt = Date.now();
   let serveStopLogged = false;
   const logServerStop = (reason: string): void => {
