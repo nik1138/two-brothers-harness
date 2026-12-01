@@ -1380,13 +1380,16 @@ test("/keys edit captures a chord, refuses fixed/other-global conflicts, and sav
     );
     assert.ok(lastFrameText(output).includes("press keys…"), "capture stays active for another try");
     assert.equal(fs.readFileSync(keysFile, "utf8"), before, "nothing on disk changed");
-    // A chord another global chord still holds is refused the same way.
+    // A chord another rebindable chord still holds is refused the same way.
     input.key("o", { ctrl: true });
+    const norm = (t: string) => t.replace(/\s+/g, " ");
     assert.ok(
       await waitFor(
-        () => lastFrameText(output).includes("another global chord") && lastFrameText(output).includes('"stash"'),
+        () =>
+          norm(lastFrameText(output)).includes("another rebindable") &&
+          lastFrameText(output).includes('"stash"'),
       ),
-      "the other global chord is named as rebindable",
+      "the other rebindable chord is named",
     );
     // Escape cancels only the capture, then closes the dialog.
     input.key("escape");
@@ -1396,15 +1399,15 @@ test("/keys edit captures a chord, refuses fixed/other-global conflicts, and sav
     input.key("escape");
     assert.ok(await waitFor(() => !lastFrameText(output).includes("KEY BINDINGS")));
 
-    // The trailing reset row returns all three chords to their defaults and
+    // The trailing reset row returns all rebindable chords to their defaults and
     // writes the documented empty binding set.
     input.type("/keys edit");
     input.enter();
     assert.ok(await waitFor(() => lastFrameText(output).includes("KEY BINDINGS")));
-    for (let step = 0; step < 3; step += 1) input.key("down");
+    for (let step = 0; step < 6; step += 1) input.key("down");
     input.enter();
     assert.ok(
-      await waitFor(() => lastFrameText(output).includes("reset to their defaults")),
+      await waitFor(() => lastFrameText(output).includes("rebindable chords reset to their defaults")),
       "the reset is confirmed in the dialog",
     );
     const reset = JSON.parse(fs.readFileSync(keysFile, "utf8")) as {
@@ -1513,7 +1516,7 @@ test("/keys edit refuses an invalid existing keys file until /keys reload sees i
     assert.ok(
       await waitFor(() =>
         flat(lastFrameText(output)).includes(
-          `keys reload failed: ${keysFile}: "nope": unknown TUI command id — keeping the current chords`,
+          `keys reload failed: ${keysFile}: unknown or non-rebindable command id "nope" — keeping the current chords`,
         ),
       ),
       "the failed reload names the validation error",
@@ -1525,7 +1528,7 @@ test("/keys edit refuses an invalid existing keys file until /keys reload sees i
         flat(lastFrameText(output)).includes(
           flat(
             `keys: cannot edit — ${keysFile} is invalid ` +
-              `(${keysFile}: "nope": unknown TUI command id); ` +
+              `(${keysFile}: unknown or non-rebindable command id "nope"); ` +
               "fix or remove it, then /keys reload",
           ),
         ),
@@ -1555,14 +1558,14 @@ test("/keys edit refuses an invalid existing keys file until /keys reload sees i
 
     // Breaking the file again and reloading re-arms the guard, so the refusal
     // tracks the live load state, not just the startup one.
-    const wrongVersion = `${JSON.stringify({ version: 2, bindings: {} })}\n`;
+    const wrongVersion = `${JSON.stringify({ version: 3, bindings: {} })}\n`;
     fs.writeFileSync(keysFile, wrongVersion, "utf8");
     input.type("/keys reload");
     input.enter();
     assert.ok(
       await waitFor(() =>
         flat(lastFrameText(output)).includes(
-          `keys reload failed: ${keysFile}: unsupported version (expected 1) — keeping the current chords`,
+          `keys reload failed: ${keysFile}: unsupported version (expected 1 or 2) — keeping the current chords`,
         ),
       ),
     );
@@ -1573,7 +1576,7 @@ test("/keys edit refuses an invalid existing keys file until /keys reload sees i
         flat(lastFrameText(output)).includes(
           flat(
             `keys: cannot edit — ${keysFile} is invalid ` +
-              `(${keysFile}: unsupported version (expected 1)); fix or remove it, then /keys reload`,
+              `(${keysFile}: unsupported version (expected 1 or 2)); fix or remove it, then /keys reload`,
           ),
         ),
       ),
@@ -1591,6 +1594,83 @@ test("/keys edit refuses an invalid existing keys file until /keys reload sees i
     } catch {
       // the app already exited (or its fake streams are gone)
     }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("/keys show reports a v2 transcript override and /keys reload applies it", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-keys-v2-"));
+  const keysFile = path.join(root, "keys.json");
+  const source: TuiKeysSource = { path: keysFile, origin: "flag" };
+  fs.writeFileSync(
+    keysFile,
+    JSON.stringify(
+      {
+        version: 2,
+        bindings: { palette: ["ctrl+l"] },
+        transcript: { "tool-expand": ["f6"] },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+  const initial = loadTuiKeyCommands(source);
+  assert.equal(initial.state, "loaded");
+  assert.equal(initial.version, 2);
+  const { app, input, output } = startApp({
+    commands: initial.commands,
+    keysSource: source,
+    keysState: initial.state,
+    keysDiagnostics: initial.diagnostics,
+    keysVersion: initial.version,
+  });
+  try {
+    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+    input.type("/keys show");
+    input.enter();
+    const norm = (s: string) => s.replace(/\s+/g, " ");
+    assert.ok(
+      await waitFor(() => {
+        const t = norm(textOf(output));
+        return t.includes("transcript keys:") && t.includes("tool-expand F6") && t.includes("copy Ctrl+X") && t.includes("panel Ctrl+B");
+      }),
+      "transcript overrides are reported",
+    );
+    assert.ok(norm(textOf(output)).includes("(flag, v2)"), "schema version is reported");
+
+    fs.writeFileSync(
+      keysFile,
+      JSON.stringify(
+        {
+          version: 2,
+          bindings: { palette: ["ctrl+l"] },
+          transcript: { "tool-expand": ["f6"], copy: ["f7"] },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+    input.type("/keys reload");
+    input.enter();
+    assert.ok(
+      await waitFor(() => {
+        const t = norm(textOf(output));
+        return (
+          t.includes("keys reloaded:") &&
+          t.includes("palette Ctrl+L") &&
+          t.includes("transcript") &&
+          t.includes("tool-expand F6") &&
+          t.includes("copy F7") &&
+          t.includes("panel Ctrl+B")
+        );
+      }),
+      "reload applies transcript overrides",
+    );
+    assert.equal(await quit(input, app), 0);
+  } finally {
+    try { await quit(input, app); } catch { /* already exited */ }
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

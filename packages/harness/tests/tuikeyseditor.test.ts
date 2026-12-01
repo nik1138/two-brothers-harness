@@ -169,7 +169,7 @@ test("capture: a key the file grammar cannot express reports why", () => {
 // --------------------------------------------------------------------------- //
 
 test("bind: a free chord applies and returns the fresh command table", () => {
-  const applied = bindTuiCommandChord({}, "palette", chord("l", { ctrl: true }));
+  const applied = bindTuiCommandChord({}, {}, "palette", chord("l", { ctrl: true }));
   assert.equal(applied.ok, true);
   if (applied.ok) {
     assert.equal(commandKeys(applied.commands, "palette"), "Ctrl+L");
@@ -184,14 +184,13 @@ test("bind: a chord bound to a fixed native key is refused, honestly", () => {
   // approval panel's deny key.
   const cases: Array<[KeyChord, string]> = [
     [chord("f", { ctrl: true }), "find"],
-    [chord("t", { ctrl: true }), "tool-expand"],
     [chord("y", { ctrl: true }), "agents"],
     [chord("j", { ctrl: true }), "newline"],
     [chord("n", { ctrl: true }), "steer"],
     [chord("e", { ctrl: true }), "approval-preview"],
   ];
   for (const [candidate, id] of cases) {
-    const applied = bindTuiCommandChord({}, "palette", candidate);
+    const applied = bindTuiCommandChord({}, {}, "palette", candidate);
     assert.equal(applied.ok, false, formatTuiChordSpec(candidate));
     if (!applied.ok) {
       assert.match(
@@ -204,19 +203,19 @@ test("bind: a chord bound to a fixed native key is refused, honestly", () => {
 
 test("bind: a chord held by another global chord is refused", () => {
   // Stash keeps its default Ctrl+O, so palette can never take it silently.
-  const applied = bindTuiCommandChord({}, "palette", chord("o", { ctrl: true }));
+  const applied = bindTuiCommandChord({}, {}, "palette", chord("o", { ctrl: true }));
   assert.equal(applied.ok, false);
   if (!applied.ok) {
     assert.match(
       applied.diagnostics.join("; "),
-      /already bound to another global chord \("stash"\) — change or reset that one first/,
+      /already bound to another rebindable chord \("stash"\) — change or reset that one first/,
     );
   }
   // Moving stash away first frees the chord for palette (same validated set).
-  const moved = bindTuiCommandChord({}, "stash", chord("u", { ctrl: true }));
+  const moved = bindTuiCommandChord({}, {}, "stash", chord("u", { ctrl: true }));
   assert.equal(moved.ok, true);
   if (moved.ok) {
-    const second = bindTuiCommandChord(moved.bindings, "palette", chord("o", { ctrl: true }));
+    const second = bindTuiCommandChord(moved.bindings, moved.transcript, "palette", chord("o", { ctrl: true }));
     assert.equal(second.ok, true);
   }
 });
@@ -229,17 +228,17 @@ test("bind: reserved, structural and typing keys are refused by the same rules",
     [chord("p"), /would swallow typing; add ctrl, shift or alt/],
   ];
   for (const [candidate, expected] of cases) {
-    const applied = bindTuiCommandChord({}, "help", candidate);
+    const applied = bindTuiCommandChord({}, {}, "help", candidate);
     assert.equal(applied.ok, false, formatTuiChordSpec(candidate));
     if (!applied.ok) assert.match(applied.diagnostics.join("; "), expected);
   }
 });
 
 test("bind: one command cannot take the chord another override already owns", () => {
-  const first = bindTuiCommandChord({}, "palette", chord("f2"));
+  const first = bindTuiCommandChord({}, {}, "palette", chord("f2"));
   assert.equal(first.ok, true);
   if (!first.ok) return;
-  const second = bindTuiCommandChord(first.bindings, "help", chord("f2"));
+  const second = bindTuiCommandChord(first.bindings, first.transcript, "help", chord("f2"));
   assert.equal(second.ok, false);
   if (!second.ok) assert.match(second.diagnostics.join("; "), /already used by "palette"/);
 });
@@ -256,12 +255,13 @@ test("reset: all three return to the registry defaults", () => {
 });
 
 test("bindings from commands: defaults are omitted, overrides (with every chord) are kept", () => {
-  assert.deepEqual(tuiKeyBindingsFromCommands(TUI_COMMANDS), {});
-  const applied = bindTuiCommandChord({}, "palette", chord("l", { ctrl: true }));
+  assert.deepEqual(tuiKeyBindingsFromCommands(TUI_COMMANDS), { bindings: {}, transcript: {} });
+  const applied = bindTuiCommandChord({}, {}, "palette", chord("l", { ctrl: true }));
   assert.equal(applied.ok, true);
   if (!applied.ok) return;
   assert.deepEqual(tuiKeyBindingsFromCommands(applied.commands), {
-    palette: [chord("l", { ctrl: true })],
+    bindings: { palette: [chord("l", { ctrl: true })] },
+    transcript: {},
   });
   // A hand-written multi-chord entry survives the derivation unchanged.
   const multi = {
@@ -269,7 +269,7 @@ test("bindings from commands: defaults are omitted, overrides (with every chord)
   } satisfies Record<string, KeyChord[]>;
   const resolved = resolveTuiCommands(multi);
   assert.deepEqual(resolved.diagnostics, []);
-  assert.deepEqual(tuiKeyBindingsFromCommands(resolved.commands), multi);
+  assert.deepEqual(tuiKeyBindingsFromCommands(resolved.commands), { bindings: multi, transcript: {} });
 });
 
 // --------------------------------------------------------------------------- //
@@ -297,10 +297,10 @@ test("save: creates the file (and its directory) and the loader reads it back", 
   const root = mkdtempSync(path.join(tmpdir(), "tui-keys-editor-"));
   try {
     const file = path.join(root, "nested", "keys.json");
-    const applied = bindTuiCommandChord({}, "palette", chord("l", { ctrl: true }));
+    const applied = bindTuiCommandChord({}, {}, "palette", chord("l", { ctrl: true }));
     assert.equal(applied.ok, true);
     if (!applied.ok) return;
-    const saved = saveTuiKeysBindings(file, applied.bindings);
+    const saved = saveTuiKeysBindings(file, applied.bindings, applied.transcript);
     assert.deepEqual(saved, { ok: true });
     assert.equal(existsSync(file), true);
     const raw = JSON.parse(readFileSync(file, "utf8")) as { version: number; bindings: unknown };
@@ -380,7 +380,7 @@ test(
       chmodSync(file, 0o644);
       assert.equal(statSync(file).mode & 0o777, 0o644);
 
-      const applied = bindTuiCommandChord({}, "help", chord("f2"));
+      const applied = bindTuiCommandChord({}, {}, "help", chord("f2"));
       assert.equal(applied.ok, true);
       if (!applied.ok) return;
       assert.deepEqual(saveTuiKeysBindings(file, applied.bindings), { ok: true });
@@ -406,7 +406,7 @@ test("watch: an editor save is picked up through the same validated reload path"
   const file = path.join(root, "keys.json");
   const source: TuiKeysSource = { path: file, origin: "env" };
   try {
-    const initial = bindTuiCommandChord({}, "palette", chord("l", { ctrl: true }));
+    const initial = bindTuiCommandChord({}, {}, "palette", chord("l", { ctrl: true }));
     assert.equal(initial.ok, true);
     if (!initial.ok) return;
     assert.deepEqual(saveTuiKeysBindings(file, initial.bindings), { ok: true });
@@ -424,7 +424,7 @@ test("watch: an editor save is picked up through the same validated reload path"
     assert.notEqual(watcher, null);
     try {
       await waitForWatchBaseline(20);
-      const next = bindTuiCommandChord(initial.bindings, "help", chord("f2"));
+      const next = bindTuiCommandChord(initial.bindings, initial.transcript, "help", chord("f2"));
       assert.equal(next.ok, true);
       if (!next.ok) return;
       assert.deepEqual(saveTuiKeysBindings(file, next.bindings), { ok: true });
@@ -445,18 +445,18 @@ test("watch: an editor save is picked up through the same validated reload path"
 // dialog state machine
 // --------------------------------------------------------------------------- //
 
-test("editor: rows list the three global chords plus the reset action", () => {
+test("editor: rows list the rebindable chords plus the reset action", () => {
   const rows = keysEditorRows();
   assert.equal(rows.length, keysEditorRowCount());
   assert.deepEqual(
     rows.map((row) => (row.kind === "command" ? row.id : "reset")),
-    ["palette", "help", "stash", "reset"],
+    ["palette", "help", "stash", "tool-expand", "copy", "panel", "reset"],
   );
   assert.equal(rows.at(-1)?.kind, "reset");
   for (const row of rows) {
     if (row.kind === "command") assert.ok(row.title.length > 0);
   }
-  assert.match(KEYS_EDITOR_RESET_LABEL, /Reset all three/);
+  assert.match(KEYS_EDITOR_RESET_LABEL, /Reset all/);
 });
 
 test("editor: Up/Down wrap, Enter opens a slot's capture, Escape closes", () => {
@@ -553,18 +553,21 @@ test("editor: a refused chord re-enters capture with the app's message; a save r
 test("view: renders the slots, the captured file and the footer width-safely", () => {
   const view = keysEditorView(createKeysEditorState(), editorData(), {
     width: 72,
-    height: 16,
+    height: 20,
   });
   const text = stripAnsi(view.lines.join("\n"));
   assert.match(text, /KEY BINDINGS/);
   assert.match(text, /Command palette\s+Ctrl\+P/);
   assert.match(text, /Keyboard help\s+\? \/ F1/);
   assert.match(text, /Stash or restore draft\s+Ctrl\+O/);
-  assert.match(text, /Reset all three to defaults/);
+  assert.match(text, /Expand tool result\s+Ctrl\+T/);
+  assert.match(text, /Copy last reply\s+Ctrl\+X/);
+  assert.match(text, /Status panel\s+Ctrl\+B/);
+  assert.match(text, /Reset all to defaults/);
   assert.match(text, /file: .*tui-keys\.json \(env\)/);
   assert.match(text, /state: loaded/);
   assert.match(text, /Up \/ Down move · Enter change · Esc close/);
-  assert.equal(view.lines.length, 16);
+  assert.equal(view.lines.length, 20);
   assertWidthSafe(view.lines, 72);
 });
 

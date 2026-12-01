@@ -256,6 +256,7 @@ import {
   boundTuiKeysNotice,
   describeTuiKeys,
   globalKeySummary,
+  transcriptKeySummary,
   loadTuiKeyCommands,
   reloadTuiCommands,
   resetAllTuiCommandChords,
@@ -536,6 +537,8 @@ export interface TuiAppOptions {
   keysState?: TuiKeysLoadState;
   /** Diagnostics from the startup load (reported by `/keys show`). */
   keysDiagnostics?: readonly string[];
+  /** Parsed keys-file schema version on a successful load, else `null`. */
+  keysVersion?: 1 | 2 | null;
   /**
    * `tui --keys-watch` / `TWO_BROTHERS_TUI_KEYS_WATCH=1`: poll the captured
    * keys file and apply valid edits automatically (fail-soft, last-good table;
@@ -1805,6 +1808,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   let keysState: TuiKeysLoadState | "none" =
     options.keysState ?? (keysSource === null ? "none" : "loaded");
   let keysDiagnostics: readonly string[] = options.keysDiagnostics ?? [];
+  let keysVersion: 1 | 2 | null = options.keysVersion ?? null;
   // The opt-in file watcher: `off` unless `--keys-watch`/the pinned env asked
   // for it; there is nothing to watch when an embedding injected commands
   // directly (honest `unavailable`). `/keys show` reports this state.
@@ -4973,6 +4977,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   const applyKeysLoadResult = (result: TuiKeysLoadResult, via: "manual" | "watch"): void => {
     keysState = result.state;
     keysDiagnostics = result.diagnostics;
+    if (result.state === "loaded") {
+      keysVersion = result.version;
+    }
     const sourceText =
       keysSource === null ? "" : `${keysSource.path} (${keysSource.origin})`;
     if (result.state === "loaded") {
@@ -4981,7 +4988,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       model = addNotice(
         model,
         "info",
-        boundTuiKeysNotice(`${label}: ${globalKeySummary(commands)} — ${sourceText}`),
+        boundTuiKeysNotice(
+          `${label}: ${globalKeySummary(commands)} · transcript ${transcriptKeySummary(commands)} — ${sourceText}`,
+        ),
       );
       return;
     }
@@ -5085,10 +5094,11 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   const commitKeysEditorBindings = (
     editor: Extract<Overlay, { kind: "keyseditor" }>,
     bindings: TuiKeysBindings,
+    transcript: TuiKeysBindings,
     notice: string,
     captureCommand: RebindableTuiCommandId | null,
   ): void => {
-    const saved = saveTuiKeysBindings(editor.data.source.path, bindings);
+    const saved = saveTuiKeysBindings(editor.data.source.path, bindings, transcript);
     if (!saved.ok) {
       overlay = {
         ...editor,
@@ -5111,6 +5121,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     commands = loaded.commands;
     keysState = loaded.state;
     keysDiagnostics = [];
+    keysVersion = loaded.version;
     overlay = {
       kind: "keyseditor",
       data: { source: editor.data.source, commands, state: loaded.state },
@@ -5123,10 +5134,10 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   };
 
   /**
-   * `/keys` (show), `/keys reload` and `/keys edit`: report the three effective
-   * global chords plus the captured keys-file source and watch state; re-read
-   * that source and swap the active table in place; or open the chord editor.
-   * Reload failure/absence keeps the last good table.
+   * `/keys` (show), `/keys reload` and `/keys edit`: report the effective global
+   * and transcript chords plus the captured keys-file source, schema version and
+   * watch state; re-read that source and swap the active table in place; or open
+   * the chord editor. Reload failure/absence keeps the last good table.
    */
   const dispatchKeys = (args: string): void => {
     const sub = args.trim().toLowerCase();
@@ -5135,6 +5146,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         source: keysSource,
         state: keysState,
         diagnostics: keysDiagnostics,
+        version: keysVersion,
         watch: keysWatchState,
       });
       for (const line of lines) model = addNotice(model, "info", line);
@@ -5716,8 +5728,10 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       }
       overlay = { ...editor, state: result.state };
       if (result.action.type === "accept") {
+        const current = tuiKeyBindingsFromCommands(commands);
         const applied = bindTuiCommandChord(
-          tuiKeyBindingsFromCommands(commands),
+          current.bindings,
+          current.transcript,
           result.action.command,
           result.action.chord,
         );
@@ -5736,6 +5750,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         commitKeysEditorBindings(
           editor,
           applied.bindings,
+          applied.transcript,
           `${result.action.command} is now ${formatChord(result.action.chord)}`,
           result.action.command,
         );
@@ -5754,7 +5769,8 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         commitKeysEditorBindings(
           editor,
           applied.bindings,
-          "all three global chords reset to their defaults",
+          applied.transcript,
+          "all rebindable chords reset to their defaults",
           null,
         );
         return;

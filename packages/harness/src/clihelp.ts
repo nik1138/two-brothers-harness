@@ -348,10 +348,10 @@ export const FLAGS: Record<string, FlagHelp> = {
     name: "keys-file",
     value: "<path>",
     description:
-      "JSON file with TUI key overrides for the palette, keyboard help and draft " +
-      "stash commands (default ~/.two-brothers/tui-keys.json; env " +
-      "TWO_BROTHERS_TUI_KEYS_FILE; missing file = defaults; invalid file prints one " +
-      "diagnostic and keeps the defaults; tui only)",
+      "JSON file with TUI key overrides (palette, help, draft stash, tool expand, " +
+      "copy, panel; v1 globals or v2 globals+transcript; default " +
+      "~/.two-brothers/tui-keys.json; env TWO_BROTHERS_TUI_KEYS_FILE; missing file = " +
+      "defaults; invalid file prints one diagnostic and keeps the defaults; tui only)",
   },
   "keys-watch": {
     name: "keys-watch",
@@ -751,12 +751,13 @@ defineCommand({
     "approval_policy setting (see /permission; ask|readonly|edits|allow-all) " +
     "unless --approval-mode/env pins it for this process. The key guide printed below is " +
     "generated from the same registry that powers the in-app command palette and " +
-    "help overlay; the three global chords (palette, help, draft stash) can be " +
-    "rebound from a versioned JSON file with --keys-file (env " +
-    "TWO_BROTHERS_TUI_KEYS_FILE), and --keys-watch (env " +
-    "TWO_BROTHERS_TUI_KEYS_WATCH) keeps watching that file so valid edits apply " +
-    "without a restart (/keys reload applies one edit on demand; the watcher is " +
-    "started by the flag or env and is captured at startup).",
+    "help overlay; the global chords (palette, help, draft stash) and transcript " +
+    "read-side actions (tool expand, copy, panel) can be rebound from a versioned " +
+    "JSON file with --keys-file (env TWO_BROTHERS_TUI_KEYS_FILE; v1 globals or v2 " +
+    "globals+transcript), and --keys-watch (env TWO_BROTHERS_TUI_KEYS_WATCH) keeps " +
+    "watching that file so valid edits apply without a restart (/keys reload " +
+    "applies one edit on demand; the watcher is started by the flag or env and is " +
+    "captured at startup).",
   flags: [
     "provider",
     "provider-kind",
