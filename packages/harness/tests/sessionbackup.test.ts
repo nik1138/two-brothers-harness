@@ -149,6 +149,7 @@ test("sessions backup --dry-run writes nothing and reports lock status", async (
     const summary = JSON.parse(io.out.join("\n"));
     assert.equal(summary.ok, true);
     assert.equal(summary.dryRun, true);
+    assert.equal("compressed" in summary, false);
     assert.ok(Array.isArray(summary.notes));
     assert.ok(summary.notes.some((n: string) => /lock/i.test(n)));
     assert.equal(fs.existsSync(out), false);
@@ -428,5 +429,129 @@ test("sessions backup missing --sessions-dir is usage error exit 2", async () =>
     const io = makeIO();
     const code = await main(["sessions", "backup", "--out", out, "--json"], io);
     assert.equal(code, 2);
+  });
+});
+
+test("sessions backup --compress writes v2 manifest with gzip entries and .gz files", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+
+    const result = await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.compressed, true);
+
+    const manifest = readManifest(outDir);
+    assert.equal(manifest.format_version, 2);
+    assert.equal(manifest.compressed, true);
+    assert.equal(typeof manifest.totals.stored_bytes, "number");
+    assert.ok(manifest.totals.stored_bytes > 0);
+    assert.ok(manifest.files.length > 0);
+    for (const f of manifest.files) {
+      assert.equal(f.encoding, "gzip");
+      assert.equal(typeof f.stored_bytes, "number");
+      assert.match(f.stored_sha256, /^[a-f0-9]{64}$/);
+      // Logical path stored; compressed file is on disk with .gz suffix.
+      assert.equal(fs.existsSync(path.join(outDir, f.path)), false);
+      assert.equal(fs.existsSync(path.join(outDir, f.path + ".gz")), true);
+      const stored = fs.readFileSync(path.join(outDir, f.path + ".gz"));
+      assert.equal(stored.length, f.stored_bytes);
+      assert.equal(sha256(stored), f.stored_sha256);
+    }
+  });
+});
+
+test("sessions backup plain stays v1 byte-identical shape (no compression fields)", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+
+    const result = await backupSessionsStore({ sessionsDir: src, outDir });
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.compressed, false);
+
+    const manifest = readManifest(outDir);
+    assert.equal(manifest.format_version, 1);
+    assert.equal(manifest.compressed, undefined);
+    assert.equal(manifest.totals.stored_bytes, undefined);
+    for (const f of manifest.files) {
+      assert.equal(f.encoding, undefined);
+      assert.equal(f.stored_bytes, undefined);
+      assert.equal(f.stored_sha256, undefined);
+      assert.deepEqual(Object.keys(f).sort(), ["bytes", "path", "sha256"].sort());
+      // Plain copy is byte-identical.
+      const srcBytes = fs.readFileSync(path.join(src, f.path));
+      const outBytes = fs.readFileSync(path.join(outDir, f.path));
+      assert.deepEqual(outBytes, srcBytes);
+    }
+  });
+});
+
+test("sessions backup --compress --dry-run reports compressed mode and writes nothing", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "backup", "--sessions-dir", src, "--out", outDir, "--compress", "--dry-run", "--json"],
+      io,
+    );
+    assert.equal(code, 0);
+    assert.equal(fs.existsSync(outDir), false);
+    const summary = JSON.parse(io.out.join("\n"));
+    assert.equal(summary.ok, true);
+    assert.equal(summary.dryRun, true);
+    assert.equal(summary.compressed, true);
+    assert.equal(summary.manifest.format_version, 2);
+    assert.equal(summary.manifest.compressed, true);
+    for (const f of summary.manifest.files) {
+      assert.equal(f.encoding, "gzip");
+      assert.equal(typeof f.stored_bytes, "number");
+      assert.equal(typeof f.stored_sha256, "string");
+    }
+  });
+});
+
+test("sessions backup --compress --json reports compressed true and per-file encoding", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "backup", "--sessions-dir", src, "--out", outDir, "--compress", "--json"],
+      io,
+    );
+    assert.equal(code, 0);
+    const summary = JSON.parse(io.out.join("\n"));
+    assert.equal(summary.compressed, true);
+    assert.equal(summary.manifest.format_version, 2);
+    for (const f of summary.manifest.files) assert.equal(f.encoding, "gzip");
+  });
+});
+
+test("sessions backup --compress with existing non-empty --out keeps refuse/--force behavior", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "keep.txt"), "x", "utf-8");
+
+    const refused = await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+    assert.equal(refused.ok, false);
+    if (refused.ok) return;
+    assert.equal(refused.kind, "refusal");
+    assert.match(refused.error, /--force/);
+
+    const forced = await backupSessionsStore({ sessionsDir: src, outDir, compress: true, force: true });
+    assert.equal(forced.ok, true);
+    assert.equal(fs.existsSync(path.join(outDir, "keep.txt")), false);
+    assert.equal(readManifest(outDir).format_version, 2);
   });
 });

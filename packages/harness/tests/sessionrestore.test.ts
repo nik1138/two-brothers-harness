@@ -11,10 +11,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 
 import { main, type CliIO } from "../src/cli.ts";
 import { backupSessionsStore, BACKUP_MANIFEST_FILE } from "../src/sessionbackup.ts";
-import { restoreSessionsStore } from "../src/sessionrestore.ts";
+import { MAX_RESTORE_DECOMPRESSED_BYTES, restoreSessionsStore } from "../src/sessionrestore.ts";
 import { SESSION_LOCK_FILE } from "../src/sessionlayout.ts";
 
 const RAW =
@@ -574,5 +575,252 @@ test("sessions restore missing --from/--sessions-dir are usage errors (exit 2)",
     assert.equal(await main(["sessions", "restore", "--sessions-dir", path.join(dir, "t"), "--json"], io1), 2);
     const io2 = makeIO();
     assert.equal(await main(["sessions", "restore", "--from", backup, "--json"], io2), 2);
+  });
+});
+
+﻿function seedDirLayoutWithExtras(root: string): void {
+  fs.mkdirSync(path.join(root, "proj1", "a"), { recursive: true });
+  fs.mkdirSync(path.join(root, "runtime"), { recursive: true });
+  fs.mkdirSync(path.join(root, "undo"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".layout.json"),
+    JSON.stringify({ version: 1, layout: "dirs" }),
+    "utf-8",
+  );
+  fs.writeFileSync(path.join(root, "proj1", "a", "session.jsonl"), RAW, "utf-8");
+  fs.writeFileSync(path.join(root, "proj1", "a", "meta.json"), '{"v":1}\n', "utf-8");
+  fs.writeFileSync(path.join(root, "runtime", "subagent.jsonl"), RAW, "utf-8");
+  fs.writeFileSync(path.join(root, "settings.json"), '{"theme":"dark"}\n', "utf-8");
+  fs.writeFileSync(path.join(root, "workspaces.json"), '{"workspaces":[]}\n', "utf-8");
+  fs.writeFileSync(path.join(root, "undo", "snap.bin"), Buffer.from([0, 1, 2, 3, 255]));
+}
+
+function assertTreesByteIdentical(expected: string, actual: string, rel = ""): void {
+  const ePath = path.join(expected, rel);
+  const aPath = path.join(actual, rel);
+  const eStat = fs.statSync(ePath);
+  const aStat = fs.statSync(aPath);
+  if (eStat.isDirectory()) {
+    assert.equal(aStat.isDirectory(), true, rel || ".");
+    const eEntries = fs.readdirSync(ePath).sort();
+    const aEntries = fs.readdirSync(aPath).sort();
+    assert.deepEqual(aEntries, eEntries, `dir entries ${rel || "."}`);
+    for (const e of eEntries) assertTreesByteIdentical(expected, actual, path.posix.join(rel, e));
+    return;
+  }
+  assert.equal(aStat.isFile(), true, rel);
+  assert.deepEqual(fs.readFileSync(aPath), fs.readFileSync(ePath), `file bytes ${rel}`);
+}
+
+test("sessions restore: compressed round trip (flat) is byte-identical", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    const backup = await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+    assert.equal(backup.ok, true);
+
+    const target = path.join(dir, "restored");
+    const restored = await restoreSessionsStore({ fromDir: outDir, sessionsDir: target });
+    assert.equal(restored.ok, true);
+    if (!restored.ok) return;
+    assertTreesByteIdentical(src, target);
+  });
+});
+
+test("sessions restore: compressed round trip both layouts includes settings/workspaces/undo", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedDirLayoutWithExtras(src);
+    const outDir = path.join(dir, "backup");
+    const backup = await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+    assert.equal(backup.ok, true);
+    if (!backup.ok) return;
+    const manifest = readManifest(outDir);
+    assert.equal(manifest.format_version, 2);
+    const paths = manifest.files.map((f: any) => f.path).sort();
+    assert.ok(paths.includes("settings.json"));
+    assert.ok(paths.includes("workspaces.json"));
+    assert.ok(paths.some((p: string) => p.startsWith("undo/")));
+
+    const target = path.join(dir, "restored");
+    const restored = await restoreSessionsStore({ fromDir: outDir, sessionsDir: target });
+    assert.equal(restored.ok, true);
+    if (!restored.ok) return;
+    assertTreesByteIdentical(src, target);
+  });
+});
+
+test("sessions restore: tampered compressed stored hash/size refused with nothing written", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+
+    const t1 = path.join(dir, "backup-t1");
+    fs.cpSync(outDir, t1, { recursive: true });
+    tamperManifest(t1, (m) => { m.files[0].stored_sha256 = "0".repeat(64); });
+    const target1 = path.join(dir, "target1");
+    const r1 = await restoreSessionsStore({ fromDir: t1, sessionsDir: target1 });
+    assert.equal(r1.ok, false);
+    if (r1.ok) return;
+    const r1Detail = r1.error + " " + JSON.stringify((r1 as any).issues ?? []);
+    assert.match(r1Detail, /hash mismatch|sha256 mismatch|stored/i);
+    assert.equal(fs.existsSync(target1), false);
+
+    const t2 = path.join(dir, "backup-t2");
+    fs.cpSync(outDir, t2, { recursive: true });
+    tamperManifest(t2, (m) => { m.files[0].stored_bytes = m.files[0].stored_bytes + 1; });
+    const target2 = path.join(dir, "target2");
+    const r2 = await restoreSessionsStore({ fromDir: t2, sessionsDir: target2 });
+    assert.equal(r2.ok, false);
+    if (r2.ok) return;
+    const r2Detail = r2.error + " " + JSON.stringify((r2 as any).issues ?? []);
+    assert.match(r2Detail, /size mismatch|stored/i);
+    assert.equal(fs.existsSync(target2), false);
+  });
+});
+
+test("sessions restore: tampered compressed uncompressed hash refused with nothing written", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+
+    tamperManifest(outDir, (m) => { m.files[0].sha256 = "0".repeat(64); });
+    const target = path.join(dir, "target");
+    const result = await restoreSessionsStore({ fromDir: outDir, sessionsDir: target });
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.error, /sha256 mismatch|hash mismatch|mismatch/i);
+    assert.equal(fs.existsSync(target), false);
+  });
+});
+
+test("sessions restore: decompression bound refuses huge declared bytes and over-expansion", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+
+    const t1 = path.join(dir, "backup-cap");
+    fs.cpSync(outDir, t1, { recursive: true });
+    tamperManifest(t1, (m) => {
+      m.files[0].bytes = MAX_RESTORE_DECOMPRESSED_BYTES + 1;
+    });
+    const target1 = path.join(dir, "target-cap");
+    const r1 = await restoreSessionsStore({ fromDir: t1, sessionsDir: target1 });
+    assert.equal(r1.ok, false);
+    if (r1.ok) return;
+    const r1Detail = r1.error + " " + JSON.stringify((r1 as any).issues ?? []);
+    assert.match(r1Detail, /exceeds restore cap|cap/i);
+    assert.equal(fs.existsSync(target1), false);
+
+    const t2 = path.join(dir, "backup-expand");
+    fs.cpSync(outDir, t2, { recursive: true });
+    const m2 = readManifest(t2);
+    const entry = m2.files[0];
+    const bigger = Buffer.alloc(entry.bytes + 16, 0x61);
+    const gz = gzipSync(bigger);
+    const storedRel = entry.path + ".gz";
+    fs.writeFileSync(path.join(t2, storedRel), gz);
+    entry.stored_bytes = gz.length;
+    entry.stored_sha256 = createHash("sha256").update(gz).digest("hex");
+    fs.writeFileSync(path.join(t2, BACKUP_MANIFEST_FILE), JSON.stringify(m2, null, 2) + "\n", "utf-8");
+    const target2 = path.join(dir, "target-expand");
+    const r2 = await restoreSessionsStore({ fromDir: t2, sessionsDir: target2 });
+    assert.equal(r2.ok, false);
+    if (r2.ok) return;
+    assert.match(r2.error, /exceed|bound|size mismatch|hash mismatch/i);
+    assert.equal(fs.existsSync(target2), false);
+  });
+});
+
+test("sessions restore: unknown encoding refused", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+    tamperManifest(outDir, (m) => { m.files[0].encoding = "br"; });
+    const target = path.join(dir, "target");
+    const result = await restoreSessionsStore({ fromDir: outDir, sessionsDir: target });
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    const detail = result.error + " " + JSON.stringify((result as any).issues ?? []);
+    assert.match(detail, /unknown encoding|unsupported|encoding/i);
+    assert.equal(fs.existsSync(target), false);
+  });
+});
+
+test("sessions restore: v1 plain backup still restores", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    const backup = await backupSessionsStore({ sessionsDir: src, outDir });
+    assert.equal(backup.ok, true);
+    const manifest = readManifest(outDir);
+    assert.equal(manifest.format_version, 1);
+
+    const target = path.join(dir, "restored");
+    const restored = await restoreSessionsStore({ fromDir: outDir, sessionsDir: target });
+    assert.equal(restored.ok, true);
+    if (!restored.ok) return;
+    assertTreesByteIdentical(src, target);
+  });
+});
+
+test("sessions restore: compressed dry-run writes nothing", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+
+    const target = path.join(dir, "target");
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "restore", "--from", outDir, "--sessions-dir", target, "--dry-run", "--json"],
+      io,
+    );
+    assert.equal(code, 0);
+    assert.equal(fs.existsSync(target), false);
+    const summary = JSON.parse(io.out.join("\n"));
+    assert.equal(summary.ok, true);
+    assert.equal(summary.dry_run, true);
+  });
+});
+
+test("sessions restore: compressed --json shape and CLI help include compress", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const outDir = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir, compress: true });
+    const target = path.join(dir, "restored");
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "restore", "--from", outDir, "--sessions-dir", target, "--json"],
+      io,
+    );
+    assert.equal(code, 0);
+    const summary = JSON.parse(io.out.join("\n"));
+    assert.equal(summary.ok, true);
+    assert.equal(summary.layout, "flat");
+    assert.equal(summary.dry_run, false);
+    assert.equal(summary.replaced, false);
+    assert.equal(typeof summary.files, "number");
+    assert.equal(typeof summary.bytes, "number");
+    assert.equal(typeof summary.ignored, "number");
+
+    const helpIO = makeIO();
+    const helpCode = await main(["sessions", "--help"], helpIO);
+    assert.equal(helpCode, 0);
+    const help = helpIO.out.join("\n");
+    assert.match(help, /--compress/);
   });
 });

@@ -7,13 +7,23 @@
  * modified. The store's single-writer lock is held for the duration (unless
  * `--force` bypasses it, which is unsafe while a writer is active).
  *
- * The manifest is machine-readable by a later restore tool (restore is out of
- * scope). There is no compression and no remote upload.
+ * Plain backups (default) write manifest `format_version: 1` with the v1 entry
+ * shape `{path, bytes, sha256}` and copy files byte-for-byte. Compressed backups
+ * (`--compress`) write `format_version: 2`: each stored file is gzipped on disk
+ * as `<path>.gz` (the manifest `path` keeps the logical uncompressed relative
+ * path) and the manifest records `encoding: "gzip"`, `bytes`/`sha256` for the
+ * uncompressed content, plus `stored_bytes`/`stored_sha256` for the compressed
+ * file on disk. Restore verifies stored hashes first, then decompresses with a
+ * bounded output and verifies the uncompressed hash.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { createGzip } from "node:zlib";
 
 import {
   SESSION_LAYOUT_FILE,
@@ -23,8 +33,10 @@ import {
   type SessionLayoutMode,
 } from "./sessionlayout.ts";
 
-/** Manifest schema version. Bump when the manifest shape changes incompatibly. */
+/** Manifest schema version for plain (uncompressed) backups. */
 export const BACKUP_MANIFEST_VERSION = 1;
+/** Manifest schema version for compressed backups (`--compress`). */
+export const BACKUP_MANIFEST_VERSION_COMPRESSED = 2;
 /** Manifest file name, written last inside the staging directory. */
 export const BACKUP_MANIFEST_FILE = "backup-manifest.json";
 
@@ -33,13 +45,26 @@ export const BACKUP_RESERVED_ROOT_DIRS = ["undo", "spill", "subagents"] as const
 /** Root files included when present. */
 export const BACKUP_RESERVED_ROOT_FILES = ["settings.json", "workspaces.json", SESSION_LAYOUT_FILE] as const;
 
+/** Encoding recorded in a v2 compressed-backup manifest entry. */
+export const BACKUP_ENCODING_GZIP = "gzip" as const;
+export type BackupEncoding = typeof BACKUP_ENCODING_GZIP;
+
 export interface BackupFileEntry {
-  /** Posix-style path relative to the backup root. */
+  /** Logical posix-style path relative to the backup root (uncompressed). */
   path: string;
-  /** File size in bytes. */
+  /** Uncompressed file size in bytes. */
   bytes: number;
-  /** Lowercase hex sha256 of the file bytes. */
+  /** Lowercase hex sha256 of the uncompressed file bytes. */
   sha256: string;
+  /**
+   * Present for v2 compressed backups. The stored file on disk is
+   * `<path>.gz`; `bytes`/`sha256` describe the uncompressed content.
+   */
+  encoding?: BackupEncoding;
+  /** Compressed/stored file size in bytes (v2 compressed entries only). */
+  stored_bytes?: number;
+  /** Lowercase hex sha256 of the compressed/stored file bytes (v2 only). */
+  stored_sha256?: string;
 }
 
 export interface BackupExcludedEntry {
@@ -58,6 +83,8 @@ export interface BackupIncludedRoot {
 
 export interface BackupManifest {
   format_version: number;
+  /** Present and true only for v2 compressed backups. Omitted from v1 manifests. */
+  compressed?: boolean;
   created_at: string;
   source: string;
   layout: SessionLayoutMode | "unknown";
@@ -67,7 +94,10 @@ export interface BackupManifest {
   files: BackupFileEntry[];
   totals: {
     files: number;
+    /** Total uncompressed bytes of manifest entries. */
     bytes: number;
+    /** Total compressed/stored bytes of manifest entries (v2 only). */
+    stored_bytes?: number;
   };
 }
 
@@ -75,6 +105,7 @@ export interface BackupResult {
   ok: true;
   dryRun: boolean;
   outDir: string;
+  compressed: boolean;
   manifest: BackupManifest;
   /** Human-readable notes (lock bypass, etc.). */
   notes: string[];
@@ -96,6 +127,8 @@ export interface BackupOptions {
   outDir: string;
   dryRun?: boolean;
   force?: boolean;
+  /** Gzip each stored file and write a v2 manifest. Default: false (v1 plain). */
+  compress?: boolean;
   /** Injectable clock for tests; defaults to Date.now(). */
   now?: () => Date;
   /** Injectable package version for tests. */
@@ -130,12 +163,87 @@ function readPackageVersion(): string {
 
 async function sha256File(filePath: string): Promise<string> {
   const hash = createHash("sha256");
-  const stream = fs.createReadStream(filePath);
+  const stream = createReadStream(filePath);
   return await new Promise<string>((resolve, reject) => {
     stream.on("data", (chunk) => hash.update(chunk));
     stream.on("error", reject);
     stream.on("end", () => resolve(hash.digest("hex")));
   });
+}
+
+interface GzipFileResult {
+  bytes: number;
+  sha256: string;
+  storedBytes: number;
+  storedSha256: string;
+}
+
+/**
+ * Gzip-copy `src` to `dest`, computing uncompressed and compressed hashes/sizes
+ * in a single streaming pass. The destination is fsynced before returning.
+ */
+async function gzipFileToStaging(src: string, dest: string): Promise<GzipFileResult> {
+  ensureDir(path.dirname(dest));
+  const srcHash = createHash("sha256");
+  const storedHash = createHash("sha256");
+  let bytes = 0;
+  let storedBytes = 0;
+  const input = createReadStream(src);
+  const gzip = createGzip();
+  const output = createWriteStream(dest);
+
+  input.on("data", (chunk: Buffer | string) => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buf.length;
+    srcHash.update(buf);
+  });
+  gzip.on("data", (chunk: Buffer | string) => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    storedBytes += buf.length;
+    storedHash.update(buf);
+  });
+
+  await pipeline(input, gzip, output);
+  syncFile(dest);
+  syncDir(path.dirname(dest));
+  return {
+    bytes,
+    sha256: srcHash.digest("hex"),
+    storedBytes,
+    storedSha256: storedHash.digest("hex"),
+  };
+}
+
+/** Gzip `src` to a discard sink, computing uncompressed/compressed hashes/sizes. */
+async function gzipFileToDiscard(src: string): Promise<GzipFileResult> {
+  const srcHash = createHash("sha256");
+  const storedHash = createHash("sha256");
+  let bytes = 0;
+  let storedBytes = 0;
+  const input = createReadStream(src);
+  const gzip = createGzip();
+  const sink = new Writable({
+    write(chunk, _enc, cb) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      storedBytes += buf.length;
+      storedHash.update(buf);
+      cb();
+    },
+  });
+
+  input.on("data", (chunk: Buffer | string) => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buf.length;
+    srcHash.update(buf);
+  });
+
+  await pipeline(input, gzip, sink);
+  return {
+    bytes,
+    sha256: srcHash.digest("hex"),
+    storedBytes,
+    storedSha256: storedHash.digest("hex"),
+  };
 }
 
 function ensureDir(dir: string): void {
@@ -480,6 +588,7 @@ export async function backupSessionsStore(options: BackupOptions): Promise<Backu
   const outDir = typeof options.outDir === "string" ? options.outDir : "";
   const dryRun = options.dryRun === true;
   const force = options.force === true;
+  const compress = options.compress === true;
   const now = options.now ?? (() => new Date());
   const pkgVersion = options.packageVersion ?? readPackageVersion();
   const beforeRenameForTest = options.beforeRenameForTest;
@@ -592,44 +701,92 @@ export async function backupSessionsStore(options: BackupOptions): Promise<Backu
     const collected = collectEntries(resolvedSource, resolvedOut);
     const manifestFiles: BackupFileEntry[] = [];
     let totalBytes = 0;
+    let totalStoredBytes = 0;
 
     if (!dryRun) {
       stagingDir = makeStagingDir(resolvedOut);
       fs.mkdirSync(stagingDir, { recursive: true });
 
       for (const entry of collected.files) {
-        const dest = path.join(stagingDir, ...entry.rel.split("/"));
-        copyFileSyncCommitted(entry.sourcePath, dest);
-        verifySourceAfterCopy(entry.sourcePath, entry.st, resolvedSource);
+        if (compress) {
+          // Store compressed bytes as `<path>.gz`; the manifest keeps the logical
+          // uncompressed path. Streamed so large files do not buffer in memory.
+          const dest = path.join(stagingDir, ...entry.rel.split("/")) + ".gz";
+          const gz = await gzipFileToStaging(entry.sourcePath, dest);
+          verifySourceAfterCopy(entry.sourcePath, entry.st, resolvedSource);
+          manifestFiles.push({
+            path: entry.rel,
+            bytes: gz.bytes,
+            sha256: gz.sha256,
+            encoding: BACKUP_ENCODING_GZIP,
+            stored_bytes: gz.storedBytes,
+            stored_sha256: gz.storedSha256,
+          });
+          totalBytes += gz.bytes;
+          totalStoredBytes += gz.storedBytes;
+        } else {
+          const dest = path.join(stagingDir, ...entry.rel.split("/"));
+          copyFileSyncCommitted(entry.sourcePath, dest);
+          verifySourceAfterCopy(entry.sourcePath, entry.st, resolvedSource);
+        }
       }
 
-      // Compute hashes from staged files (source is read-only; hashing staged is fine).
-      const hashed = await collectManifestFiles(stagingDir, collected.files);
-      for (const f of hashed) {
-        manifestFiles.push(f);
-        totalBytes += f.bytes;
+      if (!compress) {
+        // Compute hashes from staged files (source is read-only; hashing staged is fine).
+        const hashed = await collectManifestFiles(stagingDir, collected.files);
+        for (const f of hashed) {
+          manifestFiles.push(f);
+          totalBytes += f.bytes;
+        }
       }
     } else {
-      // Dry-run: hash source files for report? Spec says "reports what would be copied..." and manifest has sha256 - include in dry-run report.
+      // Dry-run: report what would be copied. No files are written.
       for (const entry of collected.files) {
-        const sha256 = await sha256File(entry.sourcePath);
-        manifestFiles.push({ path: entry.rel, bytes: entry.st.size, sha256 });
-        totalBytes += entry.st.size;
+        if (compress) {
+          const gz = await gzipFileToDiscard(entry.sourcePath);
+          manifestFiles.push({
+            path: entry.rel,
+            bytes: gz.bytes,
+            sha256: gz.sha256,
+            encoding: BACKUP_ENCODING_GZIP,
+            stored_bytes: gz.storedBytes,
+            stored_sha256: gz.storedSha256,
+          });
+          totalBytes += gz.bytes;
+          totalStoredBytes += gz.storedBytes;
+        } else {
+          const sha256 = await sha256File(entry.sourcePath);
+          manifestFiles.push({ path: entry.rel, bytes: entry.st.size, sha256 });
+          totalBytes += entry.st.size;
+        }
       }
     }
 
     manifestFiles.sort((a, b) => a.path.localeCompare(b.path));
-    const manifest: BackupManifest = {
-      format_version: BACKUP_MANIFEST_VERSION,
-      created_at: now().toISOString(),
-      source: resolvedSource,
-      layout: collected.layout,
-      package_version: pkgVersion,
-      included_roots: collected.includedRoots,
-      excluded: collected.excluded,
-      files: manifestFiles,
-      totals: { files: manifestFiles.length, bytes: totalBytes },
-    };
+    const manifest: BackupManifest = compress
+      ? {
+          format_version: BACKUP_MANIFEST_VERSION_COMPRESSED,
+          compressed: true,
+          created_at: now().toISOString(),
+          source: resolvedSource,
+          layout: collected.layout,
+          package_version: pkgVersion,
+          included_roots: collected.includedRoots,
+          excluded: collected.excluded,
+          files: manifestFiles,
+          totals: { files: manifestFiles.length, bytes: totalBytes, stored_bytes: totalStoredBytes },
+        }
+      : {
+          format_version: BACKUP_MANIFEST_VERSION,
+          created_at: now().toISOString(),
+          source: resolvedSource,
+          layout: collected.layout,
+          package_version: pkgVersion,
+          included_roots: collected.includedRoots,
+          excluded: collected.excluded,
+          files: manifestFiles,
+          totals: { files: manifestFiles.length, bytes: totalBytes },
+        };
 
     if (!dryRun && stagingDir !== null) {
       // Write manifest last.
@@ -676,7 +833,7 @@ export async function backupSessionsStore(options: BackupOptions): Promise<Backu
       syncDir(path.dirname(resolvedOut));
     }
 
-    return { ok: true, dryRun, outDir: resolvedOut, manifest, notes };
+    return { ok: true, dryRun, outDir: resolvedOut, compressed: compress, manifest, notes };
   } catch (exc) {
     if (stagingDir !== null) removePathSafe(stagingDir);
     if (movedAside !== null) {

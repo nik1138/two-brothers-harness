@@ -838,7 +838,7 @@ on a clean dry run) and each entry is
 `already`, `conflict` or `error`. See [Session storage](session-storage.md)
 for the two layouts, compatibility rules and the backup caveat.
 
-#### `sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]`
+#### `sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]`
 
 Take a quiescent local snapshot of a sessions store. The command holds the
 store's single-writer lock through the existing `SessionLayout` API (the same
@@ -862,13 +862,20 @@ parent as `--out`, fsynced, `backup-manifest.json` is written **last**, and the
 staging directory is atomically renamed into place. On any failure the staging
 or incomplete output is removed and the source is left untouched.
 
-`backup-manifest.json` is machine-readable for `sessions restore`. It includes at least `format_version`, `created_at`, `source`
-(absolute sessions dir), `layout` (`flat`/`dirs`/unknown), `package_version`,
-`included_roots`, `excluded`, per-file relative path + bytes + sha256, and
-`totals`. There is no compression and no remote upload.
+`backup-manifest.json` is machine-readable for `sessions restore`. Plain backups
+write `format_version: 1` with the v1 per-file shape `{path, bytes, sha256}` and
+copy files byte-for-byte. `--compress` writes `format_version: 2`: each stored
+file is gzipped on disk as `<path>.gz` while the manifest `path` keeps the
+logical uncompressed relative path. A v2 entry records `encoding: "gzip"`,
+`bytes`/`sha256` for the uncompressed content, and `stored_bytes`/
+`stored_sha256` for the compressed file on disk. The manifest also includes
+`created_at`, `source` (absolute sessions dir), `layout` (`flat`/`dirs`/unknown),
+`package_version`, `included_roots`, `excluded`, and `totals` (`files`, `bytes`,
+and `stored_bytes` for compressed backups). There is no remote upload.
 
 ```powershell
 node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup
+node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --compress
 node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --dry-run
 node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --json
 node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --force
@@ -877,9 +884,11 @@ node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup -
 `--dry-run` reports what would be copied and a best-effort lock status without
 writing. The dry-run lock check uses pid liveness; a real backup applies
 `SessionLayout` acquire/reclaim semantics, including malformed-lock grace.
-`--json` emits one machine-readable summary object on success and a clear error
-object on refusal. Usage errors (missing dirs, unknown flags) exit 2 with a
-one-line message.
+`--json` emits one machine-readable summary object on success (including
+`compressed: true` for `--compress` backups, omitted for plain v1 backups, and
+the manifest, whose per-file entries include `encoding` for compressed backups)
+and a clear error object on refusal. Usage
+errors (missing dirs, unknown flags) exit 2 with a one-line message.
 
 Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent
 source mutation during a backup is not fully atomic on all platforms. A
@@ -890,8 +899,7 @@ and removes staging/incomplete output.
 
 Restore a `sessions backup` snapshot into a target sessions directory. Restore is
 verification-first and atomic: it validates `backup-manifest.json`, verifies every
-manifest entry exists in the backup as a regular file (no symlink/reparse point)
-with matching size and sha256, and writes nothing if verification fails.
+manifest entry's stored bytes, and writes nothing if verification fails.
 
 ```powershell
 node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions-restored
@@ -899,11 +907,20 @@ node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions
 node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions --force --json
 ```
 
-- **Manifest validation:** `format_version` must be supported, every file entry
+- **Manifest validation:** `format_version` must be `1` or `2`. Every file entry
   must use a safe relative path (no absolute path, `..`, drive, or empty path),
   `sha256` must be hex, and `bytes` must be a non-negative integer. A manifest
-  naming `.writer.json` is refused. Extra files in the backup not listed in the
-  manifest are ignored and counted.
+  naming `.writer.json` is refused. v1 entries have no `encoding`; v2 entries
+  require `encoding: "gzip"` and `stored_bytes`/`stored_sha256` for the
+  compressed file on disk (unknown encodings are refused). Extra files in the
+  backup not listed in the manifest are ignored and counted.
+- **Verification and decompression:** for every entry, restore verifies the stored
+  file exists as a regular file (no symlink/reparse point) inside the backup
+  root, then verifies stored size and stored sha256 before writing anything. For
+  `encoding: "gzip"` entries, restore then decompresses with a bounded output:
+  it refuses if the decompressed bytes exceed the manifest `bytes` or the 512 MiB
+  per-file restore cap, or if the uncompressed sha256 mismatches. Verified
+  uncompressed bytes are written to staging.
 - **Target safety:** a target with existing entries is refused unless `--force`.
   If the target contains `.writer.json`, a live owner is refused unconditionally
   even with `--force`; a stale or malformed lock is refused unless `--force`.
@@ -920,7 +937,8 @@ node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions
 - **Exit codes:** `0` success, `1` refusal/IO/verification failure, `2` usage.
 
 Restore preserves `.layout.json` and every top-level entry included in the backup,
-so both flat and directory session layouts round-trip through backup/restore.
+so both flat and directory session layouts round-trip through backup/restore,
+including compressed v2 backups.
 
 ### `spill`
 

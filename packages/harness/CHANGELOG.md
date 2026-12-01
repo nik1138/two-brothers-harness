@@ -77,28 +77,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/tuikeyseditor.test.ts`, `tests/tuiintegration.test.ts`; docs:
   `docs/keyboard.md`.
 - **`sessions backup` local snapshot:** `two-brothers sessions backup
-  --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]` takes the
-  store writer lock (refusing a live writer unless `--force`), copies both
-  session layouts plus `.layout.json`, `settings.json`, `workspaces.json`,
-  `undo/`, `spill/`, `subagents/` and conservatively includes unknown
-  top-level entries, excludes `.writer.json`, writes `backup-manifest.json`
-  last (paths/bytes/sha256), stages and atomically renames, refuses an
-  inside-source or non-empty output (unless forced) and preserves the
-  previous output on a failed forced replacement. Compression and remote
-  upload are out of scope. Tests: `tests/sessionbackup.test.ts`; docs:
-  `docs/session-storage.md`, `docs/cli-reference.md`.
+  --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]`
+  takes the store writer lock (refusing a live writer unless `--force`), copies
+  both session layouts plus `.layout.json`, `settings.json`, `workspaces.json`,
+  `undo/`, `spill/`, `subagents/` and conservatively includes unknown top-level
+  entries, excludes `.writer.json`, writes `backup-manifest.json` last, stages
+  and atomically renames, refuses an inside-source or non-empty output (unless
+  forced) and preserves the previous output on a failed forced replacement.
+  Plain backups write `format_version: 1` with byte-identical file copies and
+  `{path, bytes, sha256}` entries. `--compress` gzips each stored file on disk
+  as `<path>.gz` (the manifest `path` keeps the logical uncompressed relative
+  path) and writes `format_version: 2` with `encoding: "gzip"`, uncompressed
+  `bytes`/`sha256`, and `stored_bytes`/`stored_sha256`; dry-run/JSON include
+  `compressed: true` and per-file encoding for compressed backups (plain v1
+  backups omit `compressed`). There is no remote upload. Tests:
+  `tests/sessionbackup.test.ts`; docs: `docs/session-storage.md`,
+  `docs/cli-reference.md`.
 - **`sessions restore` backup restore:** `two-brothers sessions restore
   --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json]
-  [--force]` validates `backup-manifest.json`, verifies every manifest entry
-  is a regular file with matching size/sha256, refuses manifests naming
-  `.writer.json`, ignores extra backup files not in the manifest, refuses a
-  non-empty target without `--force`, refuses a live target writer lock
-  unconditionally, allows stale/malformed target locks only with `--force`,
-  stages verified files in a same-volume sibling directory, atomically swaps
-  into place, moves the previous target aside on `--force` and restores it on
-  failure, and preserves `.layout.json` plus unknown top-level entries.
-  Tests: `tests/sessionrestore.test.ts`; docs: `docs/session-storage.md`,
-  `docs/cli-reference.md`.
+  [--force]` validates `backup-manifest.json` (v1 or v2), verifies every
+  manifest entry's stored file is a regular file with matching stored
+  size/sha256, refuses manifests naming `.writer.json`, ignores extra backup
+  files not in the manifest, refuses unknown encodings, and for v2 gzip entries
+  decompresses only after stored verification passes with a bounded output
+  (refuses when decompressed bytes exceed the manifest `bytes` or the 512 MiB
+  per-file cap, or when the uncompressed sha256 mismatches) before writing
+  verified uncompressed bytes. It refuses a non-empty target without `--force`,
+  refuses a live target writer lock unconditionally, allows stale/malformed
+  target locks only with `--force`, stages verified files in a same-volume
+  sibling directory, atomically swaps into place, moves the previous target
+  aside on `--force` and restores it on failure, and preserves `.layout.json`
+  plus unknown top-level entries. Tests: `tests/sessionrestore.test.ts`; docs:
+  `docs/session-storage.md`, `docs/cli-reference.md`.
 
 - **TUI transcript render memoization:** the transcript window no longer
   re-wraps every block on every frame. `view/transcript.ts` memoizes the
