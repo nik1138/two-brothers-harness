@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Serve runs require a workspace:** `POST /api/run` and `POST /api/runs`
+  now refuse an unbound run (no explicit `workspace_id` and no session-linked
+  workspace) with HTTP **400** and detail exactly `select a workspace to
+  start`, before any session file, run record or runtime sidecar is
+  materialized. An explicit unknown id keeps the existing `unknown
+  workspace_id` 400 and is never retargeted; a session-linked workspace is
+  still inherited; `PATCH /api/sessions/{name}` bind/clear semantics are
+  unchanged (after a clear the next unbound run is refused until a workspace
+  is selected). The web client already sends the bound id and recognizes the
+  message; direct CLI/TUI runs are **not** enforced yet (a later slice).
+  Tests: `tests/workspacerequired.test.ts`, `tests/serverworkspacehelper.ts`,
+  the updated server suites and the hermetic `e2e/server-status.ts`.
+- **Keys schema v2 — transcript actions are rebindable:** `tui --keys-file` /
+  `TWO_BROTHERS_TUI_KEYS_FILE` accept an additive
+  `{"version":2,"bindings":{…},"transcript":{"tool-expand":[…],"copy":[…],
+  "panel":[…]}}` document while every `version:1` file keeps its exact
+  behavior. `/keys show` reports the schema version and effective transcript
+  chords, `/keys reload` and the opt-in `--keys-watch` apply them, and
+  `/keys edit` covers all six rebindable commands — writing v1 for a
+  globals-only state and v2 when a transcript override exists. Validation
+  stays global-app-safe (typing/fixed/modal chords and duplicates refused);
+  modal, composer, find-bar, picker and approval keys remain fixed. Tests:
+  `tests/tuikeysv2.test.ts`, `tests/tuikeys.test.ts`,
+  `tests/tuikeyseditor.test.ts`, `tests/tuiintegration.test.ts`; docs:
+  `docs/keyboard.md`.
+- **`sessions backup` local snapshot:** `two-brothers sessions backup
+  --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]` takes the
+  store writer lock (refusing a live writer unless `--force`), copies both
+  session layouts plus `.layout.json`, `settings.json`, `workspaces.json`,
+  `undo/`, `spill/`, `subagents/` and conservatively includes unknown
+  top-level entries, excludes `.writer.json`, writes `backup-manifest.json`
+  last (paths/bytes/sha256), stages and atomically renames, refuses an
+  inside-source or non-empty output (unless forced) and preserves the
+  previous output on a failed forced replacement. Restore, compression and
+  remote upload are out of scope. Tests: `tests/sessionbackup.test.ts`;
+  docs: `docs/session-storage.md`, `docs/cli-reference.md`.
+
 - **TUI transcript render memoization:** the transcript window no longer
   re-wraps every block on every frame. `view/transcript.ts` memoizes the
   positioned rows in a module-level `WeakMap` keyed by the model's `blocks`
@@ -303,6 +340,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Serve run admission is workspace-gated:** an unbound `POST /api/run` /
+  `POST /api/runs` now returns the documented 400 instead of running with no
+  workspace tools; the refusal happens before any store mutation, so a direct
+  API caller must register/select a workspace (or bind the session via
+  `PATCH /api/sessions/{name}`) first. CLI/TUI direct runs keep their current
+  tool-less behavior until the deferred enforcement slice lands.
 - **Manual compaction of a summarizer failure is a degraded 200, not a 502:**
   the summarizer-phase failure class (`CompactionSummarizationError`, with the
   original error as `cause`) is now the machine-readable signal for a

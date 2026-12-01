@@ -1932,9 +1932,13 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   model; a read-only scouting brief is local-only at
   `.tmp/keybinding-surfaces-design.md` (not committed): key uniqueness is a
   property of co-live namespaces rather than the whole app, schema v2 adds a
-  `surfaces` section while v1 files stay compatible, the approval panel is
-  permanently closed, and the recommended first slice is the transcript
-  read-side actions (`tool-expand`, `copy`, `panel`). Still fixed by design:
+  `surfaces` section while v1 files stay compatible, and the approval panel is
+  permanently closed. **Shipped 2026-12-01:** schema v2 (additive; v1 files
+  unchanged) rebinds the transcript read-side actions `tool-expand`, `copy`
+  and `panel` through the `bindings`/`transcript` sections, with `/keys show`,
+  reload/watch and the six-row `/keys edit` editor (`docs/keyboard.md`); the
+  conflict model stays global-app-safe. What remains is the full per-surface
+  co-live model for modal/composer surfaces. Still fixed by design:
   composer/typing keys (IME- and picker-sensitive), picker/overlay
   navigation, the **web's** dual-Escape stop (`web/src/composerKeys.ts`,
   `web/src/App.vue`; the TUI cancels a turn on a single `Esc` and arms quit
@@ -2148,9 +2152,20 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   contract; revisit only if the contract changes.
 - **C4 mouse-wheel scrolling — deferred** for this release; an SGR
   mouse-tracking slice needs an enter/leave restoration proof.
-- **A3 workspace enforcement — keep the web client as the only enforcement
-  point for now.** The 43-file `.tmp/workspace-enforcement-wip.patch` is not
-  resumed; direct API and CLI/TUI runs may still omit a workspace.
+- **A3 workspace enforcement — the serve slice shipped, the CLI/TUI slice is
+  deferred.** Since 2026-12-01 the serve API refuses an unbound
+  `POST /api/run`/`POST /api/runs` with 400 `select a workspace to start`
+  before materializing anything; the web client was already the enforcing
+  client. Direct CLI/TUI `run`/`chat`/`tui` still allow a tool-less start; the
+  ~40-file hard `--workspace` requirement is tracked as A3b and needs the owner
+  to accept the contract break.
+- **D2 session-store backup — shipped.** `sessions backup` produces a
+  lock-aware, layout-aware, manifest-backed local snapshot with atomic
+  finalize; restore/compression/scheduling remain out of scope (a manual
+  snapshot outside the checkout is the policy default).
+- **Keybinding surfaces — the transcript slice shipped.** Schema v2
+  (additive, v1 compatible) rebinds `tool-expand`/`copy`/`panel`; the full
+  per-surface co-live model remains a design epic.
 - **B7 — the plugin MCP default-role asymmetry is documented** (see
   [Plugin system — Contributed MCP servers](plugins.md#contributed-mcp-servers)),
   not changed; a v2 change would be a deliberate break.
