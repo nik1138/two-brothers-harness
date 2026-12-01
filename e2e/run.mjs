@@ -7901,8 +7901,14 @@ async function scenarioSessionDeleteRecreate(runner) {
     assert.ok(groupsBeforeDelete >= 3, `expected transcript groups before delete, got ${groupsBeforeDelete}`)
 
     // Delete the selected session through the row menu's two-step confirm.
+    // Open the menu through the keyboard path: the trigger is revealed on row
+    // hover and the full-width select button wins the pointer hit-test in
+    // headless Edge, so a pointer click on the trigger is not reliable (the
+    // other delete scenarios use the same ArrowDown-on-focused-trigger path).
     const row = page.locator('.session-row', { hasText: SESSION_TITLE }).first()
-    await row.locator('.row-menu-trigger').click()
+    const rowMenuTrigger = row.locator('.row-menu-trigger')
+    await rowMenuTrigger.focus()
+    await page.keyboard.press('ArrowDown')
     const rowMenu = page.locator('.row-menu')
     await rowMenu.waitFor({ state: 'visible' })
     await rowMenu.locator('button[data-menu-action="delete"]').click()
