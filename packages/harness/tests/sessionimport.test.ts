@@ -236,7 +236,8 @@ test("sessions import: dry-run validates and reports without writing", async () 
     assert.equal(payload.ok, true);
     assert.equal(payload.dry_run, true);
     assert.equal(payload.envelopes, 3);
-    assert.equal(fs.existsSync(sessionsDir), true); // dir may be created, but no session file
+    // Observation-only dry-run: no sessions dir or session file created.
+    assert.equal(fs.existsSync(sessionsDir), false);
     assert.equal(fs.existsSync(path.join(sessionsDir, "alpha.jsonl")), false);
   });
 });
@@ -326,5 +327,113 @@ test("sessions import: repeated import of same file is refused without --force",
     const payload = JSON.parse(second.out.join("\n")) as Record<string, unknown>;
     assert.equal(payload.ok, false);
     assert.match(String(payload.error), /already exists|--force/);
+  });
+});
+
+test("sessions import: dry-run in dirs layout is observation-only", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionsDir, ".layout.json"),
+      JSON.stringify({ version: 1, layout: "dirs" }),
+      "utf-8",
+    );
+    const input = path.join(dir, "export.json");
+    writeJsonExport(input, sampleEnvelopes(), "alpha.jsonl");
+
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "import", input, "--sessions-dir", sessionsDir, "--dry-run", "--json"],
+      io,
+    );
+    assert.equal(code, 0, io.err.join("\n"));
+    const payload = JSON.parse(io.out.join("\n")) as Record<string, unknown>;
+    assert.equal(payload.ok, true);
+    assert.equal(payload.dry_run, true);
+    assert.equal(payload.layout, "dirs");
+    assert.match(String(payload.path).replace(/\\/g, "/"), /\/_global\/alpha\/session\.jsonl$/);
+
+    // No session tree created by dry-run.
+    assert.equal(fs.existsSync(path.join(sessionsDir, "_global")), false);
+    assert.equal(fs.existsSync(String(payload.path)), false);
+
+    // A subsequent real import still works.
+    const real = makeIO();
+    const realCode = await main(
+      ["sessions", "import", input, "--sessions-dir", sessionsDir, "--json"],
+      real,
+    );
+    assert.equal(realCode, 0, real.err.join("\n"));
+    const realPayload = JSON.parse(real.out.join("\n")) as Record<string, unknown>;
+    assert.equal(realPayload.ok, true);
+    assert.equal(realPayload.dry_run, false);
+    assert.equal(fs.existsSync(String(realPayload.path)), true);
+  });
+});
+
+test("sessions import: dry-run does not create missing sessions dir", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "missing-sessions");
+    const input = path.join(dir, "export.json");
+    writeJsonExport(input, sampleEnvelopes(), "alpha.jsonl");
+
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "import", input, "--sessions-dir", sessionsDir, "--dry-run", "--json"],
+      io,
+    );
+    assert.equal(code, 0, io.err.join("\n"));
+    const payload = JSON.parse(io.out.join("\n")) as Record<string, unknown>;
+    assert.equal(payload.ok, true);
+    assert.equal(payload.dry_run, true);
+    // Observation-only: the sessions dir itself must not be created.
+    assert.equal(fs.existsSync(sessionsDir), false);
+  });
+});
+
+test("sessions import: rejects non-positive seq", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    const badSeqs = [0, -1];
+    for (const seq of badSeqs) {
+      const input = path.join(dir, `seq-${seq}.json`);
+      fs.writeFileSync(
+        input,
+        JSON.stringify({ envelopes: [{ ...env(1, "user", "senior", "message", { text: "x" }), seq }] }),
+        "utf-8",
+      );
+      const io = makeIO();
+      const code = await main(["sessions", "import", input, "--sessions-dir", sessionsDir, "--json"], io);
+      assert.equal(code, 1, `seq ${seq}`);
+      const payload = JSON.parse(io.out.join("\n")) as Record<string, unknown>;
+      assert.equal(payload.ok, false);
+      assert.match(JSON.stringify(payload.issues), /positive integer/);
+      assert.equal(fs.existsSync(path.join(sessionsDir, "alpha.jsonl")), false);
+    }
+  });
+});
+
+test("sessions import: rejects prototype-pollution keys anywhere in envelope", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    const input = path.join(dir, "proto.json");
+    // __proto__ as an own property via JSON.parse
+    const envelope = JSON.parse(
+      '{"v":1,"id":"id-1","seq":1,"ts":"2026-11-01T00:00:00Z","from":"user","to":"senior","kind":"message","payload":{"text":"x","__proto__":{"polluted":true}}}',
+    ) as Record<string, unknown>;
+    fs.writeFileSync(input, JSON.stringify({ envelopes: [envelope] }), "utf-8");
+
+    const io = makeIO();
+    const code = await main(
+      ["sessions", "import", input, "--sessions-dir", sessionsDir, "--name", "target", "--json"],
+      io,
+    );
+    assert.equal(code, 1, io.out.join("\n"));
+    const payload = JSON.parse(io.out.join("\n")) as Record<string, unknown>;
+    assert.equal(payload.ok, false);
+    assert.match(JSON.stringify(payload.issues), /forbidden key/);
+    assert.equal(fs.existsSync(path.join(sessionsDir, "target.jsonl")), false);
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
   });
 });

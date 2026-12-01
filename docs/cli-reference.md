@@ -732,10 +732,12 @@ line; blank lines are skipped). The format is detected from the parsed
 top-level object; any other top-level shape is a refusal/usage error.
 
 Every envelope is strictly validated before anything is written: it must be a
-JSON object with an integer `seq`, `from`/`to` in the protocol roles, `kind`
-in the protocol kinds, `payload` as an object, and bounded string fields. The
-whole import is rejected (nothing written, exit 1) with up to 5 bounded issues
-(no payload echo) when any envelope is invalid or cannot be accepted. Accepted
+JSON object with a positive integer `seq`, `from`/`to` in the protocol roles,
+`kind` in the protocol kinds, `payload` as an object, bounded string fields,
+and no prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
+anywhere in the envelope. The whole import is rejected (nothing written, exit 1)
+with up to 5 bounded issues (no payload echo) when any envelope is invalid or
+cannot be accepted. Accepted
 envelopes are renumbered densely `1..N` in input order and serialized one JSON
 object per line with `\n`; every other field/value is preserved verbatim.
 

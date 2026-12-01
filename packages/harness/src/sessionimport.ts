@@ -103,6 +103,10 @@ function validateBoundedStrings(
   if (isRecord(value)) {
     for (const [key, child] of Object.entries(value)) {
       if (issues.length >= MAX_IMPORT_ISSUES) return;
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        issue(issues, `${at}: forbidden key "${key}"`);
+        continue;
+      }
       if (typeof key === "string" && key.length > MAX_IMPORT_STRING_CHARS) {
         issue(issues, `${at}: object key exceeds ${MAX_IMPORT_STRING_CHARS} characters`);
         return;
@@ -121,8 +125,8 @@ function validateEnvelope(value: unknown, index: number, issues: string[]): Mess
   }
 
   const seq = value.seq;
-  if (!Number.isInteger(seq)) {
-    issue(issues, `${at}: seq must be an integer`);
+  if (!Number.isInteger(seq) || (seq as number) < 1) {
+    issue(issues, `${at}: seq must be a positive integer`);
   }
 
   const from = value.from;
@@ -342,20 +346,12 @@ export async function importSession(options: SessionImportOptions): Promise<Sess
   if (typeof targetName !== "string") return targetName;
 
   const resolvedSessionsDir = path.resolve(sessionsDir);
-  fs.mkdirSync(resolvedSessionsDir, { recursive: true });
   const layout = new SessionLayout(resolvedSessionsDir);
 
-  // Acquire writer lock unless dry-run? dry-run should not write, but it should
-  // still be safe; taking the lock is cheap and mirrors other commands. However
-  // dry-run reports without writing - we should not take a mutating lock? Better
-  // to not take lock on dry-run, but we must still refuse live lock? The spec says
-  // "Refuse a LIVE store writer lock..." - so check/refuse. We can check by trying
-  // to acquire and releasing immediately, or by inspecting. Acquiring for dry-run
-  // would be odd. Instead, check the lock: if live, refuse.
   if (dryRun) {
+    // Observation-only: do not create the sessions dir or session directories.
     const holder = layout.writerLock();
     if (holder !== null) {
-      // Check if live
       let alive = false;
       try { process.kill(holder.pid, 0); alive = true; } catch (e) { alive = (e as NodeJS.ErrnoException).code === "EPERM"; }
       if (alive) {
@@ -366,7 +362,28 @@ export async function importSession(options: SessionImportOptions): Promise<Sess
         };
       }
     }
+    const existing = layout.resolve(targetName);
+    if (existing !== null && !force) {
+      return {
+        ok: false,
+        kind: "refusal",
+        error: `session already exists: ${targetName} (use --force to replace)`,
+      };
+    }
+    const targetLocation = layout.plan(targetName);
+    return {
+      ok: true,
+      name: targetName,
+      path: targetLocation.sessionPath,
+      layout: layout.mode(),
+      envelopes: renumberedMessages.length,
+      renumbered,
+      dry_run: true,
+      replaced: existing !== null,
+    };
   }
+
+  fs.mkdirSync(resolvedSessionsDir, { recursive: true });
 
   const existing = layout.resolve(targetName);
   if (existing !== null && !force) {
@@ -374,22 +391,6 @@ export async function importSession(options: SessionImportOptions): Promise<Sess
       ok: false,
       kind: "refusal",
       error: `session already exists: ${targetName} (use --force to replace)`,
-    };
-  }
-
-  const targetLocation = existing ?? layout.materialize(targetName);
-  const targetPath = targetLocation.sessionPath;
-
-  if (dryRun) {
-    return {
-      ok: true,
-      name: targetName,
-      path: targetPath,
-      layout: layout.mode(),
-      envelopes: renumberedMessages.length,
-      renumbered,
-      dry_run: true,
-      replaced: existing !== null,
     };
   }
 
