@@ -6,17 +6,16 @@ Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 2026-11-14 risk-ranked findings queue is fully resolved; its full table
 stays in git history, and the deferral register is condensed below.
 
-Last updated: **2026-12-01** (program 4 merged).
+Last updated: **2026-12-01** (program 5 merged).
 
 ## Current state
 
-- `main` = `origin/main` = **`59a3fe5`** + this docs/changelog refresh,
-  **pushed**. Program 4 merged five reviewed lanes plus one merged-tree test
-  alignment on top of `c78d0ce`: `sessions restore`, the web
-  terminal-projection gate, rewind 422/docs/dialog polish, the TUI
-  repeat-task turn, the `doctor` writer-lock check, and the wide-help
-  assertion. **224 commits since `v0.0.2`.** No merge, push or cleanup
-  happened on any other branch.
+- `main` = `origin/main` = **`bfbbd63`** + this docs/changelog refresh,
+  **pushed**. Program 5 merged seven reviewed lanes on top of `4f9e58a`:
+  doctor store integrity, web projection completion, work-mode honesty
+  warning, opt-in TUI mouse wheel, `GET /api/health`, compressed backups, and
+  the backup/restore E2E + quickstart. **245 commits since `v0.0.2`.** No merge,
+  push or cleanup happened on any other branch.
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
   **No tag, publish, or version bump this session.** The GitHub Release
   *page* remains the one owner-manual step.
@@ -25,16 +24,23 @@ Last updated: **2026-12-01** (program 4 merged).
   observed green runs remain `6ba53ed` (run 45813789753) and `2347d7c`
   (run 45821219237): `harness (22)`, `harness (24)`, `harness-windows`,
   each with a green **"Dependency checks"** step.
+- **Program 5 is merged and independently reviewed:** `doctor` gained a
+  read-only `sessions-integrity` scan (torn/corrupt/unreadable sessions and
+  interrupted staging leftovers); the web projection gate now covers
+  `refreshUsageForSession`/`syncRunOutcome`; explicit `work` mode without a
+  workspace warns through every run path (including thrown failures); `tui
+  --mouse` gives opt-in SGR wheel scrolling with a restoration proof;
+  `GET /api/health` is an additive read-only probe; `sessions backup
+  --compress` adds gzip v2 snapshots that restore verifies and bounds; and a
+  hermetic CLI E2E covers backup→restore. Work-mode needed two review rounds
+  plus a merged-tree fixup, mouse one (mixed-chunk byte loss), compress one
+  (plain JSON drift). See `HANDOFF.md` "Program 5 (2026-12-01, fifth session)".
 - **Program 4 is merged and independently reviewed:** `sessions restore`
   verifies a `sessions backup` manifest and restores it atomically (path and
-  symlink containment, live-lock refusal, rollback); the web finalize path
-  only writes terminal projections the run-record ledger actually recorded
-  (and restores cost on skip); rewind maps `unreadable` to 422 and documents
-  `expected_revision`; the TUI retries an identical attachment task as a new
-  turn; and `doctor` reports the session-store writer lock (live vs stale).
-  Three lanes needed a review round: the web gate (P1 cost wipe), restore (P0
-  symlink escape) and `doctor` (P1 shared-host stale advice). See
-  `HANDOFF.md` "Program 4 (2026-12-01, fourth session)".
+  symlink containment, live-lock refusal, rollback); rewind maps `unreadable`
+  to 422 and documents `expected_revision`; the TUI retries an identical
+  attachment task as a new turn; and `doctor` reports the session-store writer
+  lock (live vs stale).
 - **Program 3 is merged and independently reviewed:** the serve API refuses
   an unbound run (400 `select a workspace to start`) before materializing
   anything; the TUI keys schema v2 rebinds the transcript
@@ -48,12 +54,12 @@ Last updated: **2026-12-01** (program 4 merged).
   and contains no unique work** (9 superseded WIP worktrees, 6 old branches,
   detached `9a96b9d`, `C:/code/tb-lane-touch`; `dev` is an unrelated
   pre-rewrite history line). Nothing was removed — cleanup is D1.
-- **Merged-tree gates (on `59a3fe5`)** — smoke **PASS**: package
-  **3 155 tests / 3 142 pass / 0 fail / 13 skipped**, typecheck + build PASS,
-  selftest PASS, hermetic CLI E2E **19/19**, faults **7/7**, hermetic server
+- **Merged-tree gates (on `bfbbd63`)** — smoke **PASS**: package
+  **3 201 tests / 3 188 pass / 0 fail / 13 skipped**, typecheck + build PASS,
+  selftest PASS, hermetic CLI E2E **20/20**, faults **7/7**, hermetic server
   E2E PASS (live suites skipped — no endpoint), reference selftest PASS, web
-  **847/847**, web build PASS, root `npm run check` PASS (112 dist files).
-  Browser E2E **46 PASS / 0 FAIL / 1 opt-in SKIP** in **328.2 s**; wrapper
+  **850/850**, web build PASS, root `npm run check` PASS (112 dist files).
+  Browser E2E **46 PASS / 0 FAIL / 1 opt-in SKIP** in **327.2 s**; wrapper
   helpers **20/20**.
 - Packaging metadata unchanged since `8baae35`: tarball **428 files /
   1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures are current;
@@ -129,6 +135,17 @@ wide-help fix are merged into `main`; worktree cleanup has **not** started.
       (P1 cost wipe, P0 symlink escape, P1 stale-lock wording). Evidence:
       `HANDOFF.md` "Program 4".
 
+- [x] **Program 5 (2026-12-01).** `doctor` `sessions-integrity`
+      (`feat-doctor-integrity` `7570f0f`), web projection completion
+      (`fix-web-projection-complete` `2b0e9f9`), the work-mode honesty warning
+      (`fix-work-mode-honesty` `7ef8754`), opt-in TUI mouse wheel
+      (`feat-tui-mouse-wheel` `7f09dbe`), `GET /api/health`
+      (`feat-api-health` `c209651`), compressed backups
+      (`feat-backup-compress` `425eb4c`) and the backup/restore E2E + quickstart
+      (`fix-backup-e2e-docs` `033f4cb`) all reviewed and merged; the work-mode
+      lane needed a merged-tree fixup (`bfbbd63`) for the `main()` contract and
+      golden expectations. Evidence: `HANDOFF.md` "Program 5".
+
 ## Owner items
 
 ### New at this checkpoint
@@ -141,7 +158,7 @@ wide-help fix are merged into `main`; worktree cleanup has **not** started.
 ### Earlier open items (numbering unchanged)
 
 3. [ ] **A1 — next release version + go-ahead.** `0.1.0` recommended
-       (**224 commits** on `main` since `v0.0.2`); `0.0.3` if treated as
+       (**245 commits** on `main` since `v0.0.2`); `0.0.3` if treated as
        incremental; or hold and keep shipping `next`. Prep is **not started**
        (no bump commit, notes or rehearsal on this tip); publishing is
        owner-run via tag → `publish.yml` → promote.
@@ -219,18 +236,25 @@ wide-help fix are merged into `main`; worktree cleanup has **not** started.
         (`feat-sessions-restore` `953d305`, `fix-web-finalize-ledger`
         `c68cc74`, `fix-rewind-p2` `21a3784`, `fix-tui-repeat-task` `0c27e7f`,
         `feat-doctor-writer-lock` `e88fa59`, `fix-clistyle-summary` `e69138a`).
-        `git worktree list` reports **104** worktrees. Removal is now
+        The seven program-5 lane worktrees are merged too
+        (`feat-doctor-integrity` `7570f0f`, `fix-web-projection-complete`
+        `2b0e9f9`, `fix-work-mode-honesty` `7ef8754`, `feat-tui-mouse-wheel`
+        `7f09dbe`, `feat-api-health` `c209651`, `feat-backup-compress`
+        `425eb4c`, `fix-backup-e2e-docs` `033f4cb`).
+        `git worktree list` reports **111** worktrees. Removal is now
         evidence-backed but still owner-gated (and must enumerate reparse
         points first).
 18. [x] **D2 — session-store backup policy** (the gitignored store was lost
         a second time): accept as disposable, periodic manual backup outside
         the checkout (default), or a `sessions export` snapshot step.
         **2026-12-01: `sessions backup` shipped** (`16e750d`: lock-aware,
-        layout-aware, manifest + atomic finalize) and **`sessions restore`
+        layout-aware, manifest + atomic finalize), **`sessions restore`
         shipped in program 4** (`953d305`: manifest verification, path and
-        symlink containment, live-lock refusal, atomic rollback).
-        Compression, remote upload and scheduling remain out of scope;
-        schedule a manual snapshot outside the checkout as the policy default.
+        symlink containment, live-lock refusal, atomic rollback), and
+        **`sessions backup --compress` shipped in program 5** (`425eb4c`: gzip
+        v2 format with bounded verified restore; plain v1 unchanged).
+        Remote upload and scheduling remain out of scope; schedule a manual
+        snapshot outside the checkout as the policy default.
 19. [ ] **Design shelf — unimplemented, owner-gated.**
         `.tmp/web-wiring-consolidation-design.md` (789 lines: 43 blocks,
         40 genuine contracts, 9 slices, net −17 → 735 tests; decisions
@@ -246,13 +270,13 @@ wide-help fix are merged into `main`; worktree cleanup has **not** started.
 The safe integration queue is exhausted. The immediate sequence is
 owner-gated: release decisions A1–A2 → D1 worktree cleanup → A3b (only if the
 owner accepts the CLI/TUI contract break) → the design shelf. The
-B11/C2/C4 decisions are recorded (leave, advisory, defer); D2 now has both
-`sessions backup` and `sessions restore`; the keybinding v2 transcript slice
-is shipped, with the full per-surface co-live model still a design epic. Do
-not start OAuth. The recorded lane P2s are optional polish, not blockers:
-rewind keeps only the E2E allowlist width and shape nits; the steering
-`finalizeRun` projection gate shipped, with the latent same-class writes in
-`refreshUsageForSession`/`syncRunOutcome`/`run_end` recorded; the other
+B11/C2/C4 decisions are recorded (leave, advisory, C4 now shipped as opt-in
+`--mouse`); D2 now has `sessions backup` (plain or `--compress`) and
+`sessions restore`; the keybinding v2 transcript slice is shipped, with the
+full per-surface co-live model still a design epic. Do not start OAuth. The
+recorded lane P2s are optional polish, not blockers: rewind keeps only the E2E
+allowlist width and shape nits; the steering record-projection gates shipped,
+with the live `run_end` write recorded as intentional; the other
 steering/rewind P2s (expired-snapshot teardown, cross-tab delete, same-second
 cutoff, browser delete/recreate coverage) remain optional.
 
@@ -300,11 +324,11 @@ cutoff, browser delete/recreate coverage) remain optional.
 - **The senior-review grounding note says "workspace checks"** although the
   evidence can also come from role-scoped MCP/plugin tools — narrow wording,
   not a safety claim; optional later tweak.
-- **Steering `finalizeRun` projection gate shipped; latent paths remain** —
-  `finalizeRun` now gates record projections on `recordedLast`/
-  `recordedCompleted` and restores cost on skip, but `refreshUsageForSession`,
-  `syncRunOutcome` and the live `run_end` handler still write on the weaker
-  `accepted` signal (lower risk; recorded, not open work).
+- **Steering projection gate shipped for record paths** — `finalizeRun`,
+  `refreshUsageForSession` and `syncRunOutcome` now gate on
+  `recordedLast`/`recordedCompleted` (programs 4–5); the live `run_end` SSE
+  handler remains the authoritative live source and writes usage/split
+  directly. Intentional trust boundary, not open work.
 
 ## Local hygiene
 
@@ -312,13 +336,13 @@ cutoff, browser delete/recreate coverage) remain optional.
       `.tmp/wt-temp` KEPT (owner choice). Earlier merged lane worktrees +
       branches were removed in junction-guarded passes (`-d`/cherry `-D`),
       ≈3.0 GiB; keep-set intact (23/23).
-- [ ] **2026-12-01: nothing was removed or pruned.** The six program-4 lane
-      worktrees, the four program-3 lane worktrees, the 11
-      improvement-program lane worktrees and the earlier three lane worktrees
-      now hold merged commits; the five earlier decision worktrees and the 9
-      superseded WIP worktrees were content-audited and contain no unique work
-      (D1). Full inventory in `.tmp/review/fleet-inventory-2026-11-30.md`
-      (now **104** worktrees).
+- [ ] **2026-12-01: nothing was removed or pruned.** The seven program-5 lane
+      worktrees, the six program-4 lane worktrees, the four program-3 lane
+      worktrees, the 11 improvement-program lane worktrees and the earlier
+      three lane worktrees now hold merged commits; the five earlier decision
+      worktrees and the 9 superseded WIP worktrees were content-audited and
+      contain no unique work (D1). Full inventory in
+      `.tmp/review/fleet-inventory-2026-11-30.md` (now **111** worktrees).
 - [ ] This window's merged lane/acceptance worktrees are still present
       (`.tmp/wt-default-workspace`, `.tmp/wt-provider-model-picker`,
       `.tmp/wt-web-workspace`, `.tmp/accept-provider-picker`,

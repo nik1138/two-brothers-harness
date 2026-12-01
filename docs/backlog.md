@@ -2150,38 +2150,50 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 - **C2 CLI writer lock — keep the documented advisory contract.** CLI writes
   are not refused while a live writer owns the store; the docs remain the
   contract; revisit only if the contract changes.
-- **C4 mouse-wheel scrolling — deferred** for this release; an SGR
-  mouse-tracking slice needs an enter/leave restoration proof.
+- **C4 mouse-wheel scrolling — shipped as opt-in (program 5).** `tui --mouse`
+  / `TWO_BROTHERS_TUI_MOUSE=1` enables SGR `?1000h`+`?1006h` tracking, maps
+  wheel up/down to 3 transcript rows through the existing scroll model, ignores
+  overlays/pickers/approvals, and restores `?1006l`+`?1000l` exactly once on
+  every exit path; default off and mouse-off frames stay byte-identical. The
+  enter/leave restoration proof is `tests/tuimouse.test.ts`.
 - **A3 workspace enforcement — the serve slice shipped, the CLI/TUI slice is
   deferred.** Since 2026-12-01 the serve API refuses an unbound
   `POST /api/run`/`POST /api/runs` with 400 `select a workspace to start`
   before materializing anything; the web client was already the enforcing
   client. Direct CLI/TUI `run`/`chat`/`tui` still allow a tool-less start; the
   ~40-file hard `--workspace` requirement is tracked as A3b and needs the owner
-  to accept the contract break. **Still deferred after program 4** (the
-  contract break should be timed with the next release decision, not slipped
-  into a patch program).
-- **D2 session-store backup — shipped, with restore.** `sessions backup`
-  produces a lock-aware, layout-aware, manifest-backed local snapshot with
-  atomic finalize; `sessions restore` (program 4) verifies that manifest
+  to accept the contract break. **Still deferred after program 5** (program 5
+  added the additive honesty warning instead: explicit `work` mode with no
+  workspace emits one stable warning through every run path, including thrown
+  failures). The contract break should be timed with the next release decision,
+  not slipped into a patch program.
+- **D2 session-store backup — shipped, with restore and compression.** `sessions
+  backup` produces a lock-aware, layout-aware, manifest-backed local snapshot
+  with atomic finalize; `sessions restore` (program 4) verifies that manifest
   (`backup-manifest.json`: safe relative paths, regular files only, size +
   SHA-256, symlink/reparse components refused, real-path containment), refuses
   a non-empty target without `--force` and a live target writer lock in every
   case, stages on the same volume and swaps atomically with rollback, and
-  preserves `.layout.json` plus unknown top-level entries. Compression, remote
-  upload and scheduled snapshots remain out of scope; a manual snapshot
-  outside the checkout stays the policy default.
-- **Program 4 (2026-12-01, fourth session) — the recovery/residual slice.**
-  Shipped and independently accepted: `sessions restore` (with the P0
-  symlinked-directory escape fixed before acceptance), the web terminal
-  projection gate (`shouldApplyTerminalProjections`, cost restored on skip),
-  the rewind `unreadable`→422 split plus the `expected_revision` API doc and
-  the dialog lifecycle close, the TUI identical-attachment retry as a new
-  turn, and the read-only `doctor` writer-lock check (live/stale/malformed,
-  host-qualified stale guidance). Residuals recorded: latent same-class
-  projection writes in `refreshUsageForSession`/`syncRunOutcome`/`run_end`;
-  the rewind E2E allowlist width and shape nits; the senior grounding-note
-  wording. D1 worktree cleanup remains open (104 registered; nothing removed).
+  preserves `.layout.json` plus unknown top-level entries. `sessions backup
+  --compress` (program 5) writes gzip `format_version: 2` entries with
+  uncompressed + stored hashes; restore verifies the stored hash first,
+  decompresses with a manifest-bytes + 512 MiB bound and re-verifies the
+  uncompressed hash; plain v1 snapshots stay byte-identical. Remote upload and
+  scheduled snapshots remain out of scope; a manual snapshot outside the
+  checkout stays the policy default.
+- **Program 5 (2026-12-01, fifth session) — operator integrity & honesty.**
+  Shipped and independently accepted: `doctor` `sessions-integrity` (bounded
+  read-only scan for torn/interior-corrupt/unreadable sessions and interrupted
+  restore/backup staging leftovers), the work-mode honesty warning
+  (`result.warnings` + thrown-failure carriage + runtime/`run_end`/CLI),
+  `GET /api/health` (additive bounded status, no lock acquisition), the
+  completed web projection gate (`refreshUsageForSession`/`syncRunOutcome`),
+  compressed backups, and the hermetic CLI E2E backup→restore scenario with a
+  quickstart section. Reviews: work-mode needed two rounds plus a merged-tree
+  fixup (`main()` contract + modebytes/compactionv2 expectations), mouse one
+  (mixed-chunk byte loss), compress one (plain `--json` drift). The live
+  `run_end` write remains the intentional live trust boundary. D1 worktree
+  cleanup remains open (111 registered; nothing removed).
 - **Keybinding surfaces — the transcript slice shipped.** Schema v2
   (additive, v1 compatible) rebinds `tool-expand`/`copy`/`panel`; the full
   per-surface co-live model remains a design epic.
