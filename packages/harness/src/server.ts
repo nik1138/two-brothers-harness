@@ -5367,8 +5367,12 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         const originalWrite = res.write.bind(res) as (...args: unknown[]) => boolean;
         (res as unknown as { write: (...args: unknown[]) => boolean }).write = (...args: unknown[]) => {
           const chunk = args[0];
-          if (typeof chunk === "string") reqBytes += Buffer.byteLength(chunk);
-          else if (chunk instanceof Uint8Array) reqBytes += chunk.byteLength;
+          if (typeof chunk === "string") {
+            const enc = typeof args[1] === "string" ? (args[1] as BufferEncoding) : undefined;
+            reqBytes += Buffer.byteLength(chunk, enc);
+          } else if (chunk instanceof Uint8Array) {
+            reqBytes += chunk.byteLength;
+          }
           return originalWrite(...args);
         };
         const originalEnd = res.end.bind(res) as (...args: unknown[]) => http.ServerResponse;
@@ -5376,20 +5380,25 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           ...args: unknown[]
         ) => {
           const chunk = args[0];
-          if (typeof chunk === "string") reqBytes += Buffer.byteLength(chunk);
-          else if (chunk instanceof Uint8Array) reqBytes += chunk.byteLength;
+          if (typeof chunk === "string") {
+            const enc = typeof args[1] === "string" ? (args[1] as BufferEncoding) : undefined;
+            reqBytes += Buffer.byteLength(chunk, enc);
+          } else if (chunk instanceof Uint8Array) {
+            reqBytes += chunk.byteLength;
+          }
           return originalEnd(...args);
         };
         res.on("close", () => {
           if (reqLogged) return;
           reqLogged = true;
+          const method = req.method ?? "GET";
           serveLog.write({
             event: "request",
-            method: req.method ?? "GET",
+            method,
             path: reqPath,
             status: reqStatus || res.statusCode || 0,
             duration_ms: Math.max(0, Date.now() - reqStartedAt),
-            bytes: reqBytes,
+            bytes: method === "HEAD" ? 0 : reqBytes,
           });
         });
       }

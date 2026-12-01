@@ -322,3 +322,121 @@ test("serve log rejects invalid startup path", async () => {
     tmp.cleanup();
   }
 });
+
+test("serve log records HEAD responses with bytes 0", async () => {
+  const tmp = tmpdir("tb-log-head-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const srv = await startServer({ logFile });
+  try {
+    const head = await api(srv.base, "HEAD", "/api/health");
+    assert.ok(head.status > 0, "HEAD request should return a status");
+    // Server must remain healthy after HEAD.
+    const get = await api(srv.base, "GET", "/api/health");
+    assert.equal(get.status, 200);
+    await srv.close();
+    const lines = readLogLines(logFile);
+    const headLine = lines.find((l) => l.event === "request" && l.method === "HEAD" && l.path === "/api/health");
+    assert.ok(headLine, "missing HEAD request log line");
+    assert.equal(headLine.status, head.status);
+    assert.equal(headLine.bytes, 0);
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log records SSE request once on close with duration", async () => {
+  const tmp = tmpdir("tb-log-sse-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const srv = await startServer({ logFile });
+  try {
+    // /api/stream requires an existing session.
+    fs.writeFileSync(path.join(srv.dir, "sse.jsonl"), "", "utf-8");
+    const controller = new AbortController();
+    const res = await fetch(`${srv.base}/api/stream?session=sse.jsonl`, {
+      signal: controller.signal,
+      headers: { accept: "text/event-stream" },
+    });
+    assert.equal(res.status, 200);
+    // Read a bit to ensure the long-lived response is established, then close.
+    const reader = res.body?.getReader();
+    if (reader) {
+      await reader.read();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    controller.abort();
+    try { await reader?.cancel(); } catch { /* abort */ }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await srv.close();
+    const lines = readLogLines(logFile);
+    const sseLines = lines.filter((l) => l.event === "request" && l.path === "/api/stream");
+    assert.equal(sseLines.length, 1, `expected exactly one /api/stream log line, got ${sseLines.length}`);
+    assert.equal(sseLines[0].method, "GET");
+    assert.equal(sseLines[0].status, 200);
+    assert.equal(typeof sseLines[0].duration_ms, "number");
+    assert.ok(Number(sseLines[0].duration_ms) >= 0);
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log records concurrent requests as independent valid lines", async () => {
+  const tmp = tmpdir("tb-log-concurrent-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const srv = await startServer({ logFile });
+  try {
+    const [a, b] = await Promise.all([
+      api(srv.base, "GET", "/api/health?x=1"),
+      api(srv.base, "GET", "/api/plugins?y=2"),
+    ]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    await srv.close();
+    const lines = readLogLines(logFile);
+    const reqA = lines.find((l) => l.event === "request" && l.path === "/api/health");
+    const reqB = lines.find((l) => l.event === "request" && l.path === "/api/plugins");
+    assert.ok(reqA, "missing /api/health request log line");
+    assert.ok(reqB, "missing /api/plugins request log line");
+    for (const line of [reqA, reqB]) {
+      assert.equal(typeof line.status, "number");
+      assert.equal(typeof line.duration_ms, "number");
+      assert.equal(typeof line.bytes, "number");
+      // Each line must be independently valid JSON and bounded.
+      assert.ok(JSON.stringify(line).length <= 4096);
+    }
+    // Query must be stripped on both.
+    assert.equal(reqA.path, "/api/health");
+    assert.equal(reqB.path, "/api/plugins");
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log records writeHead-with-headers responses and accurate byte length", async () => {
+  const tmp = tmpdir("tb-log-bytes-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const srv = await startServer({ logFile });
+  try {
+    const res = await api(srv.base, "GET", "/api/health");
+    assert.equal(res.status, 200);
+    assert.ok(res.text.length > 0);
+    await srv.close();
+    const lines = readLogLines(logFile);
+    const req = lines.find((l) => l.event === "request" && l.method === "GET" && l.path === "/api/health");
+    assert.ok(req, "missing /api/health request log line");
+    assert.equal(req.status, 200);
+    // writeHead is used with a headers object by writeJson; the line is still logged.
+    assert.equal(typeof req.bytes, "number");
+    // Byte accounting should match the actual UTF-8 byte length of the response body.
+    assert.equal(req.bytes, Buffer.byteLength(res.text, "utf8"));
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
