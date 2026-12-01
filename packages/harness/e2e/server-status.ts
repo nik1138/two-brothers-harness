@@ -716,10 +716,12 @@ async function suiteModeContract(
   profile: ContractProfile,
 ): Promise<SuiteOutcome> {
   const dir = mkTempDir("tb-e2e-mode-");
+  const wsDir = mkTempDir("tb-e2e-mode-ws-");
   const srv = await startServer(api, dir, profile.configFactory);
   const where = `server-mode-contract (${profile.label})`;
   const records: Record<string, unknown>[] = [];
   try {
+    const workspaceId = await registerWorkspace(srv.base, wsDir);
     const defaultMode = String(profile.configFactory().mode);
     check(defaultMode.length > 0, `${where}: config factory returned an empty default mode`);
 
@@ -730,6 +732,7 @@ async function suiteModeContract(
       task: MODE_TASK,
       mode: "consult",
       session: explicitSession,
+      workspace_id: workspaceId,
     });
     const immediate = await getRun(srv.base, explicit.runId);
     check(immediate.mode === "consult", `${where}: immediate record mode ${String(immediate.mode)} (expected consult)`);
@@ -756,6 +759,7 @@ async function suiteModeContract(
     const fallback = await submitRun(srv.base, {
       task: MODE_TASK,
       session: `mode-default-${stamp()}.jsonl`,
+      workspace_id: workspaceId,
     });
     const fallbackFinal = await waitTerminal(srv.base, fallback.runId, profile.timeoutMs);
     check(
@@ -770,6 +774,7 @@ async function suiteModeContract(
       task: "Name one risk of tight deadlines",
       mode: "work",
       session: explicitSession,
+      workspace_id: workspaceId,
     });
     const adoptedFinal = await waitTerminal(srv.base, adopted.runId, profile.timeoutMs);
     check(adoptedFinal.mode === "work", `${where}: adopted run mode ${String(adoptedFinal.mode)}`);
@@ -801,7 +806,7 @@ async function suiteModeContract(
     }
 
     // invalid modes are still rejected before a record exists
-    const bad = await httpJson(srv.base, "POST", "/api/runs", { task: MODE_TASK, mode: "bogus" });
+    const bad = await httpJson(srv.base, "POST", "/api/runs", { task: MODE_TASK, mode: "bogus", workspace_id: workspaceId });
     check(bad.status === 400, `${where}: invalid mode -> HTTP ${bad.status} (expected 400)`);
 
     const evidenceFile = writeEvidence(runsDir, `server-mode-contract-${profile.label}-records`, records);
@@ -814,6 +819,7 @@ async function suiteModeContract(
   } finally {
     await srv.close();
     rmDir(dir);
+    rmDir(wsDir);
   }
 }
 
@@ -842,6 +848,7 @@ async function suiteErrorRestart(
   profile: ErrorProfile,
 ): Promise<SuiteOutcome> {
   const dir = mkTempDir("tb-e2e-restart-");
+  const wsDir = mkTempDir("tb-e2e-restart-ws-");
   const where = `server-error-restart (${profile.label})`;
   try {
     let runId = "";
@@ -852,10 +859,12 @@ async function suiteErrorRestart(
 
     const first = await startServer(api, dir, profile.configFactory, profile.providerOverrides?.());
     try {
+      const workspaceId = await registerWorkspace(first.base, wsDir);
       const submitted = await submitRun(first.base, {
         task: "fail on purpose",
         mode: "auto",
         session: `fail-${stamp()}.jsonl`,
+        workspace_id: workspaceId,
       });
       runId = submitted.runId;
       session = submitted.session;
@@ -936,6 +945,7 @@ async function suiteErrorRestart(
     }
   } finally {
     rmDir(dir);
+    rmDir(wsDir);
   }
 }
 
