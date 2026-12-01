@@ -57,6 +57,7 @@ import { normalizeEffortValue, type EffortValue } from "./effort.ts";
 import { runFailureUsage, runFailureWarnings } from "./harness.ts";
 import { emptyUsage, ProviderAbortError, type UsageTotals } from "./provider.ts";
 import type { ApprovalBroker } from "./permissions.ts";
+import type { MetricsRegistry } from "./metrics.ts";
 import type { RunApprovalBroker, RunEndEvent, RuntimeEvent, UsageByRole } from "./runevents.ts";
 import { isCostPromptFamily } from "./cost.ts";
 import type { SettingsStore } from "./settings_store.ts";
@@ -1268,13 +1269,16 @@ export class RunManager {
   private readonly _dispatch = new DispatchQueue();
   private _workerLoops = 0;
   private readonly _persist: PersistHook | null;
+  private readonly _metrics: MetricsRegistry | null;
 
-  constructor(options: { persist?: PersistHook; workers?: number } = {}) {
+  constructor(options: { persist?: PersistHook; workers?: number; metrics?: MetricsRegistry } = {}) {
     const fromEnv = Number.parseInt(process.env.TWO_BROTHERS_WORKERS ?? "", 10);
     const configured = options.workers ?? (Number.isFinite(fromEnv) ? fromEnv : 2);
-    // Python parity: max(1, int(workers)) — 0/negative clamp to 1
+    // Python parity: max(1, int(workers)) - 0/negative clamp to 1
     this._workers = Number.isFinite(configured) ? Math.max(1, configured) : 2;
     this._persist = options.persist ?? null;
+    this._metrics = options.metrics ?? null;
+    this._syncRunGauges();
   }
 
   // -- submission / queries ---------------------------------------------------
@@ -1303,6 +1307,7 @@ export class RunManager {
     this._records.set(record.runId, record);
     this._order.push(record.runId);
     this._pending.push(record);
+    this._metrics?.increment("runs_submitted");
     this._emit(record, { type: "run_status", status: "queued" });
     this._pump();
     this._pruneTerminalRuns();
@@ -1322,18 +1327,29 @@ export class RunManager {
   /**
    * Live run counts for the additive `/api/health` endpoint. "active" counts
    * runs currently executing or parked on an operator approval (`running` +
-   * `waiting`) — both are doing work from the operator's perspective, but
+   * `waiting`) - both are doing work from the operator's perspective, but
    * `waiting` is parked rather than consuming a provider call. "queued" counts
    * runs accepted but not yet dispatched. Terminal runs are excluded.
+   * "waiting" is the subset of active runs currently parked on an approval.
    */
-  counts(): { active: number; queued: number } {
+  counts(): { active: number; queued: number; waiting: number } {
     let active = 0;
     let queued = 0;
+    let waiting = 0;
     for (const record of this._records.values()) {
       if (record.status === "running" || record.status === "waiting") active += 1;
+      if (record.status === "waiting") waiting += 1;
       else if (record.status === "queued") queued += 1;
     }
-    return { active, queued };
+    return { active, queued, waiting };
+  }
+
+  private _syncRunGauges(): void {
+    if (this._metrics === null) return;
+    const c = this.counts();
+    this._metrics.set("runs_active", c.active);
+    this._metrics.set("runs_queued", c.queued);
+    this._metrics.set("runs_awaiting_approval", c.waiting);
   }
 
   /**
@@ -1391,6 +1407,7 @@ export class RunManager {
       record.finished = nowSeconds();
       record.finish();
     }
+    this._syncRunGauges();
     return record;
   }
 
@@ -1689,6 +1706,7 @@ export class RunManager {
     const withMeta = event as RuntimeEvent & { run_id?: string; at?: number };
     if (withMeta.run_id === undefined) withMeta.run_id = record.runId;
     if (withMeta.at === undefined) withMeta.at = nowSeconds();
+    this._observeMetrics(withMeta);
     record.emit(withMeta);
     if (this._persist !== null) {
       try {
@@ -1696,6 +1714,58 @@ export class RunManager {
       } catch {
         // the sidecar must never break a run
       }
+    }
+  }
+
+  private _observeMetrics(event: RuntimeEvent & { run_id?: string; at?: number }): void {
+    const m = this._metrics;
+    if (m === null) return;
+    const e = event as unknown as Record<string, unknown>;
+    switch (e.type) {
+      case "run_status":
+        this._syncRunGauges();
+        break;
+      case "run_end": {
+        const status = String(e.status ?? "");
+        if (status === "completed") m.increment("runs_completed");
+        else if (status === "failed") m.increment("runs_failed");
+        else if (status === "cancelled") m.increment("runs_cancelled");
+        this._syncRunGauges();
+        break;
+      }
+      case "tool_completed": {
+        m.increment("tool_calls");
+        if (e.status === "error") m.increment("tool_errors");
+        break;
+      }
+      case "approval_requested":
+        m.increment("approvals_requested");
+        break;
+      case "approval_auto_allowed":
+        m.increment("approvals_allowed");
+        break;
+      case "approval_auto_denied":
+        m.increment("approvals_denied");
+        break;
+      case "approval_resolved": {
+        const decision = String(e.decision ?? "");
+        if (decision === "allow") m.increment("approvals_allowed");
+        else if (decision === "deny") m.increment("approvals_denied");
+        break;
+      }
+      case "call_usage": {
+        const usage = e.usage;
+        if (usage && typeof usage === "object") {
+          const u = usage as Record<string, unknown>;
+          const inp = Number(u.input_tokens);
+          const out = Number(u.output_tokens);
+          if (Number.isFinite(inp) && inp > 0) m.increment("tokens_input", Math.trunc(inp));
+          if (Number.isFinite(out) && out > 0) m.increment("tokens_output", Math.trunc(out));
+        }
+        break;
+      }
+      default:
+        break;
     }
   }
 }

@@ -433,6 +433,7 @@ import {
 } from "./settings_store.ts";
 import { discoverSkills, type SkillCatalog } from "./skills.ts";
 import { SpillStore } from "./spill.ts";
+import { MetricsRegistry } from "./metrics.ts";
 import { RunApprovalBroker, RuntimeEventStore, type UsageByRole } from "./runevents.ts";
 import {
   isSubagentId,
@@ -1121,6 +1122,8 @@ export interface ServerState {
    */
   childControls: Map<string, SubagentControlHandle>;
   runs: RunManager;
+  /** In-memory process-local metrics (additive /api/metrics). */
+  metrics: MetricsRegistry;
   plugins: PluginManager;
   /** Resolves once the startup plugin load finishes (fail-soft by design). */
   pluginsReady: Promise<void>;
@@ -1423,7 +1426,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   // store for every workspace-bound run. It is a session side artifact (never
   // a protocol/session record); the store creates its directories lazily.
   const undoRoot = path.join(sessionsDir, "undo");
-  const runs = new RunManager({ persist: runtimeEvents.asPersist(), workers: options.workers });
+  const metrics = new MetricsRegistry({ version: readPackageVersion() });
+  const runs = new RunManager({ persist: runtimeEvents.asPersist(), workers: options.workers, metrics });
   const providerOverrides = options.providerOverrides ?? null;
 
   // Shared plugin selection (owner decision 2026-11-03): one list, both
@@ -1477,6 +1481,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     subagents,
     childControls,
     runs,
+    metrics,
     plugins,
     pluginsReady,
     pluginSelection,
@@ -2795,9 +2800,10 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         errors.push(`writer lock: ${scrubHealthDiagnostic(exc instanceof Error ? exc.message : String(exc))}`);
       }
 
-      let runs = { active: 0, queued: 0 };
+      let runCounts = { active: 0, queued: 0 };
       try {
-        runs = state.runs.counts();
+        const c = state.runs.counts();
+        runCounts = { active: c.active, queued: c.queued };
       } catch (exc) {
         errors.push(`runs: ${scrubHealthDiagnostic(exc instanceof Error ? exc.message : String(exc))}`);
       }
@@ -2808,13 +2814,29 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         version: packageVersion,
         started_at: startedAt,
         uptime_s: Math.max(0, Math.floor((Date.now() - startedMs) / 1000)),
-        runs,
+        runs: runCounts,
         writer_lock: writerLock,
       };
       // Bounded, secret-free diagnostic. The server is serving, so ok stays
       // true; operators get a hint that one field is degraded.
       if (errors.length > 0) body.error = scrubHealthDiagnostic(errors.join("; ")).slice(0, 200);
       return body;
+    }),
+  );
+
+  routes.push(
+    compileRoute("GET", "/api/metrics", (ctx) => {
+      const runCounts = state.runs.counts();
+      state.metrics.set("runs_active", runCounts.active);
+      state.metrics.set("runs_queued", runCounts.queued);
+      state.metrics.set("runs_awaiting_approval", runCounts.waiting);
+      state.metrics.set("sse_clients", sseClients.size);
+      ctx.res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      ctx.res.end(JSON.stringify(state.metrics.snapshot()));
+      return HANDLED;
     }),
   );
 
@@ -3135,6 +3157,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const store = storeFor(sessionFileName(session));
       if (!store.exists()) throw new HttpError(404, "not found");
       ctx.res.writeHead(200, SSE_HEADERS);
+      trackSseClient(ctx.res);
       let sent = 0;
       let closed = false;
       ctx.req.on("close", () => {
@@ -4989,6 +5012,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         ctx.res.end();
       });
       ctx.res.writeHead(200, SSE_HEADERS);
+      trackSseClient(ctx.res);
       // Live thinking/text deltas are ephemeral NAMED frames written straight
       // from the record's in-memory fan-out: no `id:` line, so the `?after`
       // cursor and the EventSource last-event-id stay on persisted typed
@@ -5151,6 +5175,15 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   // -- dispatch --------------------------------------------------------------------
 
   const sseResponses = new Set<http.ServerResponse>();
+  const sseClients = new Set<http.ServerResponse>();
+  const trackSseClient = (res: http.ServerResponse): void => {
+    sseClients.add(res);
+    state.metrics.set("sse_clients", sseClients.size);
+    res.on("close", () => {
+      sseClients.delete(res);
+      state.metrics.set("sse_clients", sseClients.size);
+    });
+  };
 
   function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
     const payload = JSON.stringify(body === undefined ? null : body);

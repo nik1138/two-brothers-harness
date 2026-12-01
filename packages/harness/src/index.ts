@@ -319,6 +319,18 @@ export {
   type SteerResult,
 } from "./runtime.ts";
 export {
+  MetricsRegistry,
+  METRIC_VERSION,
+  COUNTER_KEYS,
+  GAUGE_KEYS,
+  type CounterName,
+  type GaugeName,
+  type CountersSnapshot,
+  type GaugesSnapshot,
+  type MetricsSnapshot,
+  type MetricsRegistryOptions,
+} from "./metrics.ts";
+export {
   type Provider,
   type ProviderKind,
   type Tool,
