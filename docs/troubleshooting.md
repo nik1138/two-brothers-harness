@@ -17,9 +17,10 @@ Exit codes: `0` when no check failed, `1` when at least one check failed, `2` on
 a usage error. Warnings never fail the report. In `--json`, each check carries
 `id`, `label`, `status` and an optional `detail`; the ids are `engine` (Node
 engine), `settings` (Settings file), `sessions-dir` (Sessions directory),
-`roles` (Role configuration), `endpoint` (Provider endpoint), `web-assets` (Web
-assets), `plugins` (Plugins directory), `tui-keys` (TUI keys file),
-`tui-history` (TUI prompt history) and `mcp-config` (MCP configuration).
+`writer-lock` (Writer lock), `roles` (Role configuration), `endpoint`
+(Provider endpoint), `web-assets` (Web assets), `plugins` (Plugins directory),
+`tui-keys` (TUI keys file), `tui-history` (TUI prompt history) and
+`mcp-config` (MCP configuration).
 
 ## No provider or model configured
 
@@ -134,6 +135,7 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 | `sessions-dir` fails: `exists but is not a directory` | `sessions-dir` | Point `--sessions-dir` at a directory, or remove the file occupying that path. |
 | `sessions-dir` fails: `is not writable — check directory permissions` | `sessions-dir` | Grant write permission or choose another directory. The writability probe writes and deletes one `.doctor-*.tmp` file. |
 | `sessions-dir` warns: `not found — it will be created on first run` | `sessions-dir` | No action needed; `doctor` deliberately does not create it. `serve` creates the directory on startup, or create it yourself. |
+| `writer-lock` warns: `stale writer lock: ... is not running; the store is not locked ...` | `writer-lock` | A crashed or killed `serve`/TUI left `<sessions-dir>/.writer.json` behind. Remove the file only when no `serve`/TUI writer is running; never while a writer is alive. You can also let the next `serve`/TUI replace it. If `doctor` reports a live writer instead (`a live ... writer holds the store; writes may refuse`), do not delete the lock — stop that writer or wait for it to finish. Malformed/unknown-shape/unreadable locks are also reported as warnings; inspect the named path and remove it only when no `serve`/TUI writer is running. |
 | `settings` fails: `is not valid JSON — fix or delete it` | `settings` | Fix or delete `<sessions-dir>/settings.json`; it is recreated on the first settings save. The generic message is intentional — a parser message could quote the file's bytes, including a key. |
 | `settings` warns: `not found — it will be created on the first settings save` | `settings` | No action needed; `onboard` writes the file, or save Settings in the web UI. |
 | Settings saves fail after a downgrade with `settings.json schema version N was written by a newer release` | The file carries a top-level `version` above the supported `1`: it was written by a newer release. Reads still work (`GET /api/settings` reports `schema.writable: false`), but every write is refused rather than dropping sections this release does not know. | Upgrade back to the newer release, or restore/back up `settings.json` and remove the newer sections before downgrading. A legacy file without a version needs no action — it normalizes to `version: 1` on the next save. |

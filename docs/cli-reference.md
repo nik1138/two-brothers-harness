@@ -935,11 +935,13 @@ any file could not be removed.
 Local, read-only diagnostics: one `[pass]` / `[warn]` / `[fail]` / `[skip]`
 line per check, in this order — Node engine (the package's `>= 22.19` floor),
 settings file (`<sessions-dir>/settings.json`), sessions-directory
-writability, per-role provider configuration (kind, base URL, model, key
-presence), the provider endpoint (`GET {base-url}/models`; skipped for
-`mock`), built web assets, the `<cwd>/plugins` directory, the TUI keys file,
-the TUI prompt history file and the MCP config named by
-`TWO_BROTHERS_MCP_CONFIG`. API keys are never printed. The endpoint probe is
+writability, the sessions-store writer lock (`.writer.json`: absent, live,
+stale, malformed or unknown-liveness — read-only; never written or deleted),
+per-role provider configuration (kind, base URL, model, key presence), the
+provider endpoint (`GET {base-url}/models`; skipped for `mock`), built web
+assets, the `<cwd>/plugins` directory, the TUI keys file, the TUI prompt
+history file and the MCP config named by `TWO_BROTHERS_MCP_CONFIG`. API keys
+are never printed. The endpoint probe is
 bounded by `--timeout` (seconds, default 5) and only runs for `openai`.
 
 The two TUI rows are read-only and content-blind: `tui-keys` resolves the same

@@ -188,6 +188,7 @@ test("report lists every check in deterministic order and is stable across runs"
         "engine",
         "settings",
         "sessions-dir",
+        "writer-lock",
         "roles",
         "endpoint",
         "web-assets",
@@ -796,7 +797,7 @@ test("web assets default to the packaged/repo candidates without throwing", asyn
     });
     const web = requireCheck(report, "web-assets");
     assert.ok(["pass", "warn"].includes(web.status));
-    assert.equal(report.checks.length, 10);
+    assert.equal(report.checks.length, 11);
   });
 });
 
@@ -1226,6 +1227,118 @@ test("mcp-config: --json carries the check additively and stays warn-tolerant", 
 });
 
 // ---------------------------------------------------------------------------
+// writer lock
+// ---------------------------------------------------------------------------
+
+test("writer-lock: absent lock passes", async () => {
+  await withTempDir(async (dir) => {
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "writer-lock");
+    assert.equal(check.status, "pass");
+    assert.equal(check.detail, "no writer lock (the store is unlocked)");
+  });
+});
+
+test("writer-lock: live lock warns with owner/pid/created and does not suggest deletion", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const lockPath = path.join(sessionsDir, ".writer.json");
+    const lock = { owner: "serve", pid: 4242, created: "2026-01-01T00:00:00.000Z" };
+    writeFileAt(lockPath, JSON.stringify(lock));
+    const report = await runDoctor(
+      baseOptions(dir, { isProcessAlive: () => true }),
+    );
+    const check = requireCheck(report, "writer-lock");
+    assert.equal(check.status, "warn");
+    assert.match(check.detail ?? "", /live serve writer holds the store/);
+    assert.match(check.detail ?? "", /pid 4242/);
+    assert.match(check.detail ?? "", /created 2026-01-01T00:00:00.000Z/);
+    assert.match(check.detail ?? "", /writes may refuse/);
+    assert.doesNotMatch(check.detail ?? "", /remove/i);
+    assert.equal(fs.readFileSync(lockPath, "utf-8"), JSON.stringify(lock), "lock file is never written");
+  });
+});
+
+test("writer-lock: stale lock warns with safe removal action", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const lockPath = path.join(sessionsDir, ".writer.json");
+    writeFileAt(
+      lockPath,
+      JSON.stringify({ owner: "tui", pid: 99999, created: "2026-02-03T04:05:06.000Z" }),
+    );
+    const report = await runDoctor(
+      baseOptions(dir, { isProcessAlive: () => false }),
+    );
+    const check = requireCheck(report, "writer-lock");
+    assert.equal(check.status, "warn");
+    assert.match(check.detail ?? "", /stale writer lock: tui pid 99999 from 2026-02-03T04:05:06\.000Z is not running/);
+    assert.match(check.detail ?? "", /store is not locked/);
+    assert.match(check.detail ?? "", /remove .*\.writer\.json or let the next serve\/TUI replace it/);
+  });
+});
+
+test("writer-lock: malformed or unknown-shape lock warns and names the path", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const lockPath = path.join(sessionsDir, ".writer.json");
+
+    writeFileAt(lockPath, "{not json");
+    const malformed = requireCheck(await runDoctor(baseOptions(dir)), "writer-lock");
+    assert.equal(malformed.status, "warn");
+    assert.match(malformed.detail ?? "", /not valid JSON/);
+    assert.ok((malformed.detail ?? "").includes(lockPath));
+
+    writeFileAt(lockPath, JSON.stringify({ owner: "serve", pid: "nope", created: "2026-01-01T00:00:00.000Z" }));
+    const badShape = requireCheck(await runDoctor(baseOptions(dir)), "writer-lock");
+    assert.equal(badShape.status, "warn");
+    assert.match(badShape.detail ?? "", /unknown shape/);
+    assert.ok((badShape.detail ?? "").includes(lockPath));
+
+    writeFileAt(lockPath, JSON.stringify([1, 2, 3]));
+    const notObject = requireCheck(await runDoctor(baseOptions(dir)), "writer-lock");
+    assert.equal(notObject.status, "warn");
+    assert.match(notObject.detail ?? "", /unknown shape/);
+  });
+});
+
+test("writer-lock: JSON report contains the check and leaks no secret beyond the lock path", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const lockPath = path.join(sessionsDir, ".writer.json");
+    const secret = "sk-writer-lock-secret";
+    writeFileAt(
+      lockPath,
+      JSON.stringify({ owner: "serve", pid: 7, created: "2026-01-01T00:00:00.000Z" }),
+    );
+    const report = await runDoctor(
+      baseOptions(dir, {
+        config: openaiConfig({ apiKey: secret }),
+        fetchImpl: fakeFetch(() => modelsResponse("senior-model", "junior-model")).fetchImpl,
+        isProcessAlive: () => false,
+      }),
+    );
+    const check = requireCheck(report, "writer-lock");
+    assert.equal(check.id, "writer-lock");
+    assert.equal(check.status, "warn");
+
+    const body = JSON.parse(JSON.stringify(report)) as DoctorReport;
+    const jsonCheck = body.checks.find((entry) => entry.id === "writer-lock");
+    assert.ok(jsonCheck, "machine report contains writer-lock");
+    assert.equal(jsonCheck.status, "warn");
+
+    const rendered = JSON.stringify(body) + "\n" + formatDoctorReport(report).join("\n");
+    assert.ok(!rendered.includes(secret), "API key must not leak");
+    // The lock path is the only path this check is expected to name; it is allowed.
+    assert.ok((jsonCheck.detail ?? "").includes(lockPath));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // formatting and never-throw guarantees
 // ---------------------------------------------------------------------------
 
@@ -1258,13 +1371,13 @@ test("runDoctor never throws on partial or hostile input and still reports every
       settingsPath: path.join(dir, "settings.json"),
       webRoots: [],
     } as DoctorOptions);
-    assert.equal(partial.checks.length, 10);
+    assert.equal(partial.checks.length, 11);
     assert.equal(partial.ok, false, "openai roles without a base URL fail");
     assert.match(requireCheck(partial, "roles").detail ?? "", /no senior base URL/);
 
     const noOptions = await runDoctor({ cwd: dir } as unknown as DoctorOptions);
     assert.equal(typeof noOptions.ok, "boolean");
-    assert.equal(noOptions.checks.length, 10);
+    assert.equal(noOptions.checks.length, 11);
 
     const hostile = await runDoctor({
       config: makeConfig({ provider: "mock" }),
@@ -1274,7 +1387,7 @@ test("runDoctor never throws on partial or hostile input and still reports every
       webRoots: ["", 42 as unknown as string, path.join(dir, "web")],
       timeoutMs: Number.NaN,
     } as unknown as DoctorOptions);
-    assert.equal(hostile.checks.length, 10);
+    assert.equal(hostile.checks.length, 11);
     assert.ok(hostile.checks.every((check) => typeof check.label === "string"));
   });
 });

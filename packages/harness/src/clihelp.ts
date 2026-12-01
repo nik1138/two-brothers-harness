@@ -1190,7 +1190,8 @@ defineCommand({
   usage: ["doctor [--json] [--sessions-dir <dir>] [--timeout <s>] [provider flags]"],
   description:
     "Run a fixed, local diagnostic pass in a stable order: Node engine, settings " +
-    "file, sessions-directory writability, per-role provider configuration, the " +
+    "file, sessions-directory writability, the sessions-store writer lock " +
+    "(.writer.json, read-only), per-role provider configuration, the " +
     "provider endpoint (skipped for mock), built web assets, the plugins " +
     "directory, the TUI keys and prompt-history files, and the MCP config file " +
     "named by TWO_BROTHERS_MCP_CONFIG (read only — no MCP server is started). " +
@@ -1833,7 +1834,11 @@ export function renderMainHelp(
       style,
     ),
     paintHelpLine(
-      "  two-brothers doctor [--json]   check the engine, settings, sessions, roles,",
+      "  two-brothers doctor [--json]   check the engine, settings, sessions, writer",
+      style,
+    ),
+    paintHelpLine(
+      "                                 lock, roles,",
       style,
     ),
     paintHelpLine(
