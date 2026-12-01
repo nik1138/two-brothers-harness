@@ -13,12 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now includes a read-only `writer-lock` check (deterministic order, after
   `sessions-dir`) for `<sessions-dir>/.writer.json`. An absent lock passes; a
   live lock warns naming the owner/pid/created and never suggests deletion; a
-  stale lock (dead pid) warns with the exact safe action (remove the file only
-  when no `serve`/TUI writer is running, or let the next `serve`/TUI replace
-  it); unreadable, malformed, unknown-shape or unknown-liveness locks warn and
-  never fail doctor. The check is read-only and takes an additive injectable
-  `isProcessAlive(pid)` seam for hermetic tests. Docs: `docs/cli-reference.md`,
-  `docs/troubleshooting.md`.
+  stale lock (dead pid on this host) warns with host-qualified guidance (if the
+  sessions directory is shared across machines, verify on the owning host before
+  removing; otherwise remove the file only when no `serve`/TUI writer is
+  running, or let the next `serve`/TUI replace it); unreadable, malformed,
+  unknown-shape or unknown-liveness locks warn and never fail doctor, and
+  unknown-liveness gives no removal advice. The check is read-only and takes an
+  additive injectable `isProcessAlive(pid)` seam for hermetic tests. Docs:
+  `docs/cli-reference.md`, `docs/troubleshooting.md`.
 
 - **Serve runs require a workspace:** `POST /api/run` and `POST /api/runs`
   now refuse an unbound run (no explicit `workspace_id` and no session-linked

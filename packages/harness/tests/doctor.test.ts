@@ -1260,7 +1260,7 @@ test("writer-lock: live lock warns with owner/pid/created and does not suggest d
   });
 });
 
-test("writer-lock: stale lock warns with safe removal action", async () => {
+test("writer-lock: stale lock warns with host-qualified safe removal action", async () => {
   await withTempDir(async (dir) => {
     const sessionsDir = path.join(dir, "sessions");
     fs.mkdirSync(sessionsDir, { recursive: true });
@@ -1274,9 +1274,49 @@ test("writer-lock: stale lock warns with safe removal action", async () => {
     );
     const check = requireCheck(report, "writer-lock");
     assert.equal(check.status, "warn");
-    assert.match(check.detail ?? "", /stale writer lock: tui pid 99999 from 2026-02-03T04:05:06\.000Z is not running/);
-    assert.match(check.detail ?? "", /store is not locked/);
-    assert.match(check.detail ?? "", /remove .*\.writer\.json or let the next serve\/TUI replace it/);
+    assert.match(
+      check.detail ?? "",
+      /stale writer lock on this host: tui pid 99999 from 2026-02-03T04:05:06\.000Z is not running here/,
+    );
+    assert.match(
+      check.detail ?? "",
+      /if the sessions directory is shared across machines, verify on the owning host before removing; otherwise remove .*\.writer\.json or let the next serve\/TUI replace it/,
+    );
+    assert.doesNotMatch(check.detail ?? "", /store is not locked/);
+  });
+});
+
+test("writer-lock: unknown or throwing liveness warns with no removal advice", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const lockPath = path.join(sessionsDir, ".writer.json");
+    writeFileAt(
+      lockPath,
+      JSON.stringify({ owner: "serve", pid: 4242, created: "2026-01-01T00:00:00.000Z" }),
+    );
+
+    const unknown = requireCheck(
+      await runDoctor(baseOptions(dir, { isProcessAlive: () => "unknown" })),
+      "writer-lock",
+    );
+    assert.equal(unknown.status, "warn");
+    assert.match(unknown.detail ?? "", /process liveness unknown/);
+    assert.doesNotMatch(unknown.detail ?? "", /remove/i);
+
+    const throwing = requireCheck(
+      await runDoctor(
+        baseOptions(dir, {
+          isProcessAlive: () => {
+            throw new Error("boom");
+          },
+        }),
+      ),
+      "writer-lock",
+    );
+    assert.equal(throwing.status, "warn");
+    assert.match(throwing.detail ?? "", /process liveness unknown/);
+    assert.doesNotMatch(throwing.detail ?? "", /remove/i);
   });
 });
 

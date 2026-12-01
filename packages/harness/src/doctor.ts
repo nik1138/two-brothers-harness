@@ -22,8 +22,9 @@
  *                created on first run") because doctor must not create it
  *   writer-lock  sessions store writer lock (.writer.json): absent = pass, a
  *                live lock = warn naming owner/pid/created, a stale lock = warn
- *                with the exact safe action, unreadable/malformed/unknown-shape
- *                or unknown liveness = warn. Read-only; never writes or deletes.
+ *                with host-qualified safe-removal guidance, unreadable/malformed/
+ *                unknown-shape or unknown liveness = warn. Read-only; never writes
+ *                or deletes.
  *   roles        per-role provider kind / base URL / model; `mock` needs no
  *                endpoint or models, so it passes
  *   endpoint     kind-aware model discovery with a timeout: OpenAI-compatible
@@ -401,7 +402,7 @@ function checkWriterLock(
     );
   }
 
-  const owner = typeof parsed.owner === "string" ? parsed.owner : "";
+  const owner = typeof parsed.owner === "string" ? parsed.owner.trim() : "";
   const pid = typeof parsed.pid === "number" ? parsed.pid : Number.NaN;
   const created = typeof parsed.created === "string" ? parsed.created : "";
   if (!owner || !Number.isInteger(pid) || pid <= 0 || !created) {
@@ -433,14 +434,14 @@ function checkWriterLock(
       id,
       label,
       "warn",
-      `stale writer lock: ${owner} pid ${pid} from ${created} is not running; the store is not locked (remove ${lockPath} or let the next serve/TUI replace it)`,
+      `stale writer lock on this host: ${owner} pid ${pid} from ${created} is not running here; if the sessions directory is shared across machines, verify on the owning host before removing; otherwise remove ${lockPath} or let the next serve/TUI replace it`,
     );
   }
   return makeCheck(
     id,
     label,
     "warn",
-    `writer lock: ${owner} pid ${pid} from ${created} — process liveness unknown; inspect before removing ${lockPath}`,
+    `writer lock: ${owner} pid ${pid} from ${created} — process liveness unknown; verify on the owning host before taking any action on ${lockPath}`,
   );
 }
 
