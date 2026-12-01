@@ -283,6 +283,19 @@ export interface RunRecordAcceptance {
   reason: RunRecordRejection
 }
 
+/**
+ * Whether a terminal run record may write the session's newest-run projections
+ * (usage, usage_by_role, cost, cost_by_role, error card, retry). These describe
+ * the newest run, so a record the ledger accepted but refused to record as the
+ * newest/completed projection (an accepted-but-superseded same-second record)
+ * must write nothing. The normal path is unchanged: the newest failed run
+ * records `recordedLast`, and the newest completed run records
+ * `recordedCompleted`.
+ */
+export function shouldApplyTerminalProjections(accepted: RunRecordAcceptance): boolean {
+  return accepted.accepted && (accepted.recordedLast || accepted.recordedCompleted)
+}
+
 function rejection(reason: RunRecordRejection): RunRecordAcceptance {
   return { accepted: false, recordedLast: false, recordedCompleted: false, reason }
 }

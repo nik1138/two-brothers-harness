@@ -158,6 +158,7 @@ import {
   pruneLastSeen,
   RunRecordLedger,
   saveLastSeen,
+  shouldApplyTerminalProjections,
 } from './sessionStatus'
 import type {
   CompletedRunInfo,
@@ -1849,12 +1850,28 @@ function finalizeRun(
   // pick up the persisted usage counters and the run record's error when the
   // stream did not deliver them (reconnect fallback, stop) — best-effort
   // Clear the previous run's estimate before the fetch: run_end has already
-  // installed the new run's usage, so a slow or failed getRun must never pair
-  // that usage with the old cost. The record's cost (or null) overwrites it.
+  // installed the new run's usage, so a slow/failed getRun must never pair that
+  // usage with the old cost. The record's cost (or null) overwrites it on the
+  // applied path. An accepted-but-superseded record must not write projections
+  // and must not wipe a newer completion's displayed cost, so capture and restore
+  // the previous cost when the projection gate skips; a fetch failure leaves the
+  // cleared cost in place to preserve the pairing invariant.
+  const prevRunCost = runCostBySession.value[entry.session] ?? null
+  const prevRunCostByRole = runCostByRoleBySession.value[entry.session] ?? null
   runCostBySession.value = { ...runCostBySession.value, [entry.session]: null }
-  // The per-role estimate is refreshed from the same terminal record, so it is
-  // cleared together with the merged cost to avoid pairing new usage with it.
   runCostByRoleBySession.value = { ...runCostByRoleBySession.value, [entry.session]: null }
+  const restoreRunCost = () => {
+    // Only restore the values we cleared: a concurrent write wins.
+    if (runCostBySession.value[entry.session] === null) {
+      runCostBySession.value = { ...runCostBySession.value, [entry.session]: prevRunCost }
+    }
+    if (runCostByRoleBySession.value[entry.session] === null) {
+      runCostByRoleBySession.value = {
+        ...runCostByRoleBySession.value,
+        [entry.session]: prevRunCostByRole,
+      }
+    }
+  }
   const recordRequest = runLedger.beginRunRead(entry.session)
   getRun(runId)
     .then((rec) => {
@@ -1862,10 +1879,22 @@ function finalizeRun(
       const accepted = recordRun(rec, recordRequest, {
         completed: authoritativeCompleted && rec.status === 'completed',
       })
-      // A rejected terminal record (deleted or superseded session) must not
-      // write usage, cost or the error card either — every one of those
-      // describes a run of a session the ledger says this record is not from.
-      if (!accepted.accepted) return
+      // Terminal projections (usage, usage_by_role, cost, cost_by_role, error
+      // card) describe the newest run. A record the ledger rejected (deleted or
+      // superseded session) proves nothing, and a record it accepted but refused
+      // to record as the newest/completed projection (same-second cross-run
+      // ordering: accepted but recordedLast/recordedCompleted both false) is a
+      // superseded run — neither may overwrite a newer completion's projections.
+      // Restore cost cleared before the fetch so a skipped projection does not
+      // leave the session showing wiped cost.
+      if (!accepted.accepted) {
+        restoreRunCost()
+        return
+      }
+      if (!shouldApplyTerminalProjections(accepted)) {
+        restoreRunCost()
+        return
+      }
       if (rec.usage) {
         runUsageBySession.value = { ...runUsageBySession.value, [entry.session]: rec.usage }
       }

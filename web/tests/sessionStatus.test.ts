@@ -29,6 +29,7 @@ import {
   runFinishedAtMs,
   runRecordOrder,
   saveLastSeen,
+  shouldApplyTerminalProjections,
   shouldRecordRun,
 } from '../src/sessionStatus.ts'
 import type { LiveRunState } from '../src/sessionStatus.ts'
@@ -930,4 +931,60 @@ test('persistence: roundtrip under the versioned key, bounded, fail-soft', () =>
 
   storage.setItem(SESSION_SEEN_STORAGE_KEY, '{"broken":')
   assert.deepEqual({ ...loadLastSeen({ storage }) }, {})
+})
+
+test('terminal projections: helper is the truth table for newest-run writes', () => {
+  const base = {
+    accepted: true,
+    recordedLast: false,
+    recordedCompleted: false,
+    reason: 'ok' as const,
+  }
+  assert.equal(shouldApplyTerminalProjections({ ...base, accepted: false, reason: 'deleted' }), false)
+  assert.equal(shouldApplyTerminalProjections(base), false, 'accepted but superseded writes nothing')
+  assert.equal(shouldApplyTerminalProjections({ ...base, recordedLast: true }), true)
+  assert.equal(shouldApplyTerminalProjections({ ...base, recordedCompleted: true }), true)
+  assert.equal(
+    shouldApplyTerminalProjections({ ...base, recordedLast: true, recordedCompleted: true }),
+    true,
+  )
+})
+
+test('terminal projections: an accepted-but-superseded same-second record must not write projections', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  // Newer completed record establishes the newest/completed projections.
+  const newerRead = ledger.beginRunRead('s')
+  const newer = runRecord({
+    run_id: 'run-newer',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const newerAccepted = ledger.acceptRun(newer, newerRead, { newest: true, completed: true })
+  assert.equal(newerAccepted.accepted, true)
+  assert.equal(newerAccepted.recordedLast, true)
+  assert.equal(newerAccepted.recordedCompleted, true)
+  ledger.finishRunRead(newerRead)
+
+  // Older same-session terminal record, same created second, arrives on a newer
+  // token but is not an authoritative newest/completed read: the gate accepts it,
+  // the ordering refuses both projections, so the helper must block writes.
+  const olderRead = ledger.beginRunRead('s')
+  const older = runRecord({
+    run_id: 'run-older',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const olderAccepted = ledger.acceptRun(older, olderRead)
+  assert.equal(olderAccepted.accepted, true)
+  assert.equal(olderAccepted.recordedLast, false)
+  assert.equal(olderAccepted.recordedCompleted, false)
+  assert.equal(shouldApplyTerminalProjections(olderAccepted), false)
+  ledger.finishRunRead(olderRead)
 })
