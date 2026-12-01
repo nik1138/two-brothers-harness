@@ -865,8 +865,8 @@ docs-only cleanup `92af62a` after it does not change tested code):
 package suite **2 488 tests** (2 480 pass, 0 fail, 8 skips on Windows, in both
 `npm test` and `npm run test:spawn`), web
 suite **668/668**, hermetic CLI E2E **19/19** on sources and `--dist`, fault
-injection **7/7**, hermetic server E2E **4/4**, browser E2E **47 PASS, 0 FAIL,
-1 opt-in `real` skip** in the raw log over the 46 hermetic scenario blocks
+injection **7/7**, hermetic server E2E **4/4**, browser E2E **41 PASS, 0 FAIL,
+1 opt-in `real` skip** in the raw log over the 40 hermetic scenario blocks
 (the `chat/resume` block reports chat and resume as separate lines),
 browser-E2E helper tests **20/20** (14 freshness + 6 registry), offline smoke
 **PASS**, `npm run typecheck`
@@ -1225,10 +1225,14 @@ missing-backend SKIP report, guarded by `e2e/skip-registry.test.mjs`; it
 currently holds **46 labels**. The prose above narrates the recent waves, not
 every scenario, so it is neither the count nor the enumeration. The last
 **full-matrix** validated run is the web-controls integration merge `f05a719` —
-**47 PASS, 0 FAIL, 1 expected real-model SKIP** over those 46 blocks (the
+**46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
 `chat/resume` block prints one line for chat and one for resume), with
 browser-E2E helper suites **20/20** (14 freshness + 6 registry), web suite
-**796/796**, and `npm run build` green. The `settings-provider-setup` scenario
+**796/796**, and `npm run build` green. This lane added the
+`session-delete-recreate` hermetic scenario to the current registry (46 labels,
+47 hermetic result names, so the current matrix expectation is 47 PASS + 1
+opt-in `real` skip); the full matrix has not been run in this lane and will be
+re-validated on the merged tree. The `settings-provider-setup` scenario
 also cancels and then confirms provider-key clearance, asserts the PUT carries
 `clear_api_key` without `api_key`, and verifies `api_key_set` becomes false. The
 queue dock and the session-scope approval decisions remain covered by the web
