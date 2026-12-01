@@ -410,6 +410,16 @@ export const FLAGS: Record<string, FlagHelp> = {
     value: "<n>",
     description: "limit the number of rows or events printed",
   },
+  session: {
+    name: "session",
+    value: "<name>",
+    description: "filter runs by session name",
+  },
+  status: {
+    name: "status",
+    value: "<status>",
+    description: "filter runs by status",
+  },
   format: {
     name: "format",
     value: "<markdown|json|html>",
@@ -1093,6 +1103,41 @@ defineCommand({
 });
 
 defineCommand({
+  name: "runs",
+  summary: "inspect run history from session runtime sidecars",
+  commandLine: "two-brothers runs <list|show> [flags]",
+  usage: [
+    "runs list [--sessions-dir <dir>] [--session <name>] [--status <status>] [--limit <n>] [--json]",
+    "runs show <run_id> [--sessions-dir <dir>] [--limit <n>] [--json]",
+  ],
+  description:
+    "Read-only run history over session runtime sidecars " +
+    "(<sessions-dir>/runtime/<session>.events.jsonl and the directory-layout " +
+    "equivalent). After a serve/TUI restart the in-memory RunManager is gone, " +
+    "but the sidecars still hold run_status, tool, approval and result events. " +
+    "`runs list` groups events by run id (newest first, default limit 50, capped " +
+    "at 500) and prints a human table or JSON {runs, limited, ...}; a " +
+    "missing store prints an honest empty list and exits 0. `runs show <run_id>` " +
+    "prints one run's bounded event timeline (default 200 events, capped at 500); " +
+    "an unknown id exits 1 with `run <id> not found`. Scanning is bounded by per-file " +
+    "and total byte caps; skipped over-cap files are reported as `limited` with a count. " +
+    "Neither subcommand acquires the store writer lock and both work while a live server owns the store.",
+  flags: ["sessions-dir", "session", "status", "limit", "json", "help"],
+  flagNotes: {
+    json: "print JSON instead of human text: list emits {runs, limited, skipped_files, scanned_bytes, max_file_bytes, max_total_bytes}; show emits {run, events, limited, skipped_files}",
+    limit: "list: cap the rows (default 50, max 500); show: cap the timeline events (default 200, max 500)",
+    session: "list: only runs from this session name (with or without .jsonl)",
+    status: "list: only runs whose derived status matches this value",
+  },
+  examples: [
+    "two-brothers runs list --sessions-dir sessions",
+    "two-brothers runs list --session my-session --status completed --json",
+    "two-brothers runs show run-abc123 --sessions-dir sessions",
+    "two-brothers runs show run-abc123 --json --limit 50",
+  ],
+});
+
+defineCommand({
   name: "spill",
   summary: "inspect and prune spilled tool-output files",
   commandLine: "two-brothers spill <stats|gc> [flags]",
@@ -1475,6 +1520,7 @@ export const COMMAND_ORDER: readonly string[] = [
   "tui",
   "serve",
   "sessions",
+  "runs",
   "spill",
   "models",
   "mcp",

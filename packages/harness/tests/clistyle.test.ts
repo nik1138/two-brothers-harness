@@ -245,7 +245,7 @@ test("terminalWidth: stdout columns are ignored when stdout is not a TTY", (t) =
 
 test("clihelp: every renderer strips back to its plain bytes", () => {
   const style = ansi16Style();
-  const commands = ["run", "chat", "tui", "serve", "sessions", "doctor", "help"] as const;
+  const commands = ["run", "chat", "tui", "serve", "sessions", "runs", "doctor", "help"] as const;
   const pairs: Array<[string, string]> = [
     ["main help", renderMainHelp()],
     ["full help", renderFullHelp()],
