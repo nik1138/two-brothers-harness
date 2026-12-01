@@ -988,3 +988,121 @@ test('terminal projections: an accepted-but-superseded same-second record must n
   assert.equal(shouldApplyTerminalProjections(olderAccepted), false)
   ledger.finishRunRead(olderRead)
 })
+
+// App.vue has no component harness in web/tests; these cases cover the pure
+// ledger/helper contract that refreshUsageForSession and syncRunOutcome gate on.
+test('terminal projections: refreshUsageForSession shape records authoritative completed hint', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const firstRead = ledger.beginRunRead('s')
+  const first = runRecord({
+    run_id: 'run-a',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const firstAccepted = ledger.acceptRun(first, firstRead, { completed: true })
+  assert.equal(firstAccepted.accepted, true)
+  assert.equal(shouldApplyTerminalProjections(firstAccepted), true)
+  ledger.finishRunRead(firstRead)
+
+  // Same-second completed record on a later token with the completed hint is
+  // authoritative for the completed/undo projection: the helper stays true so
+  // refreshUsageForSession may write newest-run projections.
+  const secondRead = ledger.beginRunRead('s')
+  const second = runRecord({
+    run_id: 'run-b',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const secondAccepted = ledger.acceptRun(second, secondRead, { completed: true })
+  assert.equal(secondAccepted.accepted, true)
+  assert.equal(secondAccepted.recordedCompleted, true)
+  assert.equal(shouldApplyTerminalProjections(secondAccepted), true)
+  ledger.finishRunRead(secondRead)
+})
+
+test('terminal projections: syncRunOutcome shape records authoritative newest/completed hints', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const firstRead = ledger.beginRunRead('s')
+  const first = runRecord({
+    run_id: 'run-a',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const firstAccepted = ledger.acceptRun(first, firstRead, { newest: true, completed: true })
+  assert.equal(firstAccepted.accepted, true)
+  assert.equal(firstAccepted.recordedLast, true)
+  assert.equal(firstAccepted.recordedCompleted, true)
+  assert.equal(shouldApplyTerminalProjections(firstAccepted), true)
+  ledger.finishRunRead(firstRead)
+
+  // A same-second record accepted on a later token with the newest/completed
+  // hints is still recorded: syncRunOutcome may write error/retry projections.
+  const secondRead = ledger.beginRunRead('s')
+  const second = runRecord({
+    run_id: 'run-b',
+    session: 's',
+    status: 'failed',
+    error: 'boom',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const secondAccepted = ledger.acceptRun(second, secondRead, { newest: true, completed: false })
+  assert.equal(secondAccepted.accepted, true)
+  assert.equal(secondAccepted.recordedLast, true)
+  assert.equal(secondAccepted.recordedCompleted, false)
+  assert.equal(shouldApplyTerminalProjections(secondAccepted), true)
+  ledger.finishRunRead(secondRead)
+})
+
+test('terminal projections: accepted-but-superseded sync/refresh replies write nothing', () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const newestRead = ledger.beginRunRead('s')
+  const newest = runRecord({
+    run_id: 'run-newest',
+    session: 's',
+    status: 'completed',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  assert.equal(
+    shouldApplyTerminalProjections(
+      ledger.acceptRun(newest, newestRead, { newest: true, completed: true }),
+    ),
+    true,
+  )
+  ledger.finishRunRead(newestRead)
+
+  // A later non-authoritative reply is accepted by the ledger but records
+  // neither newest nor completed projection; refreshUsageForSession and
+  // syncRunOutcome must leave the current display untouched.
+  const staleRead = ledger.beginRunRead('s')
+  const stale = runRecord({
+    run_id: 'run-stale',
+    session: 's',
+    status: 'failed',
+    error: 'stale',
+    created: FINISHED_SEC,
+    finished: FINISHED_SEC,
+  })
+  const staleAccepted = ledger.acceptRun(stale, staleRead)
+  assert.equal(staleAccepted.accepted, true)
+  assert.equal(staleAccepted.recordedLast, false)
+  assert.equal(staleAccepted.recordedCompleted, false)
+  assert.equal(shouldApplyTerminalProjections(staleAccepted), false)
+  ledger.finishRunRead(staleRead)
+})

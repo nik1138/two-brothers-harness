@@ -1559,9 +1559,14 @@ async function refreshUsageForSession(session: string) {
     // The newest completed record is also the session-scoped undo target. It is
     // discovered via the pool poll, so it cannot carry a workspace link; the
     // action copy says the link is unknown rather than pretending.
-    // A rejected reply (deleted/unproven/superseded session) proves nothing:
-    // none of the usage/cost state below may be written next to it.
-    if (!recordRun(latest, request, { completed: true }).accepted) return
+    const accepted = recordRun(latest, request, { completed: true })
+    // Terminal projection gate invariant: a rejected reply (deleted/unproven/
+    // superseded session) proves nothing, and an accepted-but-superseded
+    // same-second record (recordedLast/recordedCompleted both false) must not
+    // overwrite a newer completion's newest-run projections. Leave the current
+    // display untouched on either skip; only ledger finish / refresh side
+    // effects below still run.
+    if (!shouldApplyTerminalProjections(accepted)) return
     runUsageBySession.value = { ...runUsageBySession.value, [session]: latest.usage ?? null }
     // Additive per-role split: a rebuilt pre-feature record omits the field,
     // so this clears to null instead of keeping another run's split.
@@ -1615,13 +1620,17 @@ async function syncRunOutcome(session: string) {
       (a, b) => (b.finished || b.created || 0) - (a.finished || a.created || 0),
     )[0]
     if (!latest) return
-    // Rejected reply → no error card and no retry action either: both describe
-    // a run of this session, and the ledger just said this record is not one.
     const accepted = recordRun(latest, request, {
       newest: true,
       completed: latest.status === 'completed',
     })
-    if (!accepted.accepted) return
+    // Terminal projection gate invariant: the error card and retry action
+    // describe the newest run of this session. A rejected reply proves nothing,
+    // and an accepted-but-superseded same-second record (recordedLast/
+    // recordedCompleted both false) must not write or clear them — leave the
+    // current display untouched so a newer completion's projections survive.
+    // Only ledger finish / refresh side effects below still run.
+    if (!shouldApplyTerminalProjections(accepted)) return
     if (latest.status === 'failed') {
       setRunError(session, latest.error || runErrorBySession.value[session] || 'Run failed')
       if (!retryBySession.value[session]) {
@@ -2040,6 +2049,9 @@ function handleRunEvent(runId: string, raw: string, eventId: string) {
       reportError(String(data.message ?? 'run error'))
       break
     case 'run_end': {
+      // Live SSE run_end is authoritative for the followed run (not a polled
+      // run record), so it writes usage/split here and then finalizes; the
+      // terminal projection gate applies only to run-record reads, not this path.
       if (data.usage) {
         runUsageBySession.value = { ...runUsageBySession.value, [run.session]: data.usage }
       }
