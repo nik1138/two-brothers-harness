@@ -391,6 +391,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   TUI turn still sets `dedupeInitialTask: true` so `harness.run` never appends
   a second copy of the pre-appended task. Tests:
   `tests/tuiintegration.test.ts`.
+- **A superseded terminal run record no longer overwrites newer web projections:**
+  the web's `finalizeRun` now writes usage, `usage_by_role`, `cost`,
+  `cost_by_role` and the session error card only when the run-record ledger
+  actually recorded the reply as the newest (or newest-completed) projection —
+  `shouldApplyTerminalProjections(acceptance)` — not merely when the reply was
+  accepted. A same-second cross-run record that the ordering gate refused
+  therefore leaves a newer completion's displayed numbers untouched, and the
+  cost slots are restored on both skip paths (a rejected reply and an
+  accepted-but-superseded one) instead of being left cleared; a failed
+  terminal-record fetch still clears them, preserving the usage/cost pairing
+  invariant. Latent same-class writes in `refreshUsageForSession`,
+  `syncRunOutcome` and the live `run_end` path are unchanged and recorded.
+  Tests: `web/tests/sessionStatus.test.ts`.
+- **A rewind failure says "unreadable", not "changed":** a token-bound rewind
+  whose session file cannot be read (permission/IO) is now HTTP **422** with
+  the bounded detail `session file is unreadable; nothing was deleted` instead
+  of the misleading 409 stale-preview advice. Stale (changed) and
+  deleted-after-preview sessions keep the 409 refresh copy, corrupt files keep
+  422, and every refusal still writes nothing and leaves the runtime sidecar
+  alone (`verifiedRewindRefusal`). The rewind API documentation now records the
+  additive optional `expected_revision` preview token and the real status
+  split, and the web rewind dialog closes when the selected session changes or
+  is deleted; the `rewound` reload targets only the still-selected session.
+  Tests: `tests/sessionrewind.test.ts`, `tests/server.test.ts`,
+  `web/tests/sessionRewind.test.ts`; docs: `docs/cli-reference.md`.
 - **Cost matching never prices a `-lite`/`-mini`/`-nano` sibling as its
   bigger model:** the longest-prefix fallback in `priceForModel` now rejects
   a candidate when the requested id continues with a sibling size segment

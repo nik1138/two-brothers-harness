@@ -2158,11 +2158,30 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   before materializing anything; the web client was already the enforcing
   client. Direct CLI/TUI `run`/`chat`/`tui` still allow a tool-less start; the
   ~40-file hard `--workspace` requirement is tracked as A3b and needs the owner
-  to accept the contract break.
-- **D2 session-store backup — shipped.** `sessions backup` produces a
-  lock-aware, layout-aware, manifest-backed local snapshot with atomic
-  finalize; restore/compression/scheduling remain out of scope (a manual
-  snapshot outside the checkout is the policy default).
+  to accept the contract break. **Still deferred after program 4** (the
+  contract break should be timed with the next release decision, not slipped
+  into a patch program).
+- **D2 session-store backup — shipped, with restore.** `sessions backup`
+  produces a lock-aware, layout-aware, manifest-backed local snapshot with
+  atomic finalize; `sessions restore` (program 4) verifies that manifest
+  (`backup-manifest.json`: safe relative paths, regular files only, size +
+  SHA-256, symlink/reparse components refused, real-path containment), refuses
+  a non-empty target without `--force` and a live target writer lock in every
+  case, stages on the same volume and swaps atomically with rollback, and
+  preserves `.layout.json` plus unknown top-level entries. Compression, remote
+  upload and scheduled snapshots remain out of scope; a manual snapshot
+  outside the checkout stays the policy default.
+- **Program 4 (2026-12-01, fourth session) — the recovery/residual slice.**
+  Shipped and independently accepted: `sessions restore` (with the P0
+  symlinked-directory escape fixed before acceptance), the web terminal
+  projection gate (`shouldApplyTerminalProjections`, cost restored on skip),
+  the rewind `unreadable`→422 split plus the `expected_revision` API doc and
+  the dialog lifecycle close, the TUI identical-attachment retry as a new
+  turn, and the read-only `doctor` writer-lock check (live/stale/malformed,
+  host-qualified stale guidance). Residuals recorded: latent same-class
+  projection writes in `refreshUsageForSession`/`syncRunOutcome`/`run_end`;
+  the rewind E2E allowlist width and shape nits; the senior grounding-note
+  wording. D1 worktree cleanup remains open (104 registered; nothing removed).
 - **Keybinding surfaces — the transcript slice shipped.** Schema v2
   (additive, v1 compatible) rebinds `tool-expand`/`copy`/`panel`; the full
   per-surface co-live model remains a design epic.
