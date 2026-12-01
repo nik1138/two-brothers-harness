@@ -895,7 +895,7 @@ skips then).
 
 Hermetic offline CLI E2E: `npm run test:e2e:cli` (sources) /
 `npm run test:e2e:cli:dist` (built `dist/cli.js`) drive the CLI as a
-subprocess against the mock provider — **19 scenarios**: consult, chat-repl,
+subprocess against the mock provider — **20 scenarios**: consult, chat-repl,
 help, work, session+resume, mcp, serve, doctor (`--json`), completions
 (`bash`), config (`--json`, masked keys), dry-run (plan text/JSON, no session
 file), stdin (`run -`), sessions-json, sessions-show, sessions-search
@@ -904,9 +904,12 @@ stdout, `--output` file, missing session exit 1), sessions-fork (whole-session
 and `--at` prefix copies, dense `seq`, `parent` sidecar, source untouched,
 `--json` result), sessions-rewind (two-turn session rewound honestly, the
 session's runtime sidecar cleared while another session's sidecar is
-untouched, `--json` summary) and style (FORCE_COLOR/
+untouched, `--json` summary), sessions-backup-restore (quiescent
+`sessions backup` manifest + session files, `sessions restore` byte-identical
+round trip, `--dry-run` restore writes nothing, non-empty target without
+`--force` refused) and style (FORCE_COLOR/
 NO_COLOR paint matrix, `stripAnsi` byte-identity, machine modes escape-free,
-palette pinning). Both runners pass all 19 scenarios (`node e2e/cli.ts` and
+palette pinning). Both runners pass all 20 scenarios (`node e2e/cli.ts` and
 `--dist`). The human consult scenario's anchors follow the text
 layout — separated envelope blocks, the `── decision ──` rule, the compact
 `tokens … in / … out · … calls` footer and no `tokens:` line on stdout — and

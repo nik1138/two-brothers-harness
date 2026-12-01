@@ -900,6 +900,102 @@ async function scenarioSessionsRewind(): Promise<string> {
 }
 
 /**
+ * `sessions backup` then `sessions restore`: snapshot a small mock session
+ * store, verify manifest + session files are present, restore byte-identically,
+ * assert dry-run writes nothing and a non-empty target is refused without --force.
+ */
+async function scenarioSessionsBackupRestore(): Promise<string> {
+  const dir = mkTempDir("tb-cli-sessions-backup-restore-");
+  try {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const sessionFile = path.join(sessionsDir, "demo.jsonl");
+    const created = runCli([
+      "run", "Name one benefit of code review",
+      "--provider", "mock",
+      "--session-file", sessionFile,
+    ]);
+    check(created.status === 0, `setup run exit code ${created.status}: ${created.stderr.slice(-300)}`);
+
+    const backupDir = path.join(dir, "backup");
+    const backup = runCli([
+      "sessions", "backup",
+      "--sessions-dir", sessionsDir,
+      "--out", backupDir,
+      "--json",
+    ]);
+    check(backup.status === 0, `sessions backup exit code ${backup.status}: ${backup.stderr.slice(-300)}`);
+    let backupPayload: { ok?: unknown; manifest?: { files?: Array<{ path?: unknown }> } };
+    try {
+      backupPayload = JSON.parse(backup.stdout) as typeof backupPayload;
+    } catch {
+      throw new CheckError(`sessions backup --json is not JSON: ${backup.stdout.slice(0, 200)}`);
+    }
+    check(backupPayload.ok === true, `backup JSON did not report ok: ${backup.stdout.slice(0, 200)}`);
+    const manifestPath = path.join(backupDir, "backup-manifest.json");
+    check(fs.existsSync(manifestPath), "backup-manifest.json was not written");
+    check(fs.existsSync(path.join(backupDir, "demo.jsonl")), "backed-up session file missing");
+    const manifestFiles = backupPayload.manifest?.files ?? [];
+    check(Array.isArray(manifestFiles) && manifestFiles.some((f) => f.path === "demo.jsonl"), "manifest did not list demo.jsonl");
+
+    const restoredDir = path.join(dir, "restored");
+    const restore = runCli([
+      "sessions", "restore",
+      "--from", backupDir,
+      "--sessions-dir", restoredDir,
+      "--json",
+    ]);
+    check(restore.status === 0, `sessions restore exit code ${restore.status}: ${restore.stderr.slice(-300)}`);
+    let restorePayload: { ok?: unknown; dry_run?: unknown };
+    try {
+      restorePayload = JSON.parse(restore.stdout) as typeof restorePayload;
+    } catch {
+      throw new CheckError(`sessions restore --json is not JSON: ${restore.stdout.slice(0, 200)}`);
+    }
+    check(restorePayload.ok === true, `restore JSON did not report ok: ${restore.stdout.slice(0, 200)}`);
+    const originalBytes = fs.readFileSync(sessionFile);
+    const restoredBytes = fs.readFileSync(path.join(restoredDir, "demo.jsonl"));
+    check(originalBytes.equals(restoredBytes), "restored session file is not byte-identical");
+
+    // --dry-run verifies and writes nothing.
+    const dryRunTarget = path.join(dir, "dry-run-target");
+    const dryRun = runCli([
+      "sessions", "restore",
+      "--from", backupDir,
+      "--sessions-dir", dryRunTarget,
+      "--dry-run",
+      "--json",
+    ]);
+    check(dryRun.status === 0, `dry-run restore exit code ${dryRun.status}: ${dryRun.stderr.slice(-300)}`);
+    let dryRunPayload: { ok?: unknown; dry_run?: unknown };
+    try {
+      dryRunPayload = JSON.parse(dryRun.stdout) as typeof dryRunPayload;
+    } catch {
+      throw new CheckError(`dry-run restore --json is not JSON: ${dryRun.stdout.slice(0, 200)}`);
+    }
+    check(dryRunPayload.ok === true && dryRunPayload.dry_run === true, "dry-run restore JSON not ok/dry_run");
+    check(!fs.existsSync(dryRunTarget), "dry-run restore wrote a target directory");
+
+    // Non-empty target without --force is refused.
+    const nonEmpty = path.join(dir, "non-empty");
+    fs.mkdirSync(nonEmpty, { recursive: true });
+    fs.writeFileSync(path.join(nonEmpty, "keep.txt"), "keep", "utf-8");
+    const refused = runCli([
+      "sessions", "restore",
+      "--from", backupDir,
+      "--sessions-dir", nonEmpty,
+      "--json",
+    ]);
+    check(refused.status !== 0, `non-empty restore without --force unexpectedly exited ${refused.status}`);
+    check(fs.existsSync(path.join(nonEmpty, "keep.txt")), "refused restore mutated the non-empty target");
+
+    return "backup manifest+files present, restore byte-identical, dry-run writes nothing, non-empty target refused";
+  } finally {
+    rmDir(dir);
+  }
+}
+
+/**
  * Terminal styling matrix in a real subprocess: FORCE_COLOR paints the human
  * surfaces and stripping the paint reproduces the plain bytes; NO_COLOR stays
  * plain; FORCE_COLOR wins over NO_COLOR; the machine output modes
@@ -1029,6 +1125,7 @@ const SCENARIOS: Array<{ name: string; run: () => Promise<string> }> = [
   { name: "sessions-export", run: scenarioSessionsExport },
   { name: "sessions-fork", run: scenarioSessionsFork },
   { name: "sessions-rewind", run: scenarioSessionsRewind },
+  { name: "sessions-backup-restore", run: scenarioSessionsBackupRestore },
   { name: "style", run: scenarioStyle },
 ];
 
