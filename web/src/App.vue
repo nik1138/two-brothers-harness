@@ -158,6 +158,7 @@ import {
   pruneLastSeen,
   RunRecordLedger,
   saveLastSeen,
+  shouldApplyTerminalProjections,
 } from './sessionStatus'
 import type {
   CompletedRunInfo,
@@ -1862,10 +1863,14 @@ function finalizeRun(
       const accepted = recordRun(rec, recordRequest, {
         completed: authoritativeCompleted && rec.status === 'completed',
       })
-      // A rejected terminal record (deleted or superseded session) must not
-      // write usage, cost or the error card either — every one of those
-      // describes a run of a session the ledger says this record is not from.
+      // Terminal projections (usage, usage_by_role, cost, cost_by_role, error
+      // card) describe the newest run. A record the ledger rejected (deleted or
+      // superseded session) proves nothing, and a record it accepted but refused
+      // to record as the newest/completed projection (same-second cross-run
+      // ordering: accepted but recordedLast/recordedCompleted both false) is a
+      // superseded run — neither may overwrite a newer completion's projections.
       if (!accepted.accepted) return
+      if (!shouldApplyTerminalProjections(accepted)) return
       if (rec.usage) {
         runUsageBySession.value = { ...runUsageBySession.value, [entry.session]: rec.usage }
       }
