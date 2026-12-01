@@ -282,6 +282,17 @@ export async function setSessionWorkspace(
   )
 }
 
+/** Pin or unpin a session; pinned rows sort first in the sidebar. */
+export async function setSessionPinned(
+  name: string,
+  pinned: boolean,
+): Promise<SessionRenameResult> {
+  return request<SessionRenameResult>(
+    `/api/sessions/${encodeURIComponent(name)}`,
+    json('PATCH', { pinned }),
+  )
+}
+
 /** Remove a session plus its metadata/runtime sidecars (stops a live run first). */
 export async function deleteSession(name: string): Promise<{ deleted: string }> {
   return request<{ deleted: string }>(`/api/sessions/${encodeURIComponent(name)}`, {

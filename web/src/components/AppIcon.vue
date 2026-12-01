@@ -25,6 +25,7 @@ export const APP_ICON_NAMES = [
   'warning',
   'refresh',
   'download',
+  'pin',
 ] as const
 
 export type AppIconName = (typeof APP_ICON_NAMES)[number]
@@ -222,6 +223,11 @@ const accessibleLabel = computed(() => props.label?.trim() || undefined)
       <path d="M12 4v10.5" />
       <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
       <path d="M5 19.5h14" />
+    </template>
+
+    <template v-else-if="resolvedName === 'pin'">
+      <path d="M9 4h6l-1 5 2 2v2H8v-2l2-2-1-5Z" />
+      <path d="M12 13v7" />
     </template>
   </svg>
 </template>

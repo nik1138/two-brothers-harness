@@ -35,6 +35,7 @@ import {
   listWorkspaces,
   previewRunUndo,
   reorderWorkspaces,
+  setSessionPinned,
   setSessionWorkspace,
   startRun,
   steerRun,
@@ -3117,6 +3118,25 @@ function onStopShortcut(e: KeyboardEvent): void {
   }
 }
 
+/** Pin/unpin a session optimistically; roll back and report one bounded error on failure. */
+async function onSessionPinned(name: string, pinned: boolean): Promise<void> {
+  const previous = sessions.value
+  const had = previous.some((session) => session.name === name)
+  if (!had) return
+  sessions.value = previous.map((session) =>
+    session.name === name ? { ...session, pinned } : session,
+  )
+  try {
+    await setSessionPinned(name, pinned)
+  } catch (e) {
+    sessions.value = sessions.value.map((session) =>
+      session.name === name ? { ...session, pinned: !pinned } : session,
+    )
+    const detail = e instanceof ApiError ? e.message : 'request failed'
+    showNotice(`Could not ${pinned ? 'pin' : 'unpin'} session: ${detail}`)
+  }
+}
+
 /** Sidebar deleted a session: drop the selection/view state if it was open, then re-list. */
 function onSessionDeleted(name: string) {
   if (rewindTarget.value?.session === name) rewindTarget.value = null
@@ -3413,6 +3433,7 @@ onUnmounted(() => {
       @filter-workspace="onFilterWorkspace"
       @deleted="onSessionDeleted"
       @forked="onSessionForked"
+      @set-pinned="onSessionPinned"
       @rename-workspace="openWorkspaceRename"
       @move-workspace="onMoveWorkspace"
       :theme-mode="themeMode"

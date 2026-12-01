@@ -28,6 +28,8 @@ export interface SessionInfo {
   title?: string
   /** Linked workspace, if any. */
   workspace_id?: string
+  /** Operator-pinned for quick access; pinned rows sort first in the sidebar. */
+  pinned?: boolean
 }
 
 export interface SessionDetail {

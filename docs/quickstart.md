@@ -650,10 +650,10 @@ the same hero appears inside a selected session that has no transcript yet.
    searches sessions, workspaces, and actions; from two typed characters it
    also searches message content across all sessions and lists the hits in a
    `Messages` group. The sidebar footer's Light/Dark/System selector sets the
-   theme. A session row's `⋯` menu can rename the session, export it as
-   Markdown, JSON or a self-contained HTML page, fork it into a new session
-   (`Fork session…`, unavailable while a run is active for that session), or
-   delete it. An operator message in the transcript also offers a **Rewind**
+   theme. A session row's `⋯` menu can pin or unpin the session (pinned sessions sort first within their
+   workspace group), rename it, export it as Markdown, JSON or a self-contained
+   HTML page, fork it into a new session (`Fork session…`, unavailable while a
+   run is active for that session), or delete it. An operator message in the transcript also offers a **Rewind**
    action: after a destructive confirmation it removes that task and
    everything after it from the session file while keeping the earlier
    transcript (unavailable while a run is active or the context is being
