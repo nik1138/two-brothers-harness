@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`sessions import`:** `two-brothers sessions import <file>` brings one
+  exported session into a store. Accepts the JSON export object produced by
+  `sessions export --format json` (top-level `envelopes` array) or raw JSONL
+  (one envelope per line, blank lines skipped). Every envelope is strictly
+  validated (object, integer `seq`, protocol `from`/`to`/`kind`, object
+  `payload`, bounded string fields); the whole import is rejected with up to 5
+  bounded issues and no payload echo on validation failure. Accepted envelopes
+  are renumbered densely `1..N` in input order and written atomically; the
+  target name follows the server's flattened session-name rules, existing
+  targets require `--force`, a live writer lock is refused, and the store layout
+  (`.layout.json` dirs or flat default) is honored. `--dry-run` reports without
+  writing; `--json` emits `{ok,name,path,layout,envelopes,renumbered,dry_run,replaced}`.
+  No metadata/title sidecars are created. Docs: `docs/cli-reference.md`,
+  `docs/session-storage.md`.
+
 - **`GET /api/health` liveness/readiness probe:** the `serve` backend now exposes
   an additive, read-only `GET /api/health` endpoint returning bounded JSON with
   `ok`, `name` (`"two-brothers"`), package `version`, `started_at`, integer

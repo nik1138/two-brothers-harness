@@ -220,6 +220,17 @@ two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [-
   `2` usage.
 
 
+## Import
+
+`sessions import <file>` validates one exported session (JSON export object with
+an `envelopes` array, or raw JSONL) and writes it into the store with dense
+`seq` renumbering. The target name follows the server's flattened session-name
+rules; an existing target is refused unless `--force`, and `--force` replaces it
+atomically (temp + rename). A live writer lock is refused. Writes follow the
+store layout (`.layout.json` selects dirs; absent marker means flat). No
+metadata/title sidecars are created. See
+[`docs/cli-reference.md`](cli-reference.md#sessions-import-file---name-name---sessions-dir-dir---force---dry-run---json).
+
 ## Operational checks
 
 - `two-brothers doctor --sessions-dir <dir>` checks writability and session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic).

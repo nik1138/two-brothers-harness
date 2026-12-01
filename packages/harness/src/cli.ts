@@ -131,6 +131,7 @@ import {
 } from "./sessionlayout.ts";
 import { backupSessionsStore } from "./sessionbackup.ts";
 import { restoreSessionsStore } from "./sessionrestore.ts";
+import { importSession } from "./sessionimport.ts";
 import { mergeSeedPresets, presetById, presetIds, seedPresets } from "./presets.ts";
 import { repeatToolGuardFromEnv } from "./repeatguard.ts";
 import { toNdjsonLine, type StreamEvent } from "./runstream.ts";
@@ -3917,6 +3918,75 @@ function migrateSessionsCommand(
     : 0;
 }
 
+async function importSessionCommand(
+  sessionsDir: string,
+  args: string[],
+  nameRaw: unknown,
+  jsonMode: boolean,
+  dryRun: boolean,
+  force: boolean,
+  io: CliIO,
+): Promise<number> {
+  if (args.length === 0) {
+    return sessionsUsageError(
+      "no import file: sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]",
+      io,
+    );
+  }
+  if (args.length > 1) {
+    return sessionsUsageError(`unexpected argument: ${args.slice(1).join(" ")}`, io);
+  }
+  const file = args[0];
+  const result = await importSession({
+    sessionsDir,
+    file,
+    name: typeof nameRaw === "string" && nameRaw.trim() ? nameRaw : undefined,
+    force,
+    dryRun,
+  });
+  if (!result.ok) {
+    if (jsonMode) {
+      io.log(
+        JSON.stringify({
+          ok: false,
+          error: result.error,
+          kind: result.kind,
+          ...(result.issues ? { issues: result.issues } : {}),
+        }),
+      );
+    } else {
+      io.error(`[error] ${result.error}`);
+      if (result.issues) {
+        for (const issue of result.issues) io.error(`  - ${issue}`);
+      }
+    }
+    return result.kind === "usage" ? 2 : 1;
+  }
+  if (jsonMode) {
+    io.log(
+      JSON.stringify({
+        ok: true,
+        name: result.name,
+        path: result.path,
+        layout: result.layout,
+        envelopes: result.envelopes,
+        renumbered: result.renumbered,
+        dry_run: result.dry_run,
+        replaced: result.replaced,
+      }),
+    );
+  } else if (result.dry_run) {
+    io.log(
+      `dry run вЂ” would import ${result.envelopes} envelope(s) into ${result.name} (${result.layout}, ${result.replaced ? "replace" : "new"})`,
+    );
+  } else {
+    io.log(
+      `${result.replaced ? "replaced" : "imported"} ${result.name}: ${result.envelopes} envelope(s)${result.renumbered ? " (seq renumbered 1..N)" : ""} -> ${result.path}`,
+    );
+  }
+  return 0;
+}
+
 async function backupSessionsCommand(
   sessionsDir: string | undefined,
   outDir: string | undefined,
@@ -4157,6 +4227,17 @@ async function doSessions(
       io,
     );
   }
+  if (subcommand === "import") {
+    return importSessionCommand(
+      sessionsDir,
+      positionals.slice(1),
+      values.name,
+      jsonMode,
+      values["dry-run"] === true,
+      values.force === true,
+      io,
+    );
+  }
   if (subcommand === "backup") {
     const rawSessionsDir =
       typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
@@ -4189,7 +4270,7 @@ async function doSessions(
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'undo', 'migrate', 'backup' or 'restore')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'undo', 'migrate', 'import', 'backup' or 'restore')`,
   );
 }
 
