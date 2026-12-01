@@ -40,6 +40,7 @@ export const HERMETIC_LABELS = Object.freeze([
   'cooperation-surfaces',
   'auto-solo',
   'tab-title',
+  'session-delete-recreate',
   'settings-advanced',
   'settings-acceptance',
   'settings-key-clear',

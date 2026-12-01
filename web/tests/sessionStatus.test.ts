@@ -1106,3 +1106,132 @@ test('terminal projections: accepted-but-superseded sync/refresh replies write n
   assert.equal(shouldApplyTerminalProjections(staleAccepted), false)
   ledger.finishRunRead(staleRead)
 })
+
+test('run-record requests: an expired pending read is rejected and releases its slot', () => {
+  let now = FINISHED_MS
+  const ledger = new RunRecordLedger({ now: () => now, maxPendingReads: 2 })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const expired = ledger.beginRunRead('s')
+  assert.equal(ledger.pendingReadCount, 1)
+  now += RUN_READ_TIMEOUT_MS + 1
+
+  const result = ledger.acceptRun(
+    runRecord({ run_id: 'run-1', session: 's', status: 'completed' }),
+    expired,
+  )
+  assert.equal(result.accepted, false)
+  assert.equal(result.reason, 'expired-read')
+  assert.equal(ledger.pendingReadCount, 0, 'the expired slot was released')
+
+  // A read issued after expiry still works normally.
+  const fresh = ledger.beginRunRead('s')
+  const ok = ledger.acceptRun(
+    runRecord({ run_id: 'run-1', session: 's', status: 'completed' }),
+    fresh,
+  )
+  assert.equal(ok.accepted, true)
+  ledger.finishRunRead(fresh)
+})
+
+test('run-record requests: a cross-tab delete drops caches and rejects late records', async () => {
+  const ledger = new RunRecordLedger({ now: () => FINISHED_MS })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s', 'kept']), true)
+
+  const read = ledger.beginRunRead('s')
+  assert.equal(
+    ledger.acceptRun(
+      runRecord({ run_id: 'run-1', session: 's', status: 'completed', steering_dropped: 1 }),
+      read,
+    ).accepted,
+    true,
+  )
+  ledger.finishRunRead(read)
+  assert.equal(ledger.lastRuns.s?.run_id, 'run-1')
+
+  // Another tab deleted the session: the next authoritative list omits it.
+  const nextList = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(nextList, ['kept']), true)
+  assert.equal(ledger.lastRuns.s, undefined, 'deleted session cache is dropped')
+  assert.equal(ledger.completedRuns.s, undefined)
+  assert.equal(terminalSteeringDropNotice({ lastRun: ledger.lastRuns.s }), null)
+
+  // A late record arriving after the cross-tab deletion must not resurrect it.
+  const late = ledger.beginRunRead('s')
+  const rejected = ledger.acceptRun(
+    runRecord({ run_id: 'run-1', session: 's', status: 'completed', steering_dropped: 1 }),
+    late,
+  )
+  assert.equal(rejected.accepted, false)
+  assert.ok(
+    rejected.reason === 'deleted' ||
+      rejected.reason === 'stale-incarnation' ||
+      rejected.reason === 'stale-record',
+    `expected a deletion rejection, got ${rejected.reason}`,
+  )
+  ledger.finishRunRead(late)
+  assert.equal(ledger.lastRuns.s, undefined, 'the late record did not resurrect the session')
+})
+
+test('run-record requests: same-second cutoff filters a recreated name with an older or same-second created', () => {
+  let now = FINISHED_MS
+  const ledger = new RunRecordLedger({ now: () => now })
+  const listToken = ledger.beginSessionList()
+  assert.equal(ledger.commitSessionList(listToken, ['s']), true)
+
+  const seed = ledger.beginRunRead('s')
+  ledger.acceptRun(
+    runRecord({ run_id: 'run-old', session: 's', created: FINISHED_SEC - 10, finished: FINISHED_SEC - 5 }),
+    seed,
+  )
+  ledger.finishRunRead(seed)
+
+  ledger.deleteSession('s')
+  ledger.proveSession('s')
+
+  const read = ledger.beginRunRead('s')
+  // Same-second as deletion: ambiguous, must not resurrect the dead incarnation.
+  const sameSecond = ledger.acceptRun(
+    runRecord({
+      run_id: 'run-unknown-same-second',
+      session: 's',
+      status: 'completed',
+      created: FINISHED_SEC,
+      finished: FINISHED_SEC,
+    }),
+    read,
+  )
+  assert.equal(sameSecond.accepted, false)
+  assert.equal(sameSecond.reason, 'stale-record')
+
+  // Older than deletion: clearly stale.
+  const older = ledger.acceptRun(
+    runRecord({
+      run_id: 'run-unknown-older',
+      session: 's',
+      status: 'completed',
+      created: FINISHED_SEC - 1,
+      finished: FINISHED_SEC - 1,
+    }),
+    read,
+  )
+  assert.equal(older.accepted, false)
+  assert.equal(older.reason, 'stale-record')
+
+  // A genuinely new run created after the deletion second is accepted.
+  const fresh = ledger.acceptRun(
+    runRecord({
+      run_id: 'run-new',
+      session: 's',
+      status: 'completed',
+      created: FINISHED_SEC + 1,
+      finished: FINISHED_SEC + 2,
+    }),
+    read,
+  )
+  assert.equal(fresh.accepted, true)
+  assert.equal(ledger.lastRuns.s?.run_id, 'run-new')
+  ledger.finishRunRead(read)
+})

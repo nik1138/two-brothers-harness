@@ -1214,17 +1214,25 @@ still must never yank the reader back to the bottom, the post-swipe scrollTop
 must reach quiescence, and subsequent token/scrollHeight growth must keep the
 topmost visible user row's viewport offset stable within ±2px while the
 bottom edge recedes — anchor-row offset stability, not a constant scrollTop —
-while the pre-swipe phase proves at-bottom streaming still follows). The
+while the pre-swipe phase proves at-bottom streaming still follows), plus
+`session-delete-recreate` (delete a session that has completed a run, then
+create a fresh session and assert retired run record/usage/error/unread/queue/
+composer/transcript/footer state is not imported; the fresh session can submit
+and complete a run). The
 hermetic scenario list is owned by `e2e/scenario-registry.mjs`
 (`HERMETIC_LABELS`) — the single source of truth for `e2e/run.mjs` and its
 missing-backend SKIP report, guarded by `e2e/skip-registry.test.mjs`; it
-currently holds **45 labels**. The prose above narrates the recent waves, not
+currently holds **46 labels**. The prose above narrates the recent waves, not
 every scenario, so it is neither the count nor the enumeration. The last
 **full-matrix** validated run is the web-controls integration merge `f05a719` —
 **46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
 `chat/resume` block prints one line for chat and one for resume), with
 browser-E2E helper suites **20/20** (14 freshness + 6 registry), web suite
-**796/796**, and `npm run build` green. The `settings-provider-setup` scenario
+**796/796**, and `npm run build` green. This lane added the
+`session-delete-recreate` hermetic scenario to the current registry (46 labels,
+47 hermetic result names, so the current matrix expectation is 47 PASS + 1
+opt-in `real` skip); the full matrix has not been run in this lane and will be
+re-validated on the merged tree. The `settings-provider-setup` scenario
 also cancels and then confirms provider-key clearance, asserts the PUT carries
 `clear_api_key` without `api_key`, and verifies `api_key_set` becomes false. The
 queue dock and the session-scope approval decisions remain covered by the web
