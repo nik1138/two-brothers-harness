@@ -1636,6 +1636,7 @@ per-role connection without leaving the terminal.
 | `--sessions-dir` | dir | `sessions` | (TS package, `run`/`chat`/`tui` among run/chat/tui/serve) sessions directory read for the persisted settings store. `run`/`chat`/`tui` resolve the strict opt-in plugin selection from `<dir>/settings.json` (see `--plugins-dir`); the flag does not redirect `--session-file`. For the TUI it also points the session store — session JSONL files, settings and runtime sidecars — and the TUI holds the store's single-writer lock there, so a TUI pointed at its own directory is never blocked by a live `serve` on the default one. The store commands (`serve`, `sessions`, `spill`, `doctor`, `config`, `onboard`) take their own `--sessions-dir` |
 | `--keys-file` | path | `~/.two-brothers/tui-keys.json` | (TS package, `tui` only) user-authored JSON with TUI chord overrides for rebindable commands: globals (command palette, shortcut reference, draft stash) in v1/v2 `bindings`, and transcript read-side actions (tool expand, copy, panel) in v2 `transcript`; a missing file means the defaults, an invalid file prints one diagnostic and falls back to the defaults without touching the screen; env `TWO_BROTHERS_TUI_KEYS_FILE`; never persisted; read at startup and re-read by `/keys reload` (or by `--keys-watch`); the same file is written atomically by the in-TUI editor (`/keys edit`) through the same schema |
 | `--keys-watch` | flag | off | (TS package, `tui` only) keep polling the captured keys file and live-apply valid chord edits through the same validated reload path as `/keys reload`; a valid change swaps the active table and posts one bounded notice naming the new chords, an invalid file keeps the last good chords with one bounded warning per detected change, an absent/unreadable file keeps them with an informational notice. `fs.watchFile` polling (~twice a second, debounced/coalesced); captured at startup, never persisted; `/keys show` reports the watch state (`on`/`off`/`unavailable`); env `TWO_BROTHERS_TUI_KEYS_WATCH=1` |
+| `--mouse` | flag | off | (TS package, `tui` only) enable SGR mouse reporting and wheel scrolling of the transcript: wheel up/down scrolls by 3 rows, reusing the transcript scroll model (parked/`⋯ n more` indicator and bottom-follow state stay correct). Ignored while a modal overlay, picker or approval panel owns the screen. Opt-in and off by default (no mouse escape bytes written, frames byte-identical when off); native terminal text selection is a tradeoff while mouse reporting is on. Captured at startup, never persisted; env `TWO_BROTHERS_TUI_MOUSE=1` |
 | `--approval-mode` | `ask`, `readonly`, `edits`, `allow-all` | `ask` | (TS package) operator [approval mode](#approval-modes) for workspace actions (env `TWO_BROTHERS_APPROVAL_MODE`). `serve` pins it for its web runs and `tui` for the TUI process (in-memory only, never persisted; the saved `approval_policy` setting applies without a pin); `run`/`chat` accept it but bind no workspace. An unknown value is a usage error (exit 2); `allow-all` prints one visible warning |
 
 ### Request controls versus whole-run accounting
@@ -1699,6 +1700,7 @@ compaction and helper subagents; see
 | `TWO_BROTHERS_SHELL_PATH_EXTRA` | — (path-separated dirs prepended to the confined workspace-shell `PATH`, e.g. the directory holding the binaries your tool proofs call) |
 | `TWO_BROTHERS_TUI_KEYS_FILE` | `--keys-file` (TS package, `tui` only; pinned, never persisted) |
 | `TWO_BROTHERS_TUI_KEYS_WATCH` | `--keys-watch` (`1`/`true`/`yes`/`on`; TS package, `tui` only; pinned, never persisted) |
+| `TWO_BROTHERS_TUI_MOUSE` | `--mouse` (`1`/`true`/`yes`/`on`; TS package, `tui` only; pinned, never persisted) |
 | `TWO_BROTHERS_REPEAT_GUARD` | — (runtime-only, no flag: `off`/`0`/`false`/`no` disables the default-on advisory [repeat-tool-call guard](#repeat-tool-call-guard-ts-package) for `run`/`chat`/`tui`/`serve`; never persisted) |
 | `TWO_BROTHERS_PROJECT_INSTRUCTIONS` | — (runtime-only, no flag: `off`/`0`/`false`/`no` disables root-level workspace instruction loading for TUI workspace runs and `serve`; never persisted) |
 | `TWO_BROTHERS_BUDGET_MAX_TOKENS` | `--budget-max-tokens` (TS package, `run`/`chat`/`tui`/`serve`/`config`; whole-run token allowance shared by both roles and every helper subagent; non-negative safe integer; see [whole-run budget](#whole-run-budget-ts-package)) |
@@ -2708,6 +2710,8 @@ them):
   bar, Ctrl+P palette / `?` help from one keymap registry, session and model
   pickers, Ctrl+F find-in-transcript, width-aware folded tool-result previews
   (six visual rows by default; `Ctrl+T` toggles preview/full text), and
+  optional SGR mouse wheel scrolling (`--mouse`, opt-in, default off; native
+  terminal text selection is a tradeoff while mouse reporting is on), and
   non-blocking turns with Escape/Ctrl+C cancellation.
 
 ## Examples

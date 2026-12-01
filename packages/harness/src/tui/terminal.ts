@@ -32,7 +32,7 @@ import {
   type Key,
 } from "./input.ts";
 
-export type { InputEvent, Key } from "./input.ts";
+export type { InputEvent, Key, MouseEvent } from "./input.ts";
 
 /** Terminal columns/rows, with the conventional 80×24 fallback. */
 export interface TerminalSize {
@@ -46,6 +46,10 @@ export class TuiTerminalError extends Error {}
 /** Bracketed-paste mode: the terminal wraps a paste in these markers. */
 export const BRACKETED_PASTE_ON = `${ANSI.esc}[?2004h`;
 export const BRACKETED_PASTE_OFF = `${ANSI.esc}[?2004l`;
+
+/** SGR mouse reporting (1000 = button events, 1006 = SGR encoding). */
+export const MOUSE_TRACKING_ON = `${ANSI.esc}[?1000h${ANSI.esc}[?1006h`;
+export const MOUSE_TRACKING_OFF = `${ANSI.esc}[?1006l${ANSI.esc}[?1000l`;
 
 /**
  * True when `stream` is an interactive TTY. Exported (and tiny) so the
@@ -113,6 +117,10 @@ export class Terminal {
    * attention sink, a plain terminal) writes no extra bytes.
    */
   private titleChanged = false;
+  /** True while SGR mouse tracking has been requested for this terminal. */
+  private mouseWanted = false;
+  /** True while mouse reporting is currently enabled on the terminal. */
+  private mouseActive = false;
 
   constructor(input: NodeJS.ReadStream, output: NodeJS.WriteStream) {
     if (!isTtyOk(input)) {
@@ -179,6 +187,51 @@ export class Terminal {
   disableBracketedPaste(): void {
     if (this.restored) return;
     this.output.write(BRACKETED_PASTE_OFF);
+  }
+
+  /**
+   * Enable SGR mouse reporting (wheel + button events, SGR encoding). The
+   * request is remembered so {@link resume} can re-enable it after a child
+   * process owned the terminal. Idempotent.
+   */
+  enableMouse(): void {
+    this.mouseWanted = true;
+    if (!this.entered || this.restored || this.suspended || this.mouseActive) return;
+    this.output.write(MOUSE_TRACKING_ON);
+    this.mouseActive = true;
+  }
+
+  /**
+   * Disable SGR mouse reporting. Safe to call when it was never enabled;
+   * idempotent so restore/suspend paths can call it unconditionally.
+   */
+  disableMouse(): void {
+    this.mouseWanted = false;
+    if (!this.mouseActive) return;
+    if (!this.restored) this.writeSafely(MOUSE_TRACKING_OFF);
+    this.mouseActive = false;
+  }
+
+  /** Disable mouse reporting for a temporary handoff; remembers the request. */
+  private suspendMouse(): void {
+    if (!this.mouseActive) return;
+    this.writeSafely(MOUSE_TRACKING_OFF);
+    this.mouseActive = false;
+  }
+
+  /** Re-enable mouse reporting after a handoff if it was requested. */
+  private resumeMouse(): void {
+    if (
+      !this.entered ||
+      !this.mouseWanted ||
+      this.mouseActive ||
+      this.restored ||
+      this.suspended
+    ) {
+      return;
+    }
+    this.writeSafely(MOUSE_TRACKING_ON);
+    this.mouseActive = true;
   }
 
   /**
@@ -249,6 +302,7 @@ export class Terminal {
     this.restored = false;
     this.enterAltScreen();
     this.enableBracketedPaste();
+    this.resumeMouse();
     this.hideCursor();
     if (typeof this.input.setRawMode === "function") this.input.setRawMode(true);
     this.input.resume();
@@ -279,6 +333,7 @@ export class Terminal {
   suspend(): void {
     if (!this.entered || this.restored || this.suspended) return;
     this.suspended = true;
+    this.suspendMouse();
     this.writeSafely(BRACKETED_PASTE_OFF);
     this.writeSafely(ANSI.showCursor);
     this.writeSafely(ANSI.altScreenOff);
@@ -306,6 +361,7 @@ export class Terminal {
     this.suspended = false;
     this.writeSafely(ANSI.altScreenOn + ANSI.clearScreen);
     this.writeSafely(BRACKETED_PASTE_ON);
+    this.resumeMouse();
     this.writeSafely(ANSI.hideCursor);
     try {
       if (typeof this.input.setRawMode === "function") this.input.setRawMode(true);
@@ -339,14 +395,25 @@ export class Terminal {
   /**
    * Resolve with the next keypress (keys that arrived early are queued).
    * A paste is delivered as a single key named `paste` whose `raw` is the
-   * whole normalized paste text; new code should prefer {@link readEvent}.
+   * whole normalized paste text; mouse events are delivered as `mouse`.
+   * New code should prefer {@link readEvent}.
    */
-  readKey(): Promise<Key> {
-    return this.readEvent().then((event) =>
-      event.type === "key"
-        ? event.key
-        : { name: PASTE_KEY_NAME, ctrl: false, shift: false, raw: event.text },
-    );
+  async readKey(): Promise<Key> {
+    for (;;) {
+      const event = await this.readEvent();
+      if (event.type === "key") return event.key;
+      if (event.type === "paste") {
+        return { name: PASTE_KEY_NAME, ctrl: false, shift: false, raw: event.text };
+      }
+      return {
+        name: "mouse",
+        ctrl: false,
+        shift: false,
+        raw: `\u001b[<${event.mouse.button};${event.mouse.x};${event.mouse.y}${
+          event.mouse.action === "press" ? "M" : "m"
+        }`,
+      };
+    }
   }
 
   /**
@@ -391,6 +458,15 @@ export class Terminal {
     }
     // Direct writes: `restored` is already true, so the guarded public methods
     // above would no-op — restore is the one path that must still emit.
+    const mouseWasActive = this.mouseActive;
+    this.mouseActive = false;
+    if (mouseWasActive) {
+      try {
+        this.output.write(MOUSE_TRACKING_OFF);
+      } catch {
+        // the output may already be closed
+      }
+    }
     try {
       this.output.write(BRACKETED_PASTE_OFF);
     } catch {

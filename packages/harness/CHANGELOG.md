@@ -37,6 +37,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is not emitted for `auto` (which has its own downgrade warning), `consult`,
   or a bound workspace; CLI/serve/TUI surfaces carry it through their existing
   warning paths, including the thrown-failure path (`runFailureWarnings`).
+- **TUI opt-in SGR mouse wheel scrolling:** `tui --mouse` or
+  `TWO_BROTHERS_TUI_MOUSE=1` (startup-captured, pinned like other env vars,
+  never persisted; default off) enables SGR mouse reporting
+  (`ESC[?1000h` + `ESC[?1006h`) and maps wheel-up (button 64) / wheel-down
+  (button 65) to transcript scrolling by 3 rows, reusing the existing transcript
+  scroll model so the parked/`⋯ n more` indicator and bottom-follow state stay
+  correct. Non-wheel buttons and malformed/oversized sequences are ignored and
+  never inserted into the composer, history, transcript or paste buffer; wheel
+  events are ignored while a modal overlay, picker or approval panel owns the
+  screen. Mouse reporting is disabled (`ESC[?1006l` + `ESC[?1000l`) exactly
+  once on every exit path, together with bracketed paste, including suspend/resume
+  for child editors; non-TTY refusal stays exit 2 with no escape bytes, and
+  `--mouse` off keeps frames byte-identical. This records the decision change
+  from the earlier "deferred because an SGR mouse-tracking slice needs an
+  enter/leave restoration proof" note: the slice is now opt-in and proven, with
+  the native terminal text-selection tradeoff documented.
+  Tests: `tests/tuimouse.test.ts`; docs: `docs/cli-reference.md`,
+  `docs/keyboard.md`.
 
 - **`doctor` reports the sessions-store writer lock:** `two-brothers doctor`
   now includes a read-only `writer-lock` check (deterministic order, after
