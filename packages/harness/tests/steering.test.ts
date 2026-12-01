@@ -50,6 +50,8 @@ import {
   STEERABLE_STATES,
 } from "../src/runtime.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 import type { RuntimeEvent } from "../src/runevents.ts";
 import { SessionStore } from "../src/session.ts";
@@ -1179,8 +1181,10 @@ async function startServer(options: ServerOptions = {}): Promise<RunningServer> 
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     handle,
     dir: options.sessionsDir ? path.resolve(options.sessionsDir) : tmp.root,
     close: async () => {
@@ -1196,6 +1200,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };

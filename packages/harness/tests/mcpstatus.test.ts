@@ -27,6 +27,8 @@ import {
 } from "../src/mcpstatus.ts";
 import type { PluginMcpServer } from "../src/plugins.ts";
 import { createServer, type ServerOptions } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 import { startFakeServer } from "./fixtures/fake-mcp-server.ts";
 
 // ---------------------------------------------------------------------------
@@ -226,6 +228,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
@@ -248,8 +251,10 @@ async function startStatusServer(
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     close: async () => {
       await handle.close();
       tmp.cleanup();

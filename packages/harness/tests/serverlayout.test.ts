@@ -21,6 +21,8 @@ import {
   type ServerHandle,
   type ServerOptions,
 } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 import { projectKeyFor, SessionLayout } from "../src/sessionlayout.ts";
 
 interface RunningServer {
@@ -56,8 +58,10 @@ async function startServer(dir: string, workspacePath: string): Promise<RunningS
   const handle = createServer(options);
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     handle,
     close: async () => {
       await handle.close();
@@ -71,6 +75,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };

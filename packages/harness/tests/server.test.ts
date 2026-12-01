@@ -45,6 +45,7 @@ import {
   type ServerHandle,
   type ServerOptions,
 } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
 import type { RunCost } from "../src/runtime.ts";
 import { SettingsStore } from "../src/settings_store.ts";
 import { ASK_USER_TOOL_NAME } from "../src/harness.ts";
@@ -94,8 +95,10 @@ async function startServer(options: ServerOptions = {}): Promise<RunningServer> 
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     handle,
     dir: options.sessionsDir ? path.resolve(options.sessionsDir) : tmp.root,
     close: async () => {
@@ -111,6 +114,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
@@ -561,10 +565,14 @@ test("a file mention on a linked session reads through its workspace", async () 
       workspace_id: registered.body.id,
     });
 
+    // `workspace_id: null` is the explicit no-choice shape: the suite's
+    // run-post helper must not inject its shared test workspace here, so the
+    // session's linked workspace is the only source.
     const started = await post<Record<string, any>>(srv.base, "/api/runs", {
       task: "Use @./notes.txt",
       provider: "mock",
       session: session.body.name,
+      workspace_id: null,
     });
     assert.equal(started.status, 202, JSON.stringify(started.body));
     const events = await runUntilEnd(srv.base, started.body.run_id);
@@ -1388,15 +1396,17 @@ test("prompt_audit event rides the run SSE stream, one frame per provider call",
       assert.equal(audit.run_id, started.body.run_id);
       assert.equal(typeof audit.at, "number");
       assert.ok(Array.isArray(audit.sections) && audit.sections.includes("base"));
-      // A serve/web run enables the read-only helper tool, the structured
-      // operator-question tool (ask_user) and the helper subagent surface, so
-      // the Senior's consult/review calls now justify a tool loop; the Junior
-      // proposal and the final decision stay plain. The audit reports the
-      // exact belt offered.
-      assert.deepEqual(
-        audit.tools,
+      // A serve/web run with a bound workspace enables read-only workspace
+      // tools, the read-only spill helper and ask_user on every belt; the
+      // Senior's consult/review calls also get the helper subagent surface.
+      // The Junior proposal gets the shared read-only tools; the final
+      // decision stays plain. The audit reports the exact belt offered.
+      const expectedTools =
         index === 0 || index === 2
           ? [
+              "workspace_read_file",
+              "workspace_list_dir",
+              "workspace_search_text",
               "spill_read",
               ASK_USER_TOOL_NAME,
               SUBAGENT_TOOL_NAME,
@@ -1405,8 +1415,16 @@ test("prompt_audit event rides the run SSE stream, one frame per provider call",
               INTERRUPT_AGENT_TOOL_NAME,
               SUBAGENT_REPORT_TOOL_NAME,
             ]
-          : [],
-      );
+          : index === 1
+            ? [
+                "workspace_read_file",
+                "workspace_list_dir",
+                "workspace_search_text",
+                "spill_read",
+                ASK_USER_TOOL_NAME,
+              ]
+            : [];
+      assert.deepEqual(audit.tools, expectedTools, `index=${index} kind=${audit.kind}`);
       assert.ok(Number(audit.systemChars) > 0 && Number(audit.userChars) > 0);
       // names and lengths only — the prompt bodies never cross the wire
       assert.deepEqual(Object.keys(audit).sort(), [
@@ -1669,6 +1687,7 @@ test("run cost: sidecar-rebuilt record recomputes from current models + usage", 
     const first = createServer(options);
     const serverA = await first.listen("127.0.0.1", 0);
     const baseA = `http://127.0.0.1:${(serverA.address() as AddressInfo).port}`;
+    await attachTestWorkspace(baseA);
     const started = await post<Record<string, any>>(baseA, "/api/runs", { task: "recover cost" });
     const live = await waitTerminal(baseA, started.body.run_id);
     assert.equal(live.status, "completed");
@@ -1826,6 +1845,7 @@ test("failed run error survives a backend restart (sidecar recovery)", async () 
     const first = createServer(options);
     const serverA = await first.listen("127.0.0.1", 0);
     const baseA = `http://127.0.0.1:${(serverA.address() as AddressInfo).port}`;
+    await attachTestWorkspace(baseA);
     const started = await post<Record<string, any>>(baseA, "/api/runs", {
       task: "will fail",
       mode: "auto",
@@ -1890,6 +1910,7 @@ test("failed run keeps partial usage on record, run_end, sidecar and rebuilt rec
     const first = createServer(options);
     const serverA = await first.listen("127.0.0.1", 0);
     const baseA = `http://127.0.0.1:${(serverA.address() as AddressInfo).port}`;
+    await attachTestWorkspace(baseA);
     const started = await post<Record<string, any>>(baseA, "/api/runs", {
       task: "partial spend",
       mode: "consult",
@@ -1956,6 +1977,7 @@ test("openai guard: sync run 400, background run fails fast, mock override ok", 
     });
     const server = await handle.listen("127.0.0.1", 0);
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await attachTestWorkspace(base);
     try {
       const res = await post<Record<string, unknown>>(base, "/api/run", { task: "hello" });
       assert.equal(res.status, 400);
@@ -2060,6 +2082,7 @@ test("per-role endpoints: senior and junior run on different openai-compatible e
     });
     const server = await handle.listen("127.0.0.1", 0);
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await attachTestWorkspace(base);
     try {
       // senior via a named preset (provider_ref), junior via manual fields —
       // the two roles must talk to two different endpoints with two keys
@@ -2110,6 +2133,7 @@ test("per-role endpoints: 400 names the misconfigured role (mixed providers)", a
     });
     const server = await handle.listen("127.0.0.1", 0);
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await attachTestWorkspace(base);
     try {
       // senior is mock (needs nothing); junior is openai with a model but
       // no endpoint anywhere — the error must name the junior role only
@@ -5476,6 +5500,7 @@ test("auto run: sidecar-rebuilt terminal record still reports the route", async 
     const first = createServer(options);
     const serverA = await first.listen("127.0.0.1", 0);
     const baseA = `http://127.0.0.1:${(serverA.address() as AddressInfo).port}`;
+    await attachTestWorkspace(baseA);
     const started = await post<Record<string, any>>(baseA, "/api/runs", {
       task: "route survives restart",
       mode: "auto",

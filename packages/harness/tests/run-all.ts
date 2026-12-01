@@ -168,3 +168,4 @@ import "./trustboundaries.test.ts";
 import "./runbudget.test.ts";
 import "./budgetsurfaces.test.ts";
 import "./sessionworkspacepatch.test.ts";
+import "./workspacerequired.test.ts";

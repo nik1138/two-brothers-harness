@@ -20,6 +20,9 @@ import { test } from "node:test";
 import { resolveConfig, type Config } from "../src/config.ts";
 import { MENTION_MAX_FILES, MENTION_MAX_SKILLS, MENTION_MAX_TOTAL_CHARS } from "../src/mentions.ts";
 import { createServer, type ServerHandle } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
+
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -55,6 +58,7 @@ async function startServer(): Promise<RunningServer> {
     configFactory: () => resolveConfig({ provider: "mock", mode: "consult" }),
     webDist: null,
     sessionsDir,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     // Hermetic discovery roots: the repo's default skills/commands/plugins are
     // never touched.
     skillsDirs: [skillsDir],
@@ -63,8 +67,10 @@ async function startServer(): Promise<RunningServer> {
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     handle,
     root,
     sessionsDir,
@@ -89,6 +95,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<ApiResult<T>> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
@@ -638,9 +645,12 @@ test("file mention errors: workspace requirement, missing/sensitive/absolute/tra
     writeWorkspaceFile(server, "secrets/.env", "TOKEN=secret");
 
     expectDetail(
-      await post<{ detail?: string }>(server.base, "/api/runs", { task: "Read @docs/note.md" }),
+      await post<{ detail?: string }>(server.base, "/api/runs", {
+        task: "Read @docs/note.md",
+        workspace_id: null,
+      }),
       400,
-      "file mentions require a workspace",
+      "select a workspace to start",
     );
     // ensureWorkspace runs first on /api/runs, same detail as the other routes.
     expectDetail(

@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 
 import { resolveConfig } from "../src/config.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/acceptance-verifier.mjs", import.meta.url));
 const PASS_COMMAND = [process.execPath, FIXTURE, "pass"];
@@ -42,8 +44,10 @@ async function startServer(root: string, options: ServerOptions = {}): Promise<R
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     handle,
     close: () => handle.close(),
   };
@@ -55,6 +59,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };

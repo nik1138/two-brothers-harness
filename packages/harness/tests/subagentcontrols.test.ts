@@ -39,6 +39,8 @@ import {
   type ServerHandle,
   type ServerOptions,
 } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 import { SessionStore } from "../src/session.ts";
 import {
   SUBAGENT_TOOL_NAME,
@@ -767,8 +769,10 @@ async function startServer(options: ServerOptions = {}): Promise<RunningServer> 
   const handle = createServer(effective);
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     handle,
     dir: sessionsDir,
     sessionsDir,
@@ -785,6 +789,7 @@ async function api(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: AnyRecord }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
