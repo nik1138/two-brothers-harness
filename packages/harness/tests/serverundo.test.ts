@@ -28,6 +28,8 @@ import {
   type ToolChatResponse,
 } from "../src/provider.ts";
 import { createServer, type ServerOptions } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 
 // ---------------------------------------------------------------------------
@@ -121,7 +123,9 @@ async function startServer(
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
-  return { base: `http://127.0.0.1:${port}`, handle, close: () => handle.close() };
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
+  return { base, handle, close: () => handle.close() };
 }
 
 /** A workspace-bound work-mode junior that writes, edits, then deletes. */
@@ -193,6 +197,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };

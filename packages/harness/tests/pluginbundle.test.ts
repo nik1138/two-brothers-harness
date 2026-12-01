@@ -41,6 +41,9 @@ import {
 import { MockProvider } from "../src/provider.ts";
 import type { ChatMessage } from "../src/context.ts";
 import { createServer } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
+
 import { discoverSkills, renderSkillsSection } from "../src/skills.ts";
 
 // ---------------------------------------------------------------------------
@@ -664,14 +667,17 @@ async function startServer(
     configFactory: () => resolveConfig({ provider: "mock", mode: "consult" }),
     sessionsDir: sessions.root,
     webDist: null,
+    acceptance: { command: PASS_ACCEPTANCE_COMMAND },
     pluginsDir,
     skillsDirs,
     commandsDirs: [],
   });
   const server = await handle.listen("127.0.0.1", 0);
   const { port } = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
   return {
-    base: `http://127.0.0.1:${port}`,
+    base,
     dir: sessions.root,
     close: async () => {
       await handle.close();
@@ -686,6 +692,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "content-type": "application/json" };

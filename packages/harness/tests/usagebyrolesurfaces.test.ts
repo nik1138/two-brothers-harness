@@ -42,6 +42,8 @@ import {
 } from "../src/runtime.ts";
 import type { RunEndEvent } from "../src/runevents.ts";
 import { createServer, type ServerOptions } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -345,11 +347,12 @@ test("a completed run's record and run_end carry the real per-role split", async
   const handle = createServer(options);
   const server = await handle.listen("127.0.0.1", 0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const workspaceId = await attachTestWorkspace(base);
   try {
     const submitted = await fetch(`${base}/api/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ task: "split me" }),
+      body: JSON.stringify({ task: "split me", workspace_id: workspaceId }),
     });
     const started = (await submitted.json()) as Record<string, any>;
     const record = await waitTerminal(base, String(started.run_id));
@@ -438,6 +441,7 @@ test("a rebuilt record prefers run_end's split, else sums call_usage", async () 
   const handle = createServer({ configFactory: mockConfig(), sessionsDir: tmp.root, webDist: null });
   const server = await handle.listen("127.0.0.1", 0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await attachTestWorkspace(base);
   try {
     const summed = await api(base, "GET", "/api/runs/run-sum");
     assert.equal(summed.status, 200);

@@ -50,6 +50,12 @@
  *   `{run_id, status, pending}`. No event is emitted on acceptance: the text
  *   rides a normal user->senior `message` envelope when the harness appends it,
  *   so SSE consumers see it exactly once, in order, with its dense `seq`.
+ * - `POST /api/runs` and the legacy `POST /api/run` require a resolved
+ *   workspace: an omitted `workspace_id` inherits the session's linked
+ *   workspace, while no resolved workspace is refused with 400
+ *   `select a workspace to start` before anything is materialized (no session
+ *   file, no run record, no runtime sidecar). An explicit unknown
+ *   `workspace_id` keeps 400 `unknown workspace_id` and is never retargeted.
  * - A run record carries the requested `mode` (the config default when the
  *   request omits it), so a client can retry a failed run with its exact mode.
  * - Run records are in-memory; when a run id is unknown after a backend
@@ -2443,6 +2449,18 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   }
 
   /**
+   * Serve-run admission: every background/sync serve run needs a registered
+   * workspace. An explicit unknown id keeps the historical 400; an omitted id
+   * with no session-linked workspace is refused before anything is materialized.
+   */
+  function requireRunWorkspace(workspaceId: string | undefined): string {
+    const id = typeof workspaceId === "string" ? workspaceId.trim() : "";
+    if (!id) throw new HttpError(400, "select a workspace to start");
+    if (state.workspaces.get(id) === null) throw new HttpError(400, "unknown workspace_id");
+    return id;
+  }
+
+  /**
    * The workspace a session is linked to through its metadata sidecar.
    *
    * A session created under a workspace keeps that link, and the web composer
@@ -2965,9 +2983,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         const baseReq: RunRequestData = {
           ...req,
           task: rawTask,
-          ...(linked === null ? {} : { workspace_id: linked }),
+          workspace_id: requireRunWorkspace(linked === null ? req.workspace_id : linked),
         };
-        ensureWorkspace(baseReq.workspace_id);
         // Same preparation as POST /api/runs (slash expansion + mention
         // injection); the sync route runs the expanded task while the metadata
         // title keeps the operator's raw text.
@@ -4510,12 +4527,14 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       // request may omit `workspace_id` (the web composer sends null when its
       // sidebar filter is "all"), and without this fallback the run receives
       // no workspace tools and refuses `@file` mentions. An explicit value
-      // still wins; either way the id must name a registered workspace.
+      // still wins; either way the id must name a registered workspace, and a
+      // run with no resolved workspace is refused before anything is materialized.
       const name = sessionName(req.session);
       const linked = req.workspace_id === undefined ? linkedSessionWorkspace(name) : null;
-      const baseReq: RunRequestData =
-        linked === null ? req : { ...req, workspace_id: linked };
-      ensureWorkspace(baseReq.workspace_id);
+      const baseReq: RunRequestData = {
+        ...(linked === null ? req : { ...req, workspace_id: linked }),
+        workspace_id: requireRunWorkspace(linked === null ? req.workspace_id : linked),
+      };
       // Prepare before creating anything: a slash/mention error must leave no
       // session and no run behind. A command `mode` overrides the request mode
       // for this run only (the persisted metadata title keeps the raw text).

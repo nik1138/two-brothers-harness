@@ -57,6 +57,8 @@ import {
   type ToolChatResponse,
 } from "../src/provider.ts";
 import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
+
 import { PASS_ACCEPTANCE_COMMAND } from "./fixtures/acceptance-pass.ts";
 import { SessionStore, restoreContext } from "../src/session.ts";
 
@@ -108,7 +110,9 @@ async function startServer(
   });
   const server = await handle.listen("127.0.0.1", 0);
   const port = (server.address() as AddressInfo).port;
-  return { base: `http://127.0.0.1:${port}`, handle, dir: sessionsDir };
+  const base = `http://127.0.0.1:${port}`;
+  await attachTestWorkspace(base);
+  return { base, handle, dir: sessionsDir };
 }
 
 async function api<T = unknown>(
@@ -117,6 +121,7 @@ async function api<T = unknown>(
   route: string,
   body?: unknown,
 ): Promise<{ status: number; body: T }> {
+  body = withRunWorkspace(base, method, route, body);
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
@@ -519,28 +524,35 @@ test(
     const workspaceDir = tmpdir("tb-reliability-restart-ws-");
     const srvA = await startServer(dir, {
       workers: 2,
-      providerOverrides: { junior: new MockProvider(approvalScript("survive.txt")) },
+      providerOverrides: {
+        junior: new MockProvider([
+          // consult run "survive restart": junior proposal
+          { text: JSON.stringify({ title: "P", answer: "A", confidence: 0.7 }) },
+          ...approvalScript("survive.txt"),
+        ]),
+      },
     });
     let srvB: RunningServer | null = null;
     let parkedRunId: string | null = null;
     try {
-      // -- a completed run whose record must be rebuildable after restart ----
-      const started = await post<Record<string, any>>(srvA.base, "/api/runs", {
-        task: "survive restart",
-        session: "restart-alive",
-      });
-      assert.equal(started.status, 202);
-      const completedRunId = String(started.body.run_id);
-      const completed = await waitTerminal(srvA.base, completedRunId);
-      assert.equal(completed.status, "completed");
-      const completedSession = String(completed.session);
-
       // -- a live run parked on an approval (memory-only state) --------------
       const ws = await post<Record<string, any>>(srvA.base, "/api/workspaces", {
         path: workspaceDir,
         name: "restart-ws",
       });
       assert.equal(ws.status, 201);
+
+      // -- a completed run whose record must be rebuildable after restart ----
+      const started = await post<Record<string, any>>(srvA.base, "/api/runs", {
+        task: "survive restart",
+        session: "restart-alive",
+        workspace_id: String(ws.body.id),
+      });
+      assert.equal(started.status, 202);
+      const completedRunId = String(started.body.run_id);
+      const completed = await waitTerminal(srvA.base, completedRunId);
+      assert.equal(completed.status, "completed");
+      const completedSession = String(completed.session);
       parkedRunId = await startApprovalRun(srvA, String(ws.body.id), "restart-parked");
       const pending = await waitPendingApproval(srvA, parkedRunId);
       assert.equal(pending.length, 1);
