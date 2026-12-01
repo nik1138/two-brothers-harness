@@ -2103,6 +2103,12 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     } catch {
       record.cost = null;
     }
+    if (Array.isArray(end.warnings)) {
+      const warnings = end.warnings.filter(
+        (warning): warning is string => typeof warning === "string" && warning.length > 0,
+      );
+      if (warnings.length > 0) record.warnings = warnings;
+    }
     return record;
   }
 

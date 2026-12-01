@@ -108,6 +108,7 @@ import { formatDoctorReport, runDoctor } from "./doctor.ts";
 import {
   TwoBrothersHarness,
   WORK_MODE_NO_WORKSPACE_WARNING,
+  runFailureWarnings,
   type PromptAuditEntry,
   type ToolScopes,
 } from "./harness.ts";
@@ -5490,26 +5491,35 @@ export async function main(
     io.log(packageVersion());
     return 0;
   }
-  if (command === "selftest") return doSelftest(argv.slice(1), io, cliStyle);
-  if (command === "sessions") return doSessions(argv.slice(1), io, cliStyle);
-  if (command === "spill") return doSpill(argv.slice(1), io, cliStyle);
-  if (command === "mcp") return doMcp(argv.slice(1), io, cliStyle);
-  if (command === "run") return doRun(argv.slice(1), io, cliStyle);
-  if (command === "chat") return doChat(argv.slice(1), io, cliStyle);
-  if (command === "tui") return doTui(argv.slice(1), io, cliStyle);
-  if (command === "serve") return doServe(argv.slice(1), io, cliStyle);
-  if (command === "models") return doModels(argv.slice(1), io, cliStyle);
-  if (command === "onboard") return doOnboard(argv.slice(1), io, cliStyle);
-  if (command === "doctor") return doDoctor(argv.slice(1), io, cliStyle);
-  if (command === "config") return doConfig(argv.slice(1), io, cliStyle);
-  if (command === "completions") return doCompletions(argv.slice(1), io, cliStyle);
-  // An option in the command position (`two-brothers --bogus`) is an unknown
-  // option; anything else is an unknown command (both exit 2 with a hint).
-  if (command.startsWith("-")) {
-    reportUnknownOption(command, undefined, io);
-    return 2;
+  try {
+    if (command === "selftest") return await doSelftest(argv.slice(1), io, cliStyle);
+    if (command === "sessions") return await doSessions(argv.slice(1), io, cliStyle);
+    if (command === "spill") return await doSpill(argv.slice(1), io, cliStyle);
+    if (command === "mcp") return await doMcp(argv.slice(1), io, cliStyle);
+    if (command === "run") return await doRun(argv.slice(1), io, cliStyle);
+    if (command === "chat") return await doChat(argv.slice(1), io, cliStyle);
+    if (command === "tui") return await doTui(argv.slice(1), io, cliStyle);
+    if (command === "serve") return await doServe(argv.slice(1), io, cliStyle);
+    if (command === "models") return await doModels(argv.slice(1), io, cliStyle);
+    if (command === "onboard") return await doOnboard(argv.slice(1), io, cliStyle);
+    if (command === "doctor") return await doDoctor(argv.slice(1), io, cliStyle);
+    if (command === "config") return await doConfig(argv.slice(1), io, cliStyle);
+    if (command === "completions") return await doCompletions(argv.slice(1), io, cliStyle);
+    // An option in the command position (`two-brothers --bogus`) is an unknown
+    // option; anything else is an unknown command (both exit 2 with a hint).
+    if (command.startsWith("-")) {
+      reportUnknownOption(command, undefined, io);
+      return 2;
+    }
+    return reportUnknownCommand(command, io, cliStyle);
+  } catch (err) {
+    const warnings = runFailureWarnings(err) ?? [];
+    for (const warning of warnings) {
+      io.error(paintWarningPrefix(cliStyle, `[warn] ${warning}`));
+    }
+    io.error(err instanceof Error ? err.message : String(err));
+    return 1;
   }
-  return reportUnknownCommand(command, io, cliStyle);
 }
 
 /**
@@ -5538,6 +5548,9 @@ if (invokedAsScript) {
       process.exitCode = code;
     })
     .catch((err) => {
+      for (const warning of runFailureWarnings(err) ?? []) {
+        console.error(`[warn] ${warning}`);
+      }
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
     });

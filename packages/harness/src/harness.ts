@@ -1616,18 +1616,20 @@ function hasCalls(usage: UsageTotals): boolean {
 /**
  * Additive metadata on the error thrown by {@link TwoBrothersHarness.run} when
  * a non-abort failure ends the run after some provider calls already
- * succeeded. The property carries the merged usage snapshot taken at the
- * failure boundary, so a `RunManager` can keep the real spend/cache evidence
- * on a failed run instead of reporting zeros.
+ * succeeded. The properties carry the merged usage snapshot and fail-soft
+ * warnings taken at the failure boundary, so a `RunManager`/CLI can keep the
+ * real spend/cache evidence and operator warnings on a failed run.
  *
- * It is attached as a NON-ENUMERABLE own property: the error's identity,
+ * They are attached as NON-ENUMERABLE own properties: the error's identity,
  * `message`, `String(error)` and JSON serialization stay unchanged, and
- * consumers that do not know the field ignore it. The abort/cancel path still
- * returns a `HarnessResult` with usage and never becomes a thrown error.
+ * consumers that do not know the fields ignore them. The abort/cancel path
+ * still returns a `HarnessResult` with usage and never becomes a thrown error.
  */
 export interface HarnessRunFailure extends Error {
   /** Merged provider usage recorded before the run failed. */
   readonly usage: UsageTotals;
+  /** Fail-soft warnings recorded before the run failed. */
+  readonly warnings?: string[];
 }
 
 /**
@@ -1661,6 +1663,37 @@ export function runFailureUsage(error: unknown): UsageTotals | undefined {
     const usage = (error as { usage?: unknown }).usage;
     if (usage === null || typeof usage !== "object" || Array.isArray(usage)) return undefined;
     return mergeUsage(usage as Partial<UsageTotals>);
+  } catch {
+    // a hostile/throwing getter must never replace the real failure
+    return undefined;
+  }
+}
+
+/** Attach fail-soft warnings to a non-abort failure, fail-soft. */
+export function attachRunFailureWarnings(error: unknown, warnings: string[]): void {
+  if (error === null || typeof error !== "object") return;
+  try {
+    Object.defineProperty(error, "warnings", {
+      value: warnings.filter((warning): warning is string => typeof warning === "string"),
+      configurable: true,
+      enumerable: false,
+      writable: true,
+    });
+  } catch {
+    // preserving the original error beats duplicating it for metadata
+  }
+}
+
+/**
+ * Read the warnings attached by {@link attachRunFailureWarnings}, if present.
+ * Returns a string array or undefined when the error carries no usable warnings.
+ */
+export function runFailureWarnings(error: unknown): string[] | undefined {
+  if (error === null || typeof error !== "object") return undefined;
+  try {
+    const warnings = (error as { warnings?: unknown }).warnings;
+    if (!Array.isArray(warnings)) return undefined;
+    return warnings.filter((warning): warning is string => typeof warning === "string");
   } catch {
     // a hostile/throwing getter must never replace the real failure
     return undefined;
@@ -5762,8 +5795,17 @@ export class TwoBrothersHarness {
       // error's identity and message are unchanged.
       try {
         attachRunFailureUsage(err, this.runUsageSnapshot(budget, state.helperUsage));
+        attachRunFailureWarnings(err, [
+          ...this.compactionWarnings,
+          ...this.steeringWarnings,
+          ...this.routeWarnings,
+          ...this.configWarnings,
+          ...this.spillWarnings,
+          ...this.subagentWarnings,
+          ...this.instructionWarnings,
+        ]);
       } catch {
-        // a broken usage tracker never replaces the real run failure
+        // a broken usage/warning tracker never replaces the real run failure
       }
       this.emitStream({ type: "run_status", status: "failed", at: nowIso() });
       throw err;

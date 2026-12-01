@@ -70,6 +70,7 @@ export {
   type ToolScopes,
   TwoBrothersHarness,
   runFailureUsage,
+  runFailureWarnings,
   SENIOR_VERIFY_TOOL_NAMES,
   MAX_JUNIOR_TOOL_ITERATIONS,
   MAX_SENIOR_VERIFY_ITERATIONS,

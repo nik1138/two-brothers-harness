@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   TwoBrothersHarness,
   WORK_MODE_NO_WORKSPACE_WARNING,
+  runFailureWarnings,
   sanitizePayload,
   fileSessionTailsSize,
   type HarnessRunFailure,
@@ -267,4 +268,25 @@ test("consult and auto modes do not emit the work-no-workspace warning", async (
       `${mode}: ${result.warnings.join("\n")}`,
     );
   }
+});
+
+test("thrown failure carries work-no-workspace warning once", async () => {
+  class ThrowProvider extends MockProvider {
+    override async chat(): Promise<string> {
+      throw new Error("boom");
+    }
+  }
+  const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }), {
+    senior: new ThrowProvider(),
+    junior: new ThrowProvider(),
+  });
+  await assert.rejects(
+    () => harness.run("inspect the repo"),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.message, "boom");
+      assert.deepEqual(runFailureWarnings(err), [WORK_MODE_NO_WORKSPACE_WARNING]);
+      return true;
+    },
+  );
 });
