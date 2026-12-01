@@ -404,6 +404,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invariant. Latent same-class writes in `refreshUsageForSession`,
   `syncRunOutcome` and the live `run_end` path are unchanged and recorded.
   Tests: `web/tests/sessionStatus.test.ts`.
+- **Web (terminal projection gate completed):** `refreshUsageForSession` and
+  `syncRunOutcome` now apply the same `shouldApplyTerminalProjections`
+  gate as `finalizeRun`: after a run record is accepted by the ledger, they
+  write usage/`usage_by_role`/cost/`cost_by_role` or the error card/retry
+  action only when the record was recorded as the newest or newest-completed
+  projection. An accepted-but-superseded same-second reply leaves the current
+  display untouched (no write, no clear), preserving each caller's order hints
+  and non-projection side effects (refresh, ledger finish). The live `run_end`
+  SSE handler is intentionally unchanged because it is an authoritative live
+  source, not a polled run-record projection. Tests:
+  `web/tests/sessionStatus.test.ts`.
 - **A rewind failure says "unreadable", not "changed":** a token-bound rewind
   whose session file cannot be read (permission/IO) is now HTTP **422** with
   the bounded detail `session file is unreadable; nothing was deleted` instead
