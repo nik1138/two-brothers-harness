@@ -560,13 +560,14 @@ test("clihelp: generated help columns scale with the terminal width", () => {
   assert.ok(narrow.command < legacy.command, `narrow command column ${narrow.command}`);
   assert.ok(narrow.flag < legacy.flag, `narrow flag column ${narrow.flag}`);
 
-  // a wide TTY puts a long command and its summary on one aligned row...
-  const sessionsWide = renderMainHelp(plainCliStyle, 160)
+  // a 200-column TTY puts the longest command and its full summary on one
+  // aligned row (the `sessions` summary grew past what 160 columns can hold)
+  const sessionsWide = renderMainHelp(plainCliStyle, 200)
     .split("\n")
     .find((line) => line.includes("two-brothers sessions")) as string;
   assert.ok(
     sessionsWide.includes(
-      "list, read, search, export, fork, rewind, undo, migrate and back up stored sessions",
+      "list, read, search, export, fork, rewind, undo, migrate, back up and restore stored sessions",
     ),
     sessionsWide,
   );
@@ -576,7 +577,7 @@ test("clihelp: generated help columns scale with the terminal width", () => {
     .find((line) => line.includes("two-brothers sessions")) as string;
   assert.ok(
     !sessionsFallback.includes(
-      "list, read, search, export, fork, rewind, undo, migrate and back up stored sessions",
+      "list, read, search, export, fork, rewind, undo, migrate, back up and restore stored sessions",
     ),
     sessionsFallback,
   );
