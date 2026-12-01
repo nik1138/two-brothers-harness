@@ -38,9 +38,12 @@ import {
   readSessionRevisionSnapshot,
   rewindSession,
   rewindSessionFromVerifiedBytes,
+  SESSION_REWIND_STALE_DETAIL,
+  SESSION_REWIND_UNREADABLE_DETAIL,
   sessionFileSignature,
   sessionRevisionForBytes,
   validateRewindTurns,
+  verifiedRewindRefusal,
 } from "../src/sessionrewind.ts";
 
 function tmpdir(): string {
@@ -895,4 +898,32 @@ test("rewindSessionFromVerifiedBytes: an invalid depth throws like rewindSession
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("verifiedRewindRefusal: maps token-bound outcomes to honest HTTP refusals", () => {
+  // stale and a deleted-after-preview missing are refreshable conflicts: the
+  // client must preview again, and nothing was rewritten.
+  assert.deepEqual(verifiedRewindRefusal({ status: "stale" }), {
+    status: 409,
+    detail: SESSION_REWIND_STALE_DETAIL,
+  });
+  assert.deepEqual(verifiedRewindRefusal({ status: "missing" }), {
+    status: 409,
+    detail: SESSION_REWIND_STALE_DETAIL,
+  });
+  // unreadable is a permission/IO failure, not a stale preview; it must be a
+  // distinct 422 with honest copy and no refresh-stale wording.
+  assert.deepEqual(verifiedRewindRefusal({ status: "unreadable" }), {
+    status: 422,
+    detail: SESSION_REWIND_UNREADABLE_DETAIL,
+  });
+  assert.equal(verifiedRewindRefusal({ status: "unreadable" }).status, 422);
+  assert.match(SESSION_REWIND_UNREADABLE_DETAIL, /unreadable/);
+  assert.match(SESSION_REWIND_UNREADABLE_DETAIL, /nothing was deleted/);
+  assert.doesNotMatch(SESSION_REWIND_UNREADABLE_DETAIL, /preview again/i);
+  // corrupt stays 422 before any rewrite.
+  assert.deepEqual(verifiedRewindRefusal({ status: "corrupt" }), {
+    status: 422,
+    detail: "session file cannot be read; it may be corrupt",
+  });
 });

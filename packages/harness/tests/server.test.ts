@@ -21,6 +21,11 @@ import { pathToFileURL } from "node:url";
 
 import { isCompactionSummary } from "../src/compaction.ts";
 import { SessionStore } from "../src/session.ts";
+import {
+  SESSION_REWIND_STALE_DETAIL,
+  SESSION_REWIND_UNREADABLE_DETAIL,
+  sessionRevisionForBytes,
+} from "../src/sessionrewind.ts";
 import { resolveConfig, type Config } from "../src/config.ts";
 import type { ChatMessage } from "../src/context.ts";
 import type { McpTransport } from "@earendil-works/pi-mcp";
@@ -2473,6 +2478,104 @@ test("session races: a live sync run makes compact/fork/rewind/delete 409s and t
     const done = await syncRes;
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assertDenseSeq(readJsonl(srv.dir, "guards.jsonl"), "after the sync run");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("rewind: token-bound stale/missing/corrupt outcomes fail closed with honest HTTP statuses", async () => {
+  const srv = await startServer();
+  try {
+    const run = await post<Record<string, any>>(srv.base, "/api/run", {
+      task: "build a catalog",
+      mode: "consult",
+      session: "rewind-stale.jsonl",
+    });
+    assert.equal(run.status, 200, JSON.stringify(run.body));
+
+    const detail = await get<Record<string, any>>(srv.base, "/api/sessions/rewind-stale.jsonl");
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    const revision = String(detail.body.revision ?? "");
+    assert.match(revision, /^rev1:[0-9a-f]{64}$/);
+    const beforeBytes = fs.readFileSync(path.join(srv.dir, "rewind-stale.jsonl"), "utf-8");
+
+    // Stale preview: the session bytes changed after the preview revision.
+    fs.appendFileSync(
+      path.join(srv.dir, "rewind-stale.jsonl"),
+      '{"v":1,"id":"extra","seq":999,"ts":"2026-01-01T00:00:00Z","from":"user","to":"senior","kind":"message","payload":{"text":"extra"}}\n',
+    );
+    const stale = await post<{ detail?: string }>(
+      srv.base,
+      "/api/sessions/rewind-stale.jsonl/rewind",
+      { turns: 1, expected_revision: revision },
+    );
+    assert.equal(stale.status, 409, JSON.stringify(stale.body));
+    assert.equal(stale.body.detail, SESSION_REWIND_STALE_DETAIL);
+
+    // Restore the exact previewed bytes so the deleted-after-preview case
+    // exercises the missing path from a known revision, not a stale one.
+    fs.writeFileSync(path.join(srv.dir, "rewind-stale.jsonl"), beforeBytes, "utf-8");
+    fs.unlinkSync(path.join(srv.dir, "rewind-stale.jsonl"));
+    const missing = await post<{ detail?: string }>(
+      srv.base,
+      "/api/sessions/rewind-stale.jsonl/rewind",
+      { turns: 1, expected_revision: revision },
+    );
+    assert.equal(missing.status, 409, JSON.stringify(missing.body));
+    assert.equal(missing.body.detail, SESSION_REWIND_STALE_DETAIL);
+
+    // Corrupt bytes: a torn/invalid JSONL whose exact bytes match the supplied
+    // revision is 422 before any rewrite (no refresh-stale wording).
+    const corruptBytes = Buffer.from('{"v":1,\n', "utf-8");
+    const corruptName = "rewind-corrupt.jsonl";
+    fs.writeFileSync(path.join(srv.dir, corruptName), corruptBytes);
+    const corruptRevision = sessionRevisionForBytes(corruptName, corruptBytes);
+    const corrupt = await post<{ detail?: string }>(
+      srv.base,
+      `/api/sessions/${corruptName}/rewind`,
+      { turns: 1, expected_revision: corruptRevision },
+    );
+    assert.equal(corrupt.status, 422, JSON.stringify(corrupt.body));
+    assert.equal(corrupt.body.detail, "session file cannot be read; it may be corrupt");
+    assert.deepEqual(
+      fs.readFileSync(path.join(srv.dir, corruptName)),
+      corruptBytes,
+      "corrupt rewind refusal must not rewrite the session file",
+    );
+  } finally {
+    await srv.close();
+  }
+});
+
+test("rewind: malformed expected_revision is a 400 and unreadable mapping is unit-tested", async () => {
+  const srv = await startServer();
+  try {
+    const run = await post<Record<string, any>>(srv.base, "/api/run", {
+      task: "build a catalog",
+      mode: "consult",
+      session: "rewind-bad-rev.jsonl",
+    });
+    assert.equal(run.status, 200, JSON.stringify(run.body));
+    const beforeBytes = fs.readFileSync(path.join(srv.dir, "rewind-bad-rev.jsonl"), "utf-8");
+
+    const bad = await post<{ detail?: string }>(
+      srv.base,
+      "/api/sessions/rewind-bad-rev.jsonl/rewind",
+      { turns: 1, expected_revision: "rev1:not-a-hash" },
+    );
+    assert.equal(bad.status, 400, JSON.stringify(bad.body));
+    assert.match(String(bad.body.detail ?? ""), /expected_revision/);
+
+    assert.equal(
+      fs.readFileSync(path.join(srv.dir, "rewind-bad-rev.jsonl"), "utf-8"),
+      beforeBytes,
+      "a malformed revision must be rejected before any rewrite",
+    );
+    // Unreadable is mapped by verifiedRewindRefusal (sessionrewind.test.ts):
+    // forcing a permission-denied read is not portable on Windows, so the route
+    // relies on the pure mapping helper and the token-bound path's no-write
+    // guarantee.
+    assert.equal(SESSION_REWIND_UNREADABLE_DETAIL, "session file is unreadable; nothing was deleted");
   } finally {
     await srv.close();
   }

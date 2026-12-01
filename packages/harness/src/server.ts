@@ -411,6 +411,7 @@ import {
   SESSION_REWIND_STALE_DETAIL,
   sessionFileSignature,
   validateRewindTurns,
+  verifiedRewindRefusal,
   type RewindSessionResult,
 } from "./sessionrewind.ts";
 import {
@@ -3411,12 +3412,12 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
    * the name-bound exact-byte revision check, the strict parse, the cut and the
    * kept prefix that is rewritten all come from the same single read, and the
    * guarded rewrite (`SessionStore.rewriteVerified`) re-verifies the revision
-   * against a fresh exact read immediately before the rename. An append,
-   * same-size in-place rewrite or deletion after preview — at any point up to
-   * that final read — is therefore a no-write 409 with an actionable refresh
-   * message, and the JSONL plus runtime sidecars stay byte-identical.
-   * Tokenless legacy callers keep the original semantics (signature CAS +
-   * `rewindSession`) unchanged.
+   * against a fresh exact read immediately before the rename. A changed or
+   * deleted-after-preview session is a no-write 409 with an actionable refresh
+   * message; an unreadable or corrupt session file is a no-write 422 with honest
+   * copy. In every refusal case the JSONL plus runtime sidecars stay
+   * byte-identical. Tokenless legacy callers keep the original semantics
+   * (signature CAS + `rewindSession`) unchanged.
    *
    * Only a session with no queued/running/waiting run and no manual compaction
    * is rewound, and the write takes the same `state.compactions` reservation
@@ -3426,8 +3427,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
    * `rewritten: false` and an honest `reason`. A successful rewrite also clears
    * the session's runtime-event sidecar (`state.runtimeEvents.delete`): tool/
    * approval history for the removed runs is gone, while the transcript remains;
-   * the response says whether the sidecar was cleared. A corrupt file is 422
-   * before any rewrite and a failed rewrite is 500.
+   * the response says whether the sidecar was cleared. A corrupt or unreadable
+   * session file is 422 before any rewrite and a failed rewrite is 500.
    *
    * Residual race (the only one, inherent without OS-level CAS): a
    * cross-process write landing AFTER the rewrite guard's final verified read
@@ -3502,13 +3503,12 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
             }
             throw exc;
           }
-          if (outcome.status === "corrupt") {
-            throw new HttpError(422, "session file cannot be read; it may be corrupt");
-          }
           if (outcome.status !== "ok") {
-            // `stale` / `missing` / `unreadable` all fail closed: no strict
-            // load, no rewrite and no runtime-sidecar clear has happened.
-            throw new HttpError(409, SESSION_REWIND_STALE_DETAIL);
+            // All non-ok outcomes fail closed: no strict load, no rewrite and no
+            // runtime-sidecar clear has happened. stale/missing stay 409 refresh
+            // conflicts; unreadable/corrupt are 422 with honest copy.
+            const refusal = verifiedRewindRefusal(outcome);
+            throw new HttpError(refusal.status, refusal.detail);
           }
           result = outcome.result;
         } else {

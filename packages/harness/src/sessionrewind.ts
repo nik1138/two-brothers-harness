@@ -107,9 +107,13 @@ export function sessionFileSignature(filePath: string): string | null {
 export const SESSION_REVISION_PREFIX = "rev1:";
 const SESSION_REVISION_RE = /^rev1:[0-9a-f]{64}$/;
 
-/** Actionable refusal shared by every token-bound stale-preview path. */
+/** Actionable refusal shared by token-bound stale-preview paths (stale/missing). */
 export const SESSION_REWIND_STALE_DETAIL =
   "session changed since preview; refresh the session and preview again";
+
+/** Bounded refusal when the session file cannot be read (permission/IO). */
+export const SESSION_REWIND_UNREADABLE_DETAIL =
+  "session file is unreadable; nothing was deleted";
 
 /** True only for the exact opaque revision shape this release emits. */
 export function isSessionRevision(value: unknown): value is string {
@@ -185,6 +189,36 @@ export type VerifiedRewindOutcome =
   | { status: "missing" }
   | { status: "unreadable" }
   | { status: "corrupt" };
+
+/** HTTP status + bounded detail for a token-bound rewind refusal. `ok` has none. */
+export interface VerifiedRewindRefusal {
+  status: 409 | 422;
+  detail: string;
+}
+
+/**
+ * Map a token-bound rewind outcome to the HTTP refusal it must produce.
+ *
+ * `stale` and a deleted-after-preview `missing` are refreshable conflicts (409):
+ * the preview token no longer names the live session bytes. `unreadable` and
+ * `corrupt` are unprocessable session files (422) with distinct honest copy;
+ * both keep the no-write guarantee. Exported as a tiny pure helper so the
+ * mapping is unit-testable on platforms where forcing an unreadable file is not
+ * portable (Windows permission toggles are flaky in sandboxes/CI).
+ */
+export function verifiedRewindRefusal(
+  outcome: Exclude<VerifiedRewindOutcome, { status: "ok" }>,
+): VerifiedRewindRefusal {
+  switch (outcome.status) {
+    case "stale":
+    case "missing":
+      return { status: 409, detail: SESSION_REWIND_STALE_DETAIL };
+    case "unreadable":
+      return { status: 422, detail: SESSION_REWIND_UNREADABLE_DETAIL };
+    case "corrupt":
+      return { status: 422, detail: "session file cannot be read; it may be corrupt" };
+  }
+}
 
 /** Options for {@link rewindSessionFromVerifiedBytes}. */
 export interface VerifiedRewindOptions {

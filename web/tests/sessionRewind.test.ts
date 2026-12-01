@@ -353,6 +353,14 @@ test('failure copy maps the documented route contract honestly', () => {
   assert.match(rewindFailureNotice({ status: 400 }), /depth was rejected/)
   assert.match(rewindFailureNotice({ status: 404 }), /no longer known/)
   assert.match(rewindFailureNotice({ status: 409 }), /changed under the request/)
+  assert.equal(
+    rewindFailureNotice({ status: 422, detail: 'session file is unreadable; nothing was deleted' }),
+    'session file is unreadable; nothing was deleted',
+  )
+  assert.equal(
+    rewindFailureNotice({ status: 422, detail: 'session file cannot be read; it may be corrupt' }),
+    'session file cannot be read; it may be corrupt',
+  )
   assert.match(rewindFailureNotice({ status: 500 }), /session was not changed/)
 })
 
