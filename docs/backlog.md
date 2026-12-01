@@ -2194,6 +2194,23 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   (mixed-chunk byte loss), compress one (plain `--json` drift). The live
   `run_end` write remains the intentional live trust boundary. D1 worktree
   cleanup remains open (111 registered; nothing removed).
+- **Program 6 (2026-12-01, sixth session) — recovery completion & served-app
+  hardening.** Shipped and independently accepted: `sessions repair` (torn
+  trailing JSONL only; store writer lock around read-classify-write plus file
+  identity recheck; refuses interior/multiple/no-good-line/concurrent-write),
+  `sessions import` (export JSON or raw JSONL, strict envelope validation,
+  dense `1..N` renumbering, observation-only `--dry-run` via a read-only
+  `SessionLayout.plan()`), served-app security headers + a strict CSP with the
+  pre-paint script externalized to `web/public/prepaint.js` and hash-gated
+  immutable asset caching, a read-only `doctor` `storage` footprint check, and
+  the web delete/recreate isolation (same-second cutoff fix + expired-read and
+  cross-tab coverage) with a hermetic browser `session-delete-recreate`
+  scenario (47 hermetic results + the opt-in `real` skip). Reviews: headers,
+  import, repair and delete each needed one round (CSP/inline script and
+  unenforced asset hashing; dry-run side effects, non-positive `seq`,
+  prototype-pollution keys; no-good-line wipe and advisory lock TOCTOU;
+  falsified historical docs evidence). D1 worktree cleanup remains open (117
+  registered; nothing removed).
 - **Keybinding surfaces — the transcript slice shipped.** Schema v2
   (additive, v1 compatible) rebinds `tool-expand`/`copy`/`panel`; the full
   per-surface co-live model remains a design epic.

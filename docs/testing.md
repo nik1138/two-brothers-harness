@@ -1228,11 +1228,13 @@ every scenario, so it is neither the count nor the enumeration. The last
 **46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
 `chat/resume` block prints one line for chat and one for resume), with
 browser-E2E helper suites **20/20** (14 freshness + 6 registry), web suite
-**796/796**, and `npm run build` green. This lane added the
+**796/796**, and `npm run build` green. Program 6 added the
 `session-delete-recreate` hermetic scenario to the current registry (46 labels,
-47 hermetic result names, so the current matrix expectation is 47 PASS + 1
-opt-in `real` skip); the full matrix has not been run in this lane and will be
-re-validated on the merged tree. The `settings-provider-setup` scenario
+47 hermetic result names) and re-validated the full matrix on the merged tree
+at `603c9d0`: **47 PASS, 0 FAIL, 1 opt-in `real` skip** in **348.2 s** over
+those 46 blocks, with browser-E2E helper suites **20/20** (14 freshness + 6
+registry), web suite **853/853**, and `npm run build` green; the `f05a719`
+figures above remain the historical record for that commit. The `settings-provider-setup` scenario
 also cancels and then confirms provider-key clearance, asserts the PUT carries
 `clear_api_key` without `api_key`, and verifies `api_key_set` becomes false. The
 queue dock and the session-scope approval decisions remain covered by the web
