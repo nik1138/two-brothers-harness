@@ -3116,6 +3116,7 @@ const SESSIONS_OPTIONS = {
   discard: { type: "boolean" as const, default: false },
   "dry-run": { type: "boolean" as const, default: false },
   force: { type: "boolean" as const, default: false },
+  compress: { type: "boolean" as const, default: false },
   ...HELP_OPTIONS,
 } satisfies ParseArgsOptionsConfig;
 
@@ -3920,6 +3921,7 @@ async function backupSessionsCommand(
   jsonMode: boolean,
   dryRun: boolean,
   force: boolean,
+  compress: boolean,
   io: CliIO,
 ): Promise<number> {
   if (typeof sessionsDir !== "string" || !sessionsDir.trim()) {
@@ -3945,6 +3947,7 @@ async function backupSessionsCommand(
     outDir,
     dryRun,
     force,
+    compress,
   });
   if (!result.ok) {
     if (jsonMode) {
@@ -3955,16 +3958,29 @@ async function backupSessionsCommand(
     return result.kind === "usage" ? 2 : 1;
   }
   if (jsonMode) {
-    io.log(JSON.stringify({ ok: true, dryRun: result.dryRun, outDir: result.outDir, notes: result.notes, manifest: result.manifest }, null, 2));
+    io.log(
+      JSON.stringify(
+        {
+          ok: true,
+          dryRun: result.dryRun,
+          compressed: result.compressed,
+          outDir: result.outDir,
+          notes: result.notes,
+          manifest: result.manifest,
+        },
+        null,
+        2,
+      ),
+    );
     return 0;
   }
   if (result.notes.length > 0) {
     for (const note of result.notes) io.log(`[warn] ${note}`);
   }
   if (result.dryRun) {
-    io.log(`dry run — would copy ${result.manifest.totals.files} file(s), ${result.manifest.totals.bytes} bytes from ${result.manifest.source} to ${result.outDir}`);
+    io.log(`dry run — would copy ${result.manifest.totals.files} ${result.compressed ? "compressed " : ""}file(s), ${result.manifest.totals.bytes} bytes from ${result.manifest.source} to ${result.outDir}`);
   } else {
-    io.log(`backed up ${result.manifest.totals.files} file(s), ${result.manifest.totals.bytes} bytes to ${result.outDir}`);
+    io.log(`backed up ${result.manifest.totals.files} ${result.compressed ? "compressed " : ""}file(s), ${result.manifest.totals.bytes} bytes to ${result.outDir}`);
   }
   for (const inc of result.manifest.included_roots.slice(0, 20)) {
     io.log(`  included: ${inc.path} (${inc.kind})`);
@@ -4150,6 +4166,7 @@ async function doSessions(
       jsonMode,
       values["dry-run"] === true,
       values.force === true,
+      values.compress === true,
       io,
     );
   }

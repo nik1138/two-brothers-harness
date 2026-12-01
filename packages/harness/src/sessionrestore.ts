@@ -9,12 +9,19 @@
  * aside and restores it if the swap or finalize fails.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 
 import {
+  BACKUP_ENCODING_GZIP,
   BACKUP_MANIFEST_FILE,
   BACKUP_MANIFEST_VERSION,
+  BACKUP_MANIFEST_VERSION_COMPRESSED,
+  type BackupFileEntry,
   type BackupManifest,
 } from "./sessionbackup.ts";
 import {
@@ -66,6 +73,18 @@ export interface RestoreOptions {
 }
 
 const MAX_ISSUES = 20;
+/**
+ * Hard per-file decompression cap. Restore refuses if the uncompressed output
+ * would exceed the manifest's declared `bytes` or this cap, whichever is
+ * smaller in effect for oversized declarations. The cap protects against a
+ * tampered manifest declaring a huge uncompressed size.
+ */
+export const MAX_RESTORE_DECOMPRESSED_BYTES = 512 * 1024 * 1024;
+
+/** On-disk relative path for a manifest entry's stored bytes. */
+function storedRelPath(file: BackupFileEntry): string {
+  return file.encoding === BACKUP_ENCODING_GZIP ? `${file.path}.gz` : file.path;
+}
 
 function posixRel(value: string): string {
   return value.replace(/\\/g, "/");
@@ -260,8 +279,12 @@ function validateManifest(raw: unknown): { manifest: BackupManifest } | { error:
     return { error: "backup manifest is not an object", issues };
   }
   const rec = raw as Record<string, unknown>;
-  if (rec.format_version !== BACKUP_MANIFEST_VERSION) {
-    pushIssue(issues, `format_version must be ${BACKUP_MANIFEST_VERSION}`);
+  const formatVersion = rec.format_version;
+  if (formatVersion !== BACKUP_MANIFEST_VERSION && formatVersion !== BACKUP_MANIFEST_VERSION_COMPRESSED) {
+    pushIssue(
+      issues,
+      `format_version must be ${BACKUP_MANIFEST_VERSION} or ${BACKUP_MANIFEST_VERSION_COMPRESSED}`,
+    );
   }
   const layoutRaw = rec.layout;
   const layoutOk =
@@ -275,6 +298,7 @@ function validateManifest(raw: unknown): { manifest: BackupManifest } | { error:
 
   if (issues.length > 0) return { error: "invalid backup manifest", issues };
 
+  const compressed = formatVersion === BACKUP_MANIFEST_VERSION_COMPRESSED;
   const files = filesRaw as unknown[];
   const seen = new Set<string>();
   const normalizedFiles: BackupManifest["files"] = [];
@@ -310,14 +334,47 @@ function validateManifest(raw: unknown): { manifest: BackupManifest } | { error:
       pushIssue(issues, `files[${i}].sha256 must be lowercase/hex sha256`);
       continue;
     }
-    normalizedFiles.push({ path: relPosix, bytes, sha256: sha256.toLowerCase() });
+
+    const encoding = er.encoding;
+    const storedBytes = er.stored_bytes;
+    const storedSha256 = er.stored_sha256;
+    if (compressed) {
+      if (encoding !== BACKUP_ENCODING_GZIP) {
+        pushIssue(issues, `files[${i}].encoding must be "${BACKUP_ENCODING_GZIP}" for v${BACKUP_MANIFEST_VERSION_COMPRESSED}`);
+        continue;
+      }
+      if (typeof storedBytes !== "number" || !Number.isInteger(storedBytes) || storedBytes < 0) {
+        pushIssue(issues, `files[${i}].stored_bytes must be a non-negative integer`);
+        continue;
+      }
+      if (!isHexSha256(storedSha256)) {
+        pushIssue(issues, `files[${i}].stored_sha256 must be lowercase/hex sha256`);
+        continue;
+      }
+      normalizedFiles.push({
+        path: relPosix,
+        bytes,
+        sha256: sha256.toLowerCase(),
+        encoding: BACKUP_ENCODING_GZIP,
+        stored_bytes: storedBytes,
+        stored_sha256: storedSha256.toLowerCase(),
+      });
+    } else {
+      if (encoding !== undefined) {
+        pushIssue(issues, `files[${i}].encoding is not allowed in v${BACKUP_MANIFEST_VERSION} manifests`);
+        continue;
+      }
+      normalizedFiles.push({ path: relPosix, bytes, sha256: sha256.toLowerCase() });
+    }
   }
 
   if (issues.length > 0) return { error: "invalid backup manifest", issues };
 
   normalizedFiles.sort((a, b) => a.path.localeCompare(b.path));
+  const totalBytes = normalizedFiles.reduce((n, f) => n + f.bytes, 0);
   const manifest: BackupManifest = {
-    format_version: BACKUP_MANIFEST_VERSION,
+    format_version: compressed ? BACKUP_MANIFEST_VERSION_COMPRESSED : BACKUP_MANIFEST_VERSION,
+    ...(compressed ? { compressed: true as const } : {}),
     created_at: typeof rec.created_at === "string" ? rec.created_at : "",
     source: typeof rec.source === "string" ? rec.source : "",
     layout: layoutRaw as SessionLayoutMode | "unknown",
@@ -325,10 +382,13 @@ function validateManifest(raw: unknown): { manifest: BackupManifest } | { error:
     included_roots: Array.isArray(rec.included_roots) ? (rec.included_roots as BackupManifest["included_roots"]) : [],
     excluded: Array.isArray(rec.excluded) ? (rec.excluded as BackupManifest["excluded"]) : [],
     files: normalizedFiles,
-    totals: {
-      files: normalizedFiles.length,
-      bytes: normalizedFiles.reduce((n, f) => n + f.bytes, 0),
-    },
+    totals: compressed
+      ? {
+          files: normalizedFiles.length,
+          bytes: totalBytes,
+          stored_bytes: normalizedFiles.reduce((n, f) => n + (f.stored_bytes ?? 0), 0),
+        }
+      : { files: normalizedFiles.length, bytes: totalBytes },
   };
   return { manifest };
 }
@@ -407,6 +467,7 @@ async function verifyManifestFiles(
   manifest: BackupManifest,
 ): Promise<{ ok: true; ignored: number; warnings: string[] } | { ok: false; issues: string[] }> {
   const issues: string[] = [];
+  const warnings: string[] = [];
   const fromResolved = path.resolve(fromDir);
   let fromReal: string;
   try {
@@ -422,13 +483,22 @@ async function verifyManifestFiles(
 
   for (const file of manifest.files) {
     if (issues.length > MAX_ISSUES) break;
-    const full = path.resolve(fromDir, ...file.path.split("/"));
-    if (!isPathInside(fromResolved, full)) {
-      pushIssue(issues, `manifest path escapes backup root: ${file.path}`);
+    if (file.encoding === BACKUP_ENCODING_GZIP && file.bytes > MAX_RESTORE_DECOMPRESSED_BYTES) {
+      pushIssue(
+        issues,
+        `declared uncompressed size exceeds restore cap: ${file.path} (${file.bytes} > ${MAX_RESTORE_DECOMPRESSED_BYTES})`,
+      );
       continue;
     }
 
-    const verified = resolveVerifiedBackupFile(fromResolved, fromReal, file.path);
+    const storedRel = storedRelPath(file);
+    const full = path.resolve(fromDir, ...storedRel.split("/"));
+    if (!isPathInside(fromResolved, full)) {
+      pushIssue(issues, `manifest path escapes backup root: ${storedRel}`);
+      continue;
+    }
+
+    const verified = resolveVerifiedBackupFile(fromResolved, fromReal, storedRel);
     if (!verified.ok) {
       pushIssue(issues, verified.issue);
       continue;
@@ -436,36 +506,42 @@ async function verifyManifestFiles(
 
     const st = lstatSafe(verified.realPath);
     if (st === null) {
-      pushIssue(issues, `missing file: ${file.path}`);
+      pushIssue(issues, `missing file: ${storedRel}`);
       continue;
     }
     if (st.isSymbolicLink() || !st.isFile()) {
-      pushIssue(issues, `not a regular file: ${file.path}`);
+      pushIssue(issues, `not a regular file: ${storedRel}`);
       continue;
     }
-    if (st.size !== file.bytes) {
-      pushIssue(issues, `size mismatch: ${file.path} (manifest ${file.bytes}, actual ${st.size})`);
+
+    const expectedBytes = file.encoding === BACKUP_ENCODING_GZIP ? (file.stored_bytes ?? -1) : file.bytes;
+    const expectedSha = file.encoding === BACKUP_ENCODING_GZIP ? (file.stored_sha256 ?? "") : file.sha256;
+    if (st.size !== expectedBytes) {
+      pushIssue(
+        issues,
+        `size mismatch: ${storedRel} (manifest ${expectedBytes}, actual ${st.size})`,
+      );
       continue;
     }
     let hash: string;
     try {
       hash = await sha256File(verified.realPath);
     } catch (exc) {
-      pushIssue(issues, `cannot hash ${file.path}: ${exc instanceof Error ? exc.message : String(exc)}`);
+      pushIssue(issues, `cannot hash ${storedRel}: ${exc instanceof Error ? exc.message : String(exc)}`);
       continue;
     }
-    if (hash.toLowerCase() !== file.sha256.toLowerCase()) {
-      pushIssue(issues, `sha256 mismatch: ${file.path}`);
+    if (hash.toLowerCase() !== expectedSha.toLowerCase()) {
+      pushIssue(issues, `sha256 mismatch: ${storedRel}`);
     }
   }
 
   if (issues.length > 0) return { ok: false, issues };
 
-  const manifestSet = new Set(manifest.files.map((f) => f.path.toLowerCase()));
+  const manifestSet = new Set<string>();
+  for (const f of manifest.files) manifestSet.add(storedRelPath(f).toLowerCase());
   manifestSet.add(BACKUP_MANIFEST_FILE.toLowerCase());
   const diskFiles = collectBackupDiskFiles(fromResolved);
   let ignored = 0;
-  const warnings: string[] = [];
   for (const rel of diskFiles) {
     const lower = rel.toLowerCase();
     if (manifestSet.has(lower)) continue;
@@ -485,16 +561,93 @@ function targetHasEntries(targetDir: string): boolean {
   }
 }
 
-function copyVerifiedToStaging(fromDir: string, stagingDir: string, manifest: BackupManifest): void {
+async function decompressGzipToStaging(
+  storedRealPath: string,
+  destPath: string,
+  expectedBytes: number,
+  expectedSha256: string,
+): Promise<void> {
+  ensureDir(path.dirname(destPath));
+  const outHash = createHash("sha256");
+  let outBytes = 0;
+  let boundError: Error | null = null;
+  const gunzip = createGunzip();
+  const input = createReadStream(storedRealPath);
+  const output = createWriteStream(destPath);
+
+  gunzip.on("data", (chunk: Buffer | string) => {
+    if (boundError) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    outBytes += buf.length;
+    if (outBytes > expectedBytes || outBytes > MAX_RESTORE_DECOMPRESSED_BYTES) {
+      boundError =
+        outBytes > expectedBytes
+          ? new Error(`decompressed size exceeds manifest bytes (expected ${expectedBytes})`)
+          : new Error(
+              `decompressed size exceeds restore cap (${MAX_RESTORE_DECOMPRESSED_BYTES} bytes)`,
+            );
+      // Abort the pipeline; pipeline() will reject.
+      gunzip.destroy(boundError);
+      input.destroy(boundError);
+      return;
+    }
+    outHash.update(buf);
+  });
+
+  try {
+    await pipeline(input, gunzip, output);
+  } catch (exc) {
+    try {
+      fs.rmSync(destPath, { force: true });
+    } catch {
+      // ignore
+    }
+    throw boundError ?? exc;
+  } finally {
+    try {
+      output.destroy();
+    } catch {
+      // ignore
+    }
+  }
+
+  syncFile(destPath);
+  syncDir(path.dirname(destPath));
+
+  if (outBytes !== expectedBytes) {
+    try {
+      fs.rmSync(destPath, { force: true });
+    } catch {
+      // ignore
+    }
+    throw new Error(`decompressed size mismatch (expected ${expectedBytes}, got ${outBytes})`);
+  }
+  const gotHash = outHash.digest("hex");
+  if (gotHash.toLowerCase() !== expectedSha256.toLowerCase()) {
+    try {
+      fs.rmSync(destPath, { force: true });
+    } catch {
+      // ignore
+    }
+    throw new Error("decompressed sha256 mismatch");
+  }
+}
+
+async function copyVerifiedToStaging(fromDir: string, stagingDir: string, manifest: BackupManifest): Promise<void> {
   const fromResolved = path.resolve(fromDir);
   const fromReal = fs.realpathSync(fromResolved);
   for (const file of manifest.files) {
-    const verified = resolveVerifiedBackupFile(fromResolved, fromReal, file.path);
+    const storedRel = storedRelPath(file);
+    const verified = resolveVerifiedBackupFile(fromResolved, fromReal, storedRel);
     if (!verified.ok) {
       throw new Error(`restore verification failed during copy: ${verified.issue}`);
     }
     const dest = path.join(stagingDir, ...file.path.split("/"));
-    copyFileSyncCommitted(verified.realPath, dest);
+    if (file.encoding === BACKUP_ENCODING_GZIP) {
+      await decompressGzipToStaging(verified.realPath, dest, file.bytes, file.sha256);
+    } else {
+      copyFileSyncCommitted(verified.realPath, dest);
+    }
   }
 }
 
@@ -644,7 +797,7 @@ export async function restoreSessionsStore(options: RestoreOptions): Promise<Res
   try {
     stagingDir = makeStagingDir(resolvedTo);
     fs.mkdirSync(stagingDir, { recursive: true });
-    copyVerifiedToStaging(resolvedFrom, stagingDir, manifest);
+    await copyVerifiedToStaging(resolvedFrom, stagingDir, manifest);
 
     if (beforeSwapForTest) beforeSwapForTest(stagingDir, resolvedTo);
 

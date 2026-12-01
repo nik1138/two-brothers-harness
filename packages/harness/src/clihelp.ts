@@ -274,7 +274,12 @@ export const FLAGS: Record<string, FlagHelp> = {
   force: {
     name: "force",
     description:
-      "bypass the sessions-store single-writer lock (migrate; spill gc; unsafe while serve/TUI is running)",
+      "bypass the sessions-store single-writer lock (migrate, backup, restore; spill gc; unsafe while serve/TUI is running)",
+  },
+  compress: {
+    name: "compress",
+    description:
+      "sessions backup: gzip each stored file and write a v2 manifest (restore verifies and decompresses)",
   },
   "task-file": {
     name: "task-file",
@@ -940,7 +945,7 @@ defineCommand({
     "sessions rewind <name> --turns <n> [--json]",
     "sessions undo <name> [--run <id>] [--apply] [--discard] [--json]",
     "sessions migrate [--sessions-dir <dir>] [--dry-run] [--force] [--json]",
-    "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]",
+    "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]",
     "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
   ],
   description:
@@ -962,13 +967,17 @@ defineCommand({
     "`sessions migrate` moves flat `<sessions-dir>/<name>.jsonl` files into the " +
     "project/session directory layout (`<project>/<name>/session.jsonl` plus " +
     "`meta.json` and `events.jsonl`), preserving bytes and sidecars; `--dry-run` " +
-    "prints the plan. `sessions backup` takes a quiescent local snapshot of the " +
+    "`sessions backup` takes a quiescent local snapshot of the " +
     "sessions store into `--out`, writing `backup-manifest.json` last (no " +
-    "compression, no remote upload); `--dry-run` reports what would be copied. " +
+    "remote upload). `--compress` gzips each file and writes a v2 manifest " +
+    "(plain backups stay v1). `--dry-run` reports what would be copied. " +
     "`sessions restore` verifies a backup manifest and restores it atomically " +
-    "into `--sessions-dir`; verification or lock refusal writes nothing, and " +
-    "`--force` replaces a non-empty target but preserves the previous target on " +
-    "failure. Session names resolve with or without the .jsonl suffix.",
+    "into `--sessions-dir`; stored hashes/sizes are verified first, compressed " +
+    "entries are decompressed with a bounded output, and uncompressed hashes " +
+    "are verified before anything replaces the target. Verification or lock " +
+    "refusal writes nothing, and `--force` replaces a non-empty target but " +
+    "preserves the previous target on failure. Session names resolve with or " +
+    "without the .jsonl suffix.",
   flags: [
     "sessions-dir",
     "json",
@@ -985,6 +994,7 @@ defineCommand({
     "discard",
     "dry-run",
     "force",
+    "compress",
     "help",
   ],
   flagNotes: {
@@ -1038,6 +1048,7 @@ defineCommand({
     "two-brothers sessions migrate --dry-run",
     "two-brothers sessions migrate --json",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup",
+    "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --compress",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --dry-run --json",
     "two-brothers sessions restore --from sessions-backup --sessions-dir sessions-restored",
     "two-brothers sessions restore --from sessions-backup --sessions-dir sessions --force --json",

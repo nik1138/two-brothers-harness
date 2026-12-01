@@ -118,12 +118,13 @@ keep the backup or move the sessions back before downgrading.
 
 ## Backup
 
-`sessions backup` takes a quiescent local snapshot of a sessions store. There
-is no compression and no remote upload. Pair it with `sessions restore` for a
-local round-trip.
+`sessions backup` takes a quiescent local snapshot of a sessions store. Plain
+backups are byte-faithful copies (v1 manifest); `--compress` gzips each stored
+file (v2 manifest). There is no remote upload. Pair it with `sessions restore`
+for a local round-trip.
 
 ```powershell
-two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]
+two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]
 ```
 
 - **Quiescent:** the command takes the store's single-writer lock through the
@@ -147,18 +148,25 @@ two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--jso
   any failure the staging/incomplete output is removed and the source is left
   untouched. A non-empty existing `--out` is refused unless `--force`, and
   `--force` never leaves a partial final tree.
-- **Manifest:** `backup-manifest.json` includes at least `format_version`,
-  `created_at`, `source` (absolute sessions dir), `layout`
-  (`flat`/`dirs`/unknown), `package_version`, `included_roots`, `excluded`,
-  per-file relative path + bytes + sha256, and `totals`. It is machine-readable
-  by `sessions restore`.
+- **Manifest / compression:** plain backups write `format_version: 1` with the
+  v1 per-file shape `{path, bytes, sha256}` and copy files byte-for-byte.
+  `--compress` writes `format_version: 2`: each stored file is gzipped on disk
+  as `<path>.gz` while the manifest `path` keeps the logical uncompressed
+  relative path. A v2 entry records `encoding: "gzip"`, `bytes`/`sha256` for the
+  uncompressed content, and `stored_bytes`/`stored_sha256` for the compressed
+  file on disk. The manifest also includes `created_at`, `source` (absolute
+  sessions dir), `layout` (`flat`/`dirs`/unknown), `package_version`,
+  `included_roots`, `excluded`, and `totals` (`files`, `bytes`, and
+  `stored_bytes` for compressed backups). It is machine-readable by
+  `sessions restore`.
 
 `--dry-run` reports what would be copied and a best-effort lock status without
 writing. The dry-run lock check uses pid liveness; a real backup applies
 `SessionLayout` acquire/reclaim semantics, including malformed-lock grace.
-`--json` emits one machine-readable summary object on success and a clear error
-object on refusal. Usage errors (missing dirs, unknown flags) exit 2 with a
-one-line message.
+`--json` emits one machine-readable summary object on success (including
+`compressed: true|false` and the manifest, whose per-file entries include
+`encoding` for compressed backups) and a clear error object on refusal. Usage
+errors (missing dirs, unknown flags) exit 2 with a one-line message.
 
 Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent
 source mutation during a backup is not fully atomic on all platforms. A
@@ -168,17 +176,25 @@ and removes staging/incomplete output.
 ## Restore
 
 `sessions restore` verifies a backup snapshot and restores it atomically into a
-target sessions directory.
+target sessions directory. It accepts v1 plain backups and v2 compressed backups.
 
 ```powershell
 two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]
 ```
 
-- **Verify first:** restore validates `backup-manifest.json` (`format_version`,
-  safe relative file paths with no absolute/`..`/drive/empty components, hex
-  sha256, integer bytes) and verifies every manifest entry exists as a regular
-  file with matching size and sha256. Any mismatch, missing file, symlink/reparse
-  point, or invalid manifest is a bounded refusal that writes nothing.
+- **Verify first:** restore validates `backup-manifest.json` (`format_version`
+  `1` or `2`, safe relative file paths with no absolute/`..`/drive/empty
+  components, hex sha256, integer bytes). v1 entries have no `encoding`; v2
+  entries require `encoding: "gzip"` and `stored_bytes`/`stored_sha256` (unknown
+  encodings are refused). Restore verifies every manifest entry's stored file
+  exists as a regular file with matching stored size and sha256 before writing
+  anything. Any mismatch, missing file, symlink/reparse point, or invalid
+  manifest is a bounded refusal that writes nothing.
+- **Decompression safety:** for `encoding: "gzip"` entries, restore decompresses
+  only after stored verification passes. It refuses if the decompressed bytes
+  exceed the manifest `bytes` or the 512 MiB per-file restore cap, or if the
+  uncompressed sha256 mismatches. Verified uncompressed bytes are written to
+  staging.
 - **Manifest safety:** a manifest naming `.writer.json` is refused. Extra files
   in the backup not named in the manifest are ignored and counted; they are not
   restored.
@@ -191,14 +207,16 @@ two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [-
   target is moved aside, the staged restore is swapped in, and the old target is
   restored if anything fails. Restore never leaves a partial final tree, and a
   failed forced restore preserves the previous target.
-- **Layout round-trip:** restore copies every manifest file as recorded,
-  including `.layout.json`, `settings.json`, `workspaces.json`, `undo/`, `spill/`,
-  `subagents/`, and unknown top-level entries included by backup. Both flat and
-  directory layouts round-trip.
+- **Layout round-trip:** restore writes every manifest file as its uncompressed
+  logical path, including `.layout.json`, `settings.json`, `workspaces.json`,
+  `undo/`, `spill/`, `subagents/`, and unknown top-level entries included by
+  backup. Both flat and directory layouts round-trip, including compressed v2
+  backups.
 - **Output and exit codes:** `--dry-run` verifies and reports the plan without
   writing. `--json` emits one object with at least `{ok, from, to, files, bytes,
   ignored, layout, dry_run, replaced}`. Exit codes: `0` success, `1` refusal/IO,
   `2` usage.
+
 
 ## Operational checks
 
