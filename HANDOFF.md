@@ -165,13 +165,11 @@ and the git log.
 2. **Rewind P2s** (from the accepted review): `unreadable`→409 misleading
    advice, API doc drift, dialog lifecycle across session switch, E2E
    allowlist width, shape nits.
-3. **TUI identical-attachment retry reuses the first task envelope**
-   (pre-existing; documented in `src/tui/app.ts`).
-4. **Model-facing prompt strings still say "read-only"** for the offered tools
+3. **Model-facing prompt strings still say "read-only"** for the offered tools
    (`src/harness.ts` constants); prompt-byte changes need the
    `tests/modebytes` goldens regenerated → separate lane. Code comments also
    still say read-only in places.
-5. **The senior-review grounding note says "workspace checks"** although the
+4. **The senior-review grounding note says "workspace checks"** although the
    evidence can also come from role-scoped MCP/plugin tools — narrow wording,
    not a safety claim.
 

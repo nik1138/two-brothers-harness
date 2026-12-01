@@ -357,6 +357,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **TUI identical-attachment retry is a real new turn:** submitting the same
+  task with the same `@file`/`@skill:` attachments through the TUI app submit
+  path now always appends the task `user`/`message` envelope, even when
+  identical task text already exists in the shared context, so the harness runs
+  a new turn instead of reusing the first task envelope. Identical skill/file
+  attachment blocks stay deduped (a retry does not re-attach them), and the
+  TUI turn still sets `dedupeInitialTask: true` so `harness.run` never appends
+  a second copy of the pre-appended task. Tests:
+  `tests/tuiintegration.test.ts`.
 - **Cost matching never prices a `-lite`/`-mini`/`-nano` sibling as its
   bigger model:** the longest-prefix fallback in `priceForModel` now rejects
   a candidate when the requested id continues with a sibling size segment

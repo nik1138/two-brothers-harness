@@ -265,11 +265,6 @@ nits) are optional polish, not blockers.
 
 ## Parked notes (recorded residuals — not open work)
 
-- **TUI identical-attachment retry reuses the first task envelope.**
-  Submitting the *identical* attachment task twice reuses the first task
-  envelope (the TUI `hasMessage` guard skips the pre-append; the harness
-  `dedupeInitialTask` then skips). Pre-existing retry behavior, documented
-  as a note in `src/tui/app.ts`; not a B2 regression.
 - **Model-facing prompt strings still say "read-only"** for the offered
   tools (e.g. `src/harness.ts` prompt constants). Changing prompt bytes
   needs the `tests/modebytes` goldens regenerated → separate lane. Code
