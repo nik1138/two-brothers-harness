@@ -959,12 +959,15 @@ defineCommand({
     "sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]",
     "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]",
     "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
+    "sessions pin <name> [--sessions-dir <dir>] [--json]",
+    "sessions unpin <name> [--sessions-dir <dir>] [--json]",
   ],
   description:
     "List the JSONL session files of a sessions directory with readable titles " +
     "(derived from the first operator message), envelope counts and the " +
     "last-modified time. Mostly read-only: listing, show, search and export " +
-    "never change a file; `sessions fork` creates a new session file (the " +
+    "never change a file; `sessions pin` and `sessions unpin` update session " +
+    "metadata, `sessions fork` creates a new session file (the " +
     "source is never modified), `sessions rewind` rewrites one, dropping the " +
     "removed runs' tool/approval history sidecar while keeping the transcript " +
     "that remains, `sessions import` validates and writes one exported " +
@@ -983,10 +986,11 @@ defineCommand({
     "local lineage link, `sessions rewind <name> --turns <n>` drops the last n " +
     "operator turns from a session, `sessions import <file>` brings one " +
     "exported session into the store (strict validation, dense seq renumbering, " +
-    "atomic write; no metadata sidecar), and `sessions repair <name>` repairs a " +
-    "torn trailing record. `sessions undo <name>` previews/apply/discards a " +
-    "workspace-bound run's captured file mutations through the session's " +
-    "linked workspace. `sessions migrate` moves flat " +
+    "atomic write; no metadata sidecar), `sessions repair <name>` repairs a " +
+    "torn trailing record, and `sessions pin <name>` / `sessions unpin <name>` " +
+    "set the session's pinned metadata flag (idempotent). `sessions undo <name>` " +
+    "previews/apply/discards a workspace-bound run's captured file mutations " +
+    "through the session's linked workspace. `sessions migrate` moves flat " +
     "`<sessions-dir>/<name>.jsonl` files into the project/session directory " +
     "layout (`<project>/<name>/session.jsonl` plus `meta.json` and " +
     "`events.jsonl`), preserving bytes and sidecars; `--dry-run` reports the " +
@@ -1053,6 +1057,8 @@ defineCommand({
     "  import <file>   validate and import one exported session into the store",
     "  backup          snapshot the sessions store into --out (quiescent, local)",
     "  restore         verify and atomically restore a backup into --sessions-dir",
+    "  pin <name>      mark a session as pinned in its metadata",
+    "  unpin <name>    clear a session's pinned metadata flag",
   ],
   examples: [
     "two-brothers sessions",

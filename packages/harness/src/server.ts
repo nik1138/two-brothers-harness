@@ -2841,6 +2841,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         revision: snapshot.revision,
       };
       const meta = state.metadata.get(name);
+      detail.pinned = meta?.pinned === true;
       if (meta !== null) {
         const stem = name.replace(/\.jsonl$/, "");
         detail.title = typeof meta.title === "string" ? meta.title : stem;
@@ -3308,8 +3309,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const record = body as Record<string, unknown>;
       const hasTitle = isRecord(record) && "title" in record;
       const hasWorkspace = isRecord(record) && "workspace_id" in record;
-      if (!hasTitle && !hasWorkspace) {
-        throw new HttpError(400, "provide title or workspace_id");
+      const hasPinned = isRecord(record) && "pinned" in record;
+      if (!hasTitle && !hasWorkspace && !hasPinned) {
+        throw new HttpError(400, "provide title, workspace_id, or pinned");
       }
       // Title keeps its historical contract: present and non-blank.
       let title: string | undefined;
@@ -3335,17 +3337,31 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           throw invalidBody();
         }
       }
+      let pinned: boolean | undefined;
+      if (hasPinned) {
+        const raw = record.pinned;
+        if (typeof raw !== "boolean") {
+          throw new HttpError(400, "pinned must be a boolean");
+        }
+        pinned = raw;
+      }
       if (workspaceId === null) {
         const cleared = clearSessionWorkspace(name) ?? {};
         const meta =
-          title === undefined ? cleared : state.metadata.save(name, { title });
-        return { name, ...meta };
+          title === undefined && pinned === undefined
+            ? cleared
+            : state.metadata.save(name, {
+                ...(title !== undefined ? { title } : {}),
+                ...(pinned !== undefined ? { pinned } : {}),
+              });
+        return { name, ...meta, pinned: meta.pinned === true };
       }
       const meta = state.metadata.save(name, {
         ...(title !== undefined ? { title } : {}),
         ...(workspaceId !== undefined ? { workspaceId } : {}),
+        ...(pinned !== undefined ? { pinned } : {}),
       });
-      return { name, ...meta };
+      return { name, ...meta, pinned: meta.pinned === true };
     }),
   );
 
