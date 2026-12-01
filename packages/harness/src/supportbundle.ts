@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Read-only diagnostics bundle: `two-brothers support`.
  *
  * Collects a shareable JSON report without mutating the store, acquiring the
@@ -34,6 +34,12 @@ export interface SupportBundleOptions {
   now?: () => Date;
   /** Injectable package version for deterministic tests. */
   packageVersion?: string;
+  /**
+   * Process-liveness probe for the sessions-store writer lock. Defaults to
+   * `process.kill(pid, 0)`: EPERM = alive, ESRCH = dead, any other error or
+   * throw = unknown. Injectable for hermetic tests; never mutates the lock.
+   */
+  isProcessAlive?: (pid: number) => boolean | "unknown";
 }
 
 export interface SupportBundleResult {
@@ -98,6 +104,8 @@ export interface SupportBundle {
   };
   writer_lock: {
     locked: boolean;
+    /** Liveness classification, additive. "none" when no lock is present. */
+    state: "none" | "live" | "stale" | "unknown";
     owner?: string;
     pid?: number;
     created?: string;
@@ -367,6 +375,18 @@ function collectTwoBrothersEnvNames(env: NodeJS.ProcessEnv): string[] {
     .sort();
 }
 
+function defaultIsProcessAlive(pid: number): boolean | "unknown" {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (exc) {
+    const code = (exc as NodeJS.ErrnoException | null | undefined)?.code;
+    if (code === "EPERM") return true;
+    if (code === "ESRCH") return false;
+    return "unknown";
+  }
+}
+
 function doctorConfigFromRawSettings(settingsPath: string): Config {
   let parsed: unknown;
   try {
@@ -428,19 +448,29 @@ export async function buildSupportBundle(options: SupportBundleOptions = {}): Pr
     sessionsDirExists = false;
   }
 
-  let writerLockState: SupportBundle["writer_lock"] = { locked: false };
+  const isProcessAlive = options.isProcessAlive ?? defaultIsProcessAlive;
+  let writerLockState: SupportBundle["writer_lock"] = { locked: false, state: "none" };
   try {
     const holder = layout.writerLock();
     if (holder) {
+      let alive: boolean | "unknown" = "unknown";
+      if (typeof holder.pid === "number") {
+        try {
+          alive = isProcessAlive(holder.pid);
+        } catch {
+          alive = "unknown";
+        }
+      }
       writerLockState = {
         locked: true,
+        state: alive === true ? "live" : alive === false ? "stale" : "unknown",
         ...(holder.owner ? { owner: holder.owner } : {}),
         ...(typeof holder.pid === "number" ? { pid: holder.pid } : {}),
         ...(holder.created ? { created: holder.created } : {}),
       };
     }
   } catch {
-    writerLockState = { locked: false };
+    writerLockState = { locked: false, state: "none" };
   }
 
   const doctorReport = await runDoctor({

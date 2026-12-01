@@ -1382,13 +1382,14 @@ defineCommand({
   description:
     "Collect a local, read-only diagnostics bundle as one JSON file. The bundle " +
     "includes generated_at, package version, node/platform/arch, absolute " +
-    "sessions_dir, layout, store lock state (read only, never acquired), local " +
-    "doctor checks (writer-lock, sessions-integrity, storage, roles, web-assets, " +
-    "plugins, tui-keys) with no network/endpoint probe, a session-storage " +
-    "counts/bytes summary, a curated settings summary, and TWO_BROTHERS_* " +
-    "environment variable names only (never values). It never includes API keys, " +
-    "tokens, secrets, passwords, encrypted blobs, session payloads, task text, " +
-    "prompt text, or tool output. The default output is " +
+    "sessions_dir, layout, store lock state (read only, never acquired; locked, " +
+    "additive state none/live/stale/unknown, and owner/pid/created when " +
+    "present), local doctor checks (writer-lock, sessions-integrity, storage, " +
+    "roles, web-assets, plugins, tui-keys) with no network/endpoint probe, a " +
+    "session-storage counts/bytes summary, a curated settings summary, and " +
+    "TWO_BROTHERS_* environment variable names only (never values). It never " +
+    "includes API keys, tokens, secrets, passwords, encrypted blobs, session " +
+    "payloads, task text, prompt text, or tool output. The default output is " +
     "two-brothers-support-<UTC yyyyMMdd-HHmmss>.json in the current directory; " +
     "default name collisions append -1. --out names the file and refuses to " +
     "overwrite an existing target unless --force is set. The command does not " +
