@@ -413,6 +413,11 @@ export const FLAGS: Record<string, FlagHelp> = {
     value: "<dir>",
     description: "sessions backup: destination directory for the snapshot",
   },
+  from: {
+    name: "from",
+    value: "<dir>",
+    description: "sessions restore: backup directory containing backup-manifest.json",
+  },
   at: {
     name: "at",
     value: "<seq>",
@@ -924,7 +929,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, undo, migrate and back up stored sessions",
+  summary: "list, read, search, export, fork, rewind, undo, migrate, back up and restore stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -936,6 +941,7 @@ defineCommand({
     "sessions undo <name> [--run <id>] [--apply] [--discard] [--json]",
     "sessions migrate [--sessions-dir <dir>] [--dry-run] [--force] [--json]",
     "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]",
+    "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
   ],
   description:
     "List the JSONL session files of a sessions directory with readable titles " +
@@ -958,8 +964,11 @@ defineCommand({
     "`meta.json` and `events.jsonl`), preserving bytes and sidecars; `--dry-run` " +
     "prints the plan. `sessions backup` takes a quiescent local snapshot of the " +
     "sessions store into `--out`, writing `backup-manifest.json` last (no " +
-    "restore, no compression, no remote upload); `--dry-run` reports what would " +
-    "be copied. Session names resolve with or without the .jsonl suffix.",
+    "compression, no remote upload); `--dry-run` reports what would be copied. " +
+    "`sessions restore` verifies a backup manifest and restores it atomically " +
+    "into `--sessions-dir`; verification or lock refusal writes nothing, and " +
+    "`--force` replaces a non-empty target but preserves the previous target on " +
+    "failure. Session names resolve with or without the .jsonl suffix.",
   flags: [
     "sessions-dir",
     "json",
@@ -967,6 +976,7 @@ defineCommand({
     "format",
     "output",
     "out",
+    "from",
     "at",
     "name",
     "turns",
@@ -978,22 +988,23 @@ defineCommand({
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo/backup/migrate result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo/backup/restore/migrate result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",
     output:
       "export destination path; '-' or omitted writes to stdout and prints a 'wrote <path>' note to stderr",
     out: "backup: destination directory for the snapshot (required)",
+    from: "restore: backup directory containing backup-manifest.json (required)",
     at: "fork: last envelope seq to copy (1..last; default the whole session)",
     name: "fork: explicit new session name (default <source>-fork-<k>; never overwrites)",
     turns: "rewind: number of operator turns to remove (strict integer 1-100)",
     run: "undo: run id (default: the session's newest undo record)",
     apply: "undo: restore/delete the reversible files instead of previewing",
     discard: "undo: drop the record and collect unreferenced blobs (cannot combine with --apply)",
-    "dry-run": "migrate/backup: report the plan without writing",
+    "dry-run": "migrate/backup/restore: report the plan without writing",
     force:
-      "migrate/backup: bypass the sessions-store single-writer lock (unsafe; stop the writer first) or, for backup, allow replacing a non-empty --out",
+      "migrate/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure",
   },
   details: [
     "Subcommands:",
@@ -1006,6 +1017,7 @@ defineCommand({
     "  undo <name>     preview/apply/discard a run's captured file changes",
     "  migrate         move flat sessions into the directory layout",
     "  backup          snapshot the sessions store into --out (quiescent, local)",
+    "  restore         verify and atomically restore a backup into --sessions-dir",
   ],
   examples: [
     "two-brothers sessions",
@@ -1027,6 +1039,8 @@ defineCommand({
     "two-brothers sessions migrate --json",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --dry-run --json",
+    "two-brothers sessions restore --from sessions-backup --sessions-dir sessions-restored",
+    "two-brothers sessions restore --from sessions-backup --sessions-dir sessions --force --json",
   ],
 });
 

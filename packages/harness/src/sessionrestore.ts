@@ -1,0 +1,713 @@
+/**
+ * Restore a `sessions backup` snapshot into a target sessions directory.
+ *
+ * The restore is verification-first: the manifest is validated, every named
+ * entry is verified to exist in the backup as a regular file with matching size
+ * and sha256, and no bytes are written to the target until verification passes.
+ * Restore is atomic: verified files are staged in a same-volume sibling
+ * directory, then swapped into place; a forced replace moves the existing target
+ * aside and restores it if the swap or finalize fails.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import {
+  BACKUP_MANIFEST_FILE,
+  BACKUP_MANIFEST_VERSION,
+  type BackupManifest,
+} from "./sessionbackup.ts";
+import {
+  SESSION_LOCK_FILE,
+  SessionLayoutLockedError,
+  type SessionLayoutMode,
+} from "./sessionlayout.ts";
+
+export interface RestoreResult {
+  ok: true;
+  dryRun: boolean;
+  from: string;
+  to: string;
+  files: number;
+  bytes: number;
+  ignored: number;
+  layout: SessionLayoutMode | "unknown";
+  replaced: boolean;
+  /** Human-readable notes. */
+  notes: string[];
+  /** Bounded verification/plan issues reported as non-fatal notes in the result. */
+  warnings: string[];
+}
+
+export interface RestoreError {
+  ok: false;
+  error: string;
+  /** "usage" => exit 2, "refusal" => exit 1. */
+  kind: "usage" | "refusal";
+  /** Bounded details for verification failures. */
+  issues?: string[];
+  lock?: { owner: string; pid: number } | null;
+}
+
+export type RestoreOutcome = RestoreResult | RestoreError;
+
+export interface RestoreOptions {
+  fromDir: string;
+  sessionsDir: string;
+  dryRun?: boolean;
+  force?: boolean;
+  /**
+   * Injectable liveness check for a writer lock holder. Defaults to
+   * `process.kill(pid, 0)` semantics where EPERM counts as alive.
+   */
+  isPidAlive?: (pid: number) => boolean;
+  /** Test seam: called before swapping staged restore into place. */
+  beforeSwapForTest?: (stagingDir: string, targetDir: string) => void;
+}
+
+const MAX_ISSUES = 20;
+
+function posixRel(value: string): string {
+  return value.replace(/\\/g, "/");
+}
+
+function isPathInside(parent: string, child: string): boolean {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function pathsSame(a: string, b: string): boolean {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === "win32"
+    ? ra.toLowerCase() === rb.toLowerCase()
+    : ra === rb;
+}
+
+function defaultIsPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (exc) {
+    return (exc as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function isHexSha256(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+}
+
+function isSafeManifestRelPath(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  if (value.length === 0 || value.length > 512) return false;
+  if (value.includes("\0")) return false;
+  if (value.startsWith("/") || value.startsWith("\\")) return false;
+  // Windows drive/UNC forms are absolute in effect.
+  if (/^[A-Za-z]:/.test(value)) return false;
+  if (value.startsWith("//") || value.startsWith("\\\\")) return false;
+  const normalized = posixRel(value);
+  if (normalized.length === 0) return false;
+  if (normalized.startsWith("/")) return false;
+  const parts = normalized.split("/");
+  if (parts.some((p) => p.length === 0 || p === "." || p === "..")) return false;
+  // Disallow colon anywhere to avoid drive-ish/alternate data stream surprises.
+  if (parts.some((p) => p.includes(":"))) return false;
+  // Disallow backslashes in normalized form (already replaced) - defensive.
+  if (value.includes("\\")) return false;
+  return true;
+}
+
+function lstatSafe(fullPath: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(fullPath);
+  } catch {
+    return null;
+  }
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  const stream = fs.createReadStream(filePath);
+  return await new Promise<string>((resolve, reject) => {
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+function syncFile(filePath: string): void {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Best effort.
+  }
+}
+
+function syncDir(dirPath: string): void {
+  try {
+    const fd = fs.openSync(dirPath, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Best effort.
+  }
+}
+
+function ensureDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function copyFileSyncCommitted(src: string, dest: string): void {
+  ensureDir(path.dirname(dest));
+  fs.copyFileSync(src, dest);
+  syncFile(dest);
+  syncDir(path.dirname(dest));
+}
+
+function removePathSafe(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch {
+    // best effort cleanup
+  }
+}
+
+function isDirEmpty(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function makeStagingDir(targetDir: string): string {
+  const parent = path.dirname(path.resolve(targetDir));
+  fs.mkdirSync(parent, { recursive: true });
+  const base = path.basename(path.resolve(targetDir));
+  const nonce = randomBytes(6).toString("hex");
+  return path.join(parent, `.tmp-${base}-restore-${process.pid}-${nonce}`);
+}
+
+function makeAsideDir(targetDir: string): string {
+  const parent = path.dirname(path.resolve(targetDir));
+  const base = path.basename(path.resolve(targetDir));
+  const nonce = randomBytes(6).toString("hex");
+  return path.join(parent, `.old-${base}-restore-${process.pid}-${nonce}`);
+}
+
+function pushIssue(issues: string[], message: string): void {
+  if (issues.length < MAX_ISSUES) issues.push(message);
+  else if (issues.length === MAX_ISSUES) issues.push("... additional issues omitted");
+}
+
+type LockState =
+  | { state: "none" }
+  | { state: "stale"; owner: string; pid: number; reason: string }
+  | { state: "live"; owner: string; pid: number }
+  | { state: "malformed"; reason: string };
+
+function readTargetLockState(
+  targetDir: string,
+  isPidAlive: (pid: number) => boolean,
+): LockState {
+  const lockPath = path.join(targetDir, SESSION_LOCK_FILE);
+  const st = lstatSafe(lockPath);
+  if (st === null) return { state: "none" };
+  if (st.isSymbolicLink()) {
+    return { state: "malformed", reason: "lock file is a symlink/reparse point" };
+  }
+  if (!st.isFile()) {
+    return { state: "malformed", reason: "lock file is not a regular file" };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(lockPath, "utf-8"));
+  } catch (exc) {
+    return {
+      state: "malformed",
+      reason: `unreadable/invalid lock file: ${exc instanceof Error ? exc.message : String(exc)}`,
+    };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { state: "malformed", reason: "lock file has invalid shape" };
+  }
+  const rec = raw as Record<string, unknown>;
+  const owner = typeof rec.owner === "string" && rec.owner.trim() ? rec.owner.trim() : "unknown";
+  const pid = typeof rec.pid === "number" ? rec.pid : NaN;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return { state: "malformed", reason: "lock file has invalid pid" };
+  }
+  const createdOk = typeof rec.created === "string" && rec.created.length > 0;
+  if (!createdOk) {
+    return { state: "malformed", reason: "lock file missing created timestamp" };
+  }
+  if (isPidAlive(pid)) return { state: "live", owner, pid };
+  return { state: "stale", owner, pid, reason: "lock owner pid is not alive" };
+}
+
+function validateManifest(raw: unknown): { manifest: BackupManifest } | { error: string; issues: string[] } {
+  const issues: string[] = [];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { error: "backup manifest is not an object", issues };
+  }
+  const rec = raw as Record<string, unknown>;
+  if (rec.format_version !== BACKUP_MANIFEST_VERSION) {
+    pushIssue(issues, `format_version must be ${BACKUP_MANIFEST_VERSION}`);
+  }
+  const layoutRaw = rec.layout;
+  const layoutOk =
+    layoutRaw === "flat" || layoutRaw === "dirs" || layoutRaw === "unknown";
+  if (!layoutOk) pushIssue(issues, "layout must be flat, dirs, or unknown");
+
+  const filesRaw = rec.files;
+  if (!Array.isArray(filesRaw)) {
+    pushIssue(issues, "files must be an array");
+  }
+
+  if (issues.length > 0) return { error: "invalid backup manifest", issues };
+
+  const files = filesRaw as unknown[];
+  const seen = new Set<string>();
+  const normalizedFiles: BackupManifest["files"] = [];
+  for (let i = 0; i < files.length; i++) {
+    const entry = files[i];
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      pushIssue(issues, `files[${i}] is not an object`);
+      continue;
+    }
+    const er = entry as Record<string, unknown>;
+    const rel = er.path;
+    if (!isSafeManifestRelPath(rel)) {
+      pushIssue(issues, `files[${i}].path is invalid`);
+      continue;
+    }
+    const relPosix = posixRel(rel);
+    if (seen.has(relPosix.toLowerCase())) {
+      pushIssue(issues, `duplicate manifest path: ${relPosix}`);
+      continue;
+    }
+    seen.add(relPosix.toLowerCase());
+    if (relPosix.toLowerCase() === SESSION_LOCK_FILE.toLowerCase()) {
+      pushIssue(issues, `manifest must not include ${SESSION_LOCK_FILE}`);
+      continue;
+    }
+    const bytes = er.bytes;
+    if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 0) {
+      pushIssue(issues, `files[${i}].bytes must be a non-negative integer`);
+      continue;
+    }
+    const sha256 = er.sha256;
+    if (!isHexSha256(sha256)) {
+      pushIssue(issues, `files[${i}].sha256 must be lowercase/hex sha256`);
+      continue;
+    }
+    normalizedFiles.push({ path: relPosix, bytes, sha256: sha256.toLowerCase() });
+  }
+
+  if (issues.length > 0) return { error: "invalid backup manifest", issues };
+
+  normalizedFiles.sort((a, b) => a.path.localeCompare(b.path));
+  const manifest: BackupManifest = {
+    format_version: BACKUP_MANIFEST_VERSION,
+    created_at: typeof rec.created_at === "string" ? rec.created_at : "",
+    source: typeof rec.source === "string" ? rec.source : "",
+    layout: layoutRaw as SessionLayoutMode | "unknown",
+    package_version: typeof rec.package_version === "string" ? rec.package_version : "unknown",
+    included_roots: Array.isArray(rec.included_roots) ? (rec.included_roots as BackupManifest["included_roots"]) : [],
+    excluded: Array.isArray(rec.excluded) ? (rec.excluded as BackupManifest["excluded"]) : [],
+    files: normalizedFiles,
+    totals: {
+      files: normalizedFiles.length,
+      bytes: normalizedFiles.reduce((n, f) => n + f.bytes, 0),
+    },
+  };
+  return { manifest };
+}
+
+function collectBackupDiskFiles(fromDir: string): string[] {
+  const out: string[] = [];
+  const stack: string[] = [fromDir];
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      const rel = posixRel(path.relative(fromDir, full));
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (entry.isFile() || entry.isSymbolicLink()) {
+        out.push(rel);
+      } else {
+        out.push(rel);
+      }
+    }
+  }
+  out.sort();
+  return out;
+}
+
+async function verifyManifestFiles(
+  fromDir: string,
+  manifest: BackupManifest,
+): Promise<{ ok: true; ignored: number; warnings: string[] } | { ok: false; issues: string[] }> {
+  const issues: string[] = [];
+  const fromResolved = path.resolve(fromDir);
+
+  for (const file of manifest.files) {
+    if (issues.length > MAX_ISSUES) break;
+    const full = path.resolve(fromDir, ...file.path.split("/"));
+    if (!isPathInside(fromResolved, full)) {
+      pushIssue(issues, `manifest path escapes backup root: ${file.path}`);
+      continue;
+    }
+    const st = lstatSafe(full);
+    if (st === null) {
+      pushIssue(issues, `missing file: ${file.path}`);
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      pushIssue(issues, `refusing symlink/reparse point: ${file.path}`);
+      continue;
+    }
+    if (!st.isFile()) {
+      pushIssue(issues, `not a regular file: ${file.path}`);
+      continue;
+    }
+    if (st.size !== file.bytes) {
+      pushIssue(issues, `size mismatch: ${file.path} (manifest ${file.bytes}, actual ${st.size})`);
+      continue;
+    }
+    let hash: string;
+    try {
+      hash = await sha256File(full);
+    } catch (exc) {
+      pushIssue(issues, `cannot hash ${file.path}: ${exc instanceof Error ? exc.message : String(exc)}`);
+      continue;
+    }
+    if (hash.toLowerCase() !== file.sha256.toLowerCase()) {
+      pushIssue(issues, `sha256 mismatch: ${file.path}`);
+    }
+  }
+
+  if (issues.length > 0) return { ok: false, issues };
+
+  const manifestSet = new Set(manifest.files.map((f) => f.path.toLowerCase()));
+  manifestSet.add(BACKUP_MANIFEST_FILE.toLowerCase());
+  // Also ignore manifest.json if present? The lead said "backup-manifest.json ... not manifest.json".
+  // We only ignore the real manifest file by default.
+  const diskFiles = collectBackupDiskFiles(fromResolved);
+  let ignored = 0;
+  const warnings: string[] = [];
+  for (const rel of diskFiles) {
+    const lower = rel.toLowerCase();
+    if (manifestSet.has(lower)) continue;
+    // Do not count the manifest file itself as ignored; it's already in manifestSet.
+    ignored += 1;
+  }
+  return { ok: true, ignored, warnings };
+}
+
+function targetHasEntries(targetDir: string): boolean {
+  const st = lstatSafe(targetDir);
+  if (st === null) return false;
+  if (!st.isDirectory()) return true;
+  try {
+    return fs.readdirSync(targetDir).length > 0;
+  } catch {
+    return true;
+  }
+}
+
+function copyVerifiedToStaging(fromDir: string, stagingDir: string, manifest: BackupManifest): void {
+  for (const file of manifest.files) {
+    const src = path.resolve(fromDir, ...file.path.split("/"));
+    const dest = path.join(stagingDir, ...file.path.split("/"));
+    copyFileSyncCommitted(src, dest);
+  }
+}
+
+export async function restoreSessionsStore(options: RestoreOptions): Promise<RestoreOutcome> {
+  const fromDir = typeof options.fromDir === "string" ? options.fromDir : "";
+  const sessionsDir = typeof options.sessionsDir === "string" ? options.sessionsDir : "";
+  const dryRun = options.dryRun === true;
+  const force = options.force === true;
+  const isPidAlive = options.isPidAlive ?? defaultIsPidAlive;
+  const beforeSwapForTest = options.beforeSwapForTest;
+
+  if (!fromDir.trim()) return { ok: false, kind: "usage", error: "missing --from" };
+  if (!sessionsDir.trim()) return { ok: false, kind: "usage", error: "missing --sessions-dir" };
+
+  const resolvedFrom = path.resolve(fromDir);
+  const resolvedTo = path.resolve(sessionsDir);
+
+  const fromStat = lstatSafe(resolvedFrom);
+  if (fromStat === null) {
+    return { ok: false, kind: "usage", error: `backup directory not found: ${resolvedFrom}` };
+  }
+  if (fromStat.isSymbolicLink()) {
+    return { ok: false, kind: "refusal", error: `backup directory must not be a symlink/junction: ${resolvedFrom}` };
+  }
+  if (!fromStat.isDirectory()) {
+    return { ok: false, kind: "usage", error: `backup path is not a directory: ${resolvedFrom}` };
+  }
+
+  if (pathsSame(resolvedFrom, resolvedTo) || isPathInside(resolvedFrom, resolvedTo) || isPathInside(resolvedTo, resolvedFrom)) {
+    return { ok: false, kind: "refusal", error: "backup directory and target sessions directory must not overlap" };
+  }
+
+  const manifestPath = path.join(resolvedFrom, BACKUP_MANIFEST_FILE);
+  const manifestStat = lstatSafe(manifestPath);
+  if (manifestStat === null) {
+    return { ok: false, kind: "refusal", error: `missing ${BACKUP_MANIFEST_FILE} in backup: ${manifestPath}` };
+  }
+  if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+    return { ok: false, kind: "refusal", error: `${BACKUP_MANIFEST_FILE} must be a regular file: ${manifestPath}` };
+  }
+
+  let manifestRaw: unknown;
+  try {
+    manifestRaw = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+  } catch (exc) {
+    return {
+      ok: false,
+      kind: "refusal",
+      error: `invalid ${BACKUP_MANIFEST_FILE}: ${exc instanceof Error ? exc.message : String(exc)}`,
+    };
+  }
+
+  const validated = validateManifest(manifestRaw);
+  if ("error" in validated) {
+    return { ok: false, kind: "refusal", error: validated.error, issues: validated.issues };
+  }
+  const manifest = validated.manifest;
+
+  const verification = await verifyManifestFiles(resolvedFrom, manifest);
+  if (!verification.ok) {
+    return {
+      ok: false,
+      kind: "refusal",
+      error: "backup verification failed; nothing written",
+      issues: verification.issues,
+    };
+  }
+
+  // Target checks
+  const toStat = lstatSafe(resolvedTo);
+  let replaced = false;
+  if (toStat !== null) {
+    if (toStat.isSymbolicLink()) {
+      return { ok: false, kind: "refusal", error: `target sessions directory must not be a symlink/junction: ${resolvedTo}` };
+    }
+    if (!toStat.isDirectory()) {
+      return { ok: false, kind: "refusal", error: `target exists and is not a directory: ${resolvedTo}` };
+    }
+    if (targetHasEntries(resolvedTo)) {
+      if (!force) {
+        return { ok: false, kind: "refusal", error: `target sessions directory is not empty (use --force to replace): ${resolvedTo}` };
+      }
+      replaced = true;
+    }
+
+    const lockState = readTargetLockState(resolvedTo, isPidAlive);
+    if (lockState.state === "live") {
+      return {
+        ok: false,
+        kind: "refusal",
+        error: `target sessions directory is in use by ${lockState.owner} (pid ${lockState.pid}); refusing restore`,
+        lock: { owner: lockState.owner, pid: lockState.pid },
+      };
+    }
+    if (lockState.state === "stale" || lockState.state === "malformed") {
+      if (!force) {
+        const reason =
+          lockState.state === "stale"
+            ? `stale writer lock present (${lockState.owner} pid ${lockState.pid})`
+            : `stale/malformed writer lock present (${lockState.reason})`;
+        return {
+          ok: false,
+          kind: "refusal",
+          error: `${reason}; refusing restore without --force: ${resolvedTo}`,
+          ...(lockState.state === "stale" ? { lock: { owner: lockState.owner, pid: lockState.pid } } : {}),
+        };
+      }
+      // force + stale/malformed: allowed, but never delete a live lock (we already checked live).
+    }
+  } else {
+    // target does not exist: ok (will be created by rename of staging dir parent? We rename staging dir to target)
+    const parent = path.dirname(resolvedTo);
+    const parentStat = lstatSafe(parent);
+    if (parentStat === null) {
+      return { ok: false, kind: "usage", error: `target parent directory not found: ${parent}` };
+    }
+    if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+      return { ok: false, kind: "refusal", error: `target parent is not a directory: ${parent}` };
+    }
+  }
+
+  const notes: string[] = [];
+  const warnings = verification.warnings;
+  const filesCount = manifest.files.length;
+  const bytesCount = manifest.files.reduce((n, f) => n + f.bytes, 0);
+
+  if (dryRun) {
+    if (replaced) notes.push("would replace existing target (--force)");
+    notes.push("dry run: verification passed, no files written");
+    return {
+      ok: true,
+      dryRun: true,
+      from: resolvedFrom,
+      to: resolvedTo,
+      files: filesCount,
+      bytes: bytesCount,
+      ignored: verification.ignored,
+      layout: manifest.layout,
+      replaced,
+      notes,
+      warnings,
+    };
+  }
+
+  let stagingDir: string | null = null;
+  let asideDir: string | null = null;
+  try {
+    stagingDir = makeStagingDir(resolvedTo);
+    fs.mkdirSync(stagingDir, { recursive: true });
+    copyVerifiedToStaging(resolvedFrom, stagingDir, manifest);
+
+    if (beforeSwapForTest) beforeSwapForTest(stagingDir, resolvedTo);
+
+    const targetExistsNow = fs.existsSync(resolvedTo);
+    if (targetExistsNow) {
+      // We already validated target is dir and (empty or force). If empty, we can move it aside or remove it.
+      // For --force replacing non-empty, move aside. For empty existing dir, move aside too to be atomic.
+      const hasEntries = targetHasEntries(resolvedTo);
+      if (hasEntries && !force) {
+        throw Object.assign(new Error(`target sessions directory is not empty: ${resolvedTo}`), { restoreKind: "refusal" as const });
+      }
+      if (hasEntries) replaced = true;
+      asideDir = makeAsideDir(resolvedTo);
+      fs.renameSync(resolvedTo, asideDir);
+    }
+
+    try {
+      fs.renameSync(stagingDir, resolvedTo);
+      stagingDir = null;
+    } catch (exc) {
+      // Restore aside if we moved it.
+      if (asideDir !== null && !fs.existsSync(resolvedTo)) {
+        try {
+          fs.renameSync(asideDir, resolvedTo);
+          asideDir = null;
+        } catch {
+          // keep asideDir for cleanup/report
+        }
+      }
+      if (asideDir !== null) {
+        throw new Error(
+          `restore failed after moving aside previous target; previous target preserved at: ${asideDir}` +
+            (exc instanceof Error ? ` (${exc.message})` : ""),
+        );
+      }
+      throw exc;
+    }
+
+    if (asideDir !== null) {
+      removePathSafe(asideDir);
+      asideDir = null;
+    }
+    syncDir(path.dirname(resolvedTo));
+
+    return {
+      ok: true,
+      dryRun: false,
+      from: resolvedFrom,
+      to: resolvedTo,
+      files: filesCount,
+      bytes: bytesCount,
+      ignored: verification.ignored,
+      layout: manifest.layout,
+      replaced,
+      notes,
+      warnings,
+    };
+  } catch (exc) {
+    if (stagingDir !== null) removePathSafe(stagingDir);
+    if (asideDir !== null) {
+      if (!fs.existsSync(resolvedTo)) {
+        try {
+          fs.renameSync(asideDir, resolvedTo);
+          asideDir = null;
+        } catch {
+          // preserve
+        }
+      }
+      if (asideDir !== null) {
+        const msg =
+          `restore failed; previous target preserved at: ${asideDir}` +
+          (exc instanceof Error ? ` (${exc.message})` : "");
+        return { ok: false, kind: "refusal", error: msg };
+      }
+    }
+    const msg = exc instanceof Error ? exc.message : String(exc);
+    const kind = (exc as { restoreKind?: string }).restoreKind === "usage" ? "usage" : "refusal";
+    return { ok: false, kind, error: msg };
+  }
+}
+
+export function restoreSessionsCommandResult(result: RestoreOutcome): {
+  exitCode: number;
+  json: Record<string, unknown>;
+  lines: string[];
+} {
+  if (!result.ok) {
+    return {
+      exitCode: result.kind === "usage" ? 2 : 1,
+      json: {
+        ok: false,
+        error: result.error,
+        kind: result.kind,
+        ...(result.issues ? { issues: result.issues } : {}),
+        ...(result.lock ? { lock: result.lock } : {}),
+      },
+      lines: [`[error] ${result.error}`, ...(result.issues ?? []).map((i) => `  - ${i}`)],
+    };
+  }
+  const json = {
+    ok: true,
+    from: result.from,
+    to: result.to,
+    files: result.files,
+    bytes: result.bytes,
+    ignored: result.ignored,
+    layout: result.layout,
+    dry_run: result.dryRun,
+    replaced: result.replaced,
+    ...(result.notes.length > 0 ? { notes: result.notes } : {}),
+    ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+  };
+  const lines: string[] = [];
+  for (const note of result.notes) lines.push(`[warn] ${note}`);
+  for (const w of result.warnings) lines.push(`[warn] ${w}`);
+  if (result.dryRun) {
+    lines.push(`dry run — would restore ${result.files} file(s), ${result.bytes} bytes from ${result.from} to ${result.to}`);
+  } else {
+    lines.push(`restored ${result.files} file(s), ${result.bytes} bytes to ${result.to}`);
+    lines.push("restore complete");
+  }
+  lines.push(`ignored ${result.ignored} extra backup file(s) not in manifest`);
+  return { exitCode: 0, json, lines };
+}

@@ -862,8 +862,7 @@ parent as `--out`, fsynced, `backup-manifest.json` is written **last**, and the
 staging directory is atomically renamed into place. On any failure the staging
 or incomplete output is removed and the source is left untouched.
 
-`backup-manifest.json` is machine-readable for a later restore tool (restore is
-out of scope). It includes at least `format_version`, `created_at`, `source`
+`backup-manifest.json` is machine-readable for `sessions restore`. It includes at least `format_version`, `created_at`, `source`
 (absolute sessions dir), `layout` (`flat`/`dirs`/unknown), `package_version`,
 `included_roots`, `excluded`, per-file relative path + bytes + sha256, and
 `totals`. There is no compression and no remote upload.
@@ -886,6 +885,42 @@ Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent
 source mutation during a backup is not fully atomic on all platforms. A
 detected source change, escape, or symlink/reparse replacement fails the backup
 and removes staging/incomplete output.
+
+#### `sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]`
+
+Restore a `sessions backup` snapshot into a target sessions directory. Restore is
+verification-first and atomic: it validates `backup-manifest.json`, verifies every
+manifest entry exists in the backup as a regular file (no symlink/reparse point)
+with matching size and sha256, and writes nothing if verification fails.
+
+```powershell
+node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions-restored
+node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions-restored --dry-run
+node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions --force --json
+```
+
+- **Manifest validation:** `format_version` must be supported, every file entry
+  must use a safe relative path (no absolute path, `..`, drive, or empty path),
+  `sha256` must be hex, and `bytes` must be a non-negative integer. A manifest
+  naming `.writer.json` is refused. Extra files in the backup not listed in the
+  manifest are ignored and counted.
+- **Target safety:** a target with existing entries is refused unless `--force`.
+  If the target contains `.writer.json`, a live owner is refused unconditionally
+  even with `--force`; a stale or malformed lock is refused unless `--force`.
+  A live lock is never deleted.
+- **Atomic replace:** verified files are staged in a same-volume sibling staging
+  directory, then swapped into place. With `--force`, the previous target is moved
+  aside before the swap and restored if the swap/finalize fails; restore never
+  leaves a partial final tree and a failed forced restore preserves the previous
+  target.
+- **Dry run / JSON:** `--dry-run` verifies and reports the plan without writing.
+  `--json` emits one object with at least `{ok, from, to, files, bytes, ignored,
+  layout, dry_run, replaced}`. Human output reports counts, target, and ends with
+  `restore complete` or `dry run`.
+- **Exit codes:** `0` success, `1` refusal/IO/verification failure, `2` usage.
+
+Restore preserves `.layout.json` and every top-level entry included in the backup,
+so both flat and directory session layouts round-trip through backup/restore.
 
 ### `spill`
 

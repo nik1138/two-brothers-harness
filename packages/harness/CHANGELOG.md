@@ -42,9 +42,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   top-level entries, excludes `.writer.json`, writes `backup-manifest.json`
   last (paths/bytes/sha256), stages and atomically renames, refuses an
   inside-source or non-empty output (unless forced) and preserves the
-  previous output on a failed forced replacement. Restore, compression and
-  remote upload are out of scope. Tests: `tests/sessionbackup.test.ts`;
-  docs: `docs/session-storage.md`, `docs/cli-reference.md`.
+  previous output on a failed forced replacement. Compression and remote
+  upload are out of scope. Tests: `tests/sessionbackup.test.ts`; docs:
+  `docs/session-storage.md`, `docs/cli-reference.md`.
+- **`sessions restore` backup restore:** `two-brothers sessions restore
+  --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json]
+  [--force]` validates `backup-manifest.json`, verifies every manifest entry
+  is a regular file with matching size/sha256, refuses manifests naming
+  `.writer.json`, ignores extra backup files not in the manifest, refuses a
+  non-empty target without `--force`, refuses a live target writer lock
+  unconditionally, allows stale/malformed target locks only with `--force`,
+  stages verified files in a same-volume sibling directory, atomically swaps
+  into place, moves the previous target aside on `--force` and restores it on
+  failure, and preserves `.layout.json` plus unknown top-level entries.
+  Tests: `tests/sessionrestore.test.ts`; docs: `docs/session-storage.md`,
+  `docs/cli-reference.md`.
 
 - **TUI transcript render memoization:** the transcript window no longer
   re-wraps every block on every frame. `view/transcript.ts` memoizes the
