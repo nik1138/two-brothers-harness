@@ -454,6 +454,7 @@ import {
   RunManager,
   RuntimeSettings,
   type LiveTokenHook,
+  type PersistHook,
   type PublicRuntimeSettings,
   type RoleEndpoint,
   normalizeUsageByRole,
@@ -1096,6 +1097,11 @@ export interface ServerOptions {
    */
   spillRetentionDays?: number;
   /**
+   * Opt-in structured serve log: append one bounded JSON object per line for
+   * operator diagnosis. Default off; no behavior change without it.
+   */
+  logFile?: string;
+  /**
    * Test/integration hook: the shared models.dev catalog. One instance serves
    * `/api/model-efforts` and the two read-only browse routes, so the ~6 MB
    * document is downloaded once. Defaults to a lazily fetched, in-memory
@@ -1290,6 +1296,79 @@ function normalizeServerAcceptanceOptions(
   return normalizeAcceptanceConfigPatch(raw);
 }
 
+const SERVE_LOG_LINE_LIMIT = 4096;
+
+function clipServeLogString(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const suffix = `...[clipped ${value.length - maxChars} chars]`;
+  if (maxChars <= 0) return suffix.slice(0, Math.max(0, SERVE_LOG_LINE_LIMIT));
+  const keep = Math.max(0, maxChars - suffix.length);
+  return value.slice(0, keep) + suffix;
+}
+
+function serializeServeLogLine(event: Record<string, unknown>): string {
+  const serialize = (value: Record<string, unknown>): string => JSON.stringify(value);
+  let line = serialize(event);
+  if (line.length <= SERVE_LOG_LINE_LIMIT) return line;
+  const limits = [512, 256, 128, 64, 32, 16, 8, 0];
+  for (const limit of limits) {
+    const clipped: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(event)) {
+      clipped[key] = typeof value === "string" ? clipServeLogString(value, limit) : value;
+    }
+    line = serialize(clipped);
+    if (line.length <= SERVE_LOG_LINE_LIMIT) return line;
+  }
+  const minimal = {
+    ts: typeof event.ts === "string" ? event.ts : new Date().toISOString(),
+    event: typeof event.event === "string" ? clipServeLogString(event.event, 64) : "log_error",
+    message: "serve log line exceeded limit and was clipped",
+  };
+  line = serialize(minimal);
+  return line.length <= SERVE_LOG_LINE_LIMIT ? line : line.slice(0, SERVE_LOG_LINE_LIMIT);
+}
+
+class ServeLogWriter {
+  private readonly filePath: string;
+  private failed = false;
+
+  constructor(filePath: string) {
+    const resolved = path.resolve(filePath);
+    const st = fs.statSync(resolved, { throwIfNoEntry: false });
+    if (st?.isDirectory()) {
+      throw new Error(`serve log path is a directory: ${filePath}`);
+    }
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    const fd = fs.openSync(resolved, "a");
+    fs.closeSync(fd);
+    this.filePath = resolved;
+  }
+
+  write(event: Record<string, unknown>): void {
+    if (this.failed) return;
+    const ts = new Date().toISOString();
+    const { ts: _ignoredTs, ...rest } = event;
+    const line = serializeServeLogLine({ ts, ...rest });
+    try {
+      fs.appendFileSync(this.filePath, line + "\n", "utf-8");
+    } catch (exc) {
+      this.failed = true;
+      const message = exc instanceof Error ? exc.message : String(exc);
+      console.warn(`[two-brothers] serve log write failed: ${message}`);
+      try {
+        const errLine = serializeServeLogLine({
+          ts: new Date().toISOString(),
+          event: "log_error",
+          message,
+        });
+        fs.appendFileSync(this.filePath, errLine + "\n", "utf-8");
+      } catch {
+        // The log path is unusable; stderr warning above is the fail-soft signal.
+      }
+    }
+  }
+}
+
 export function createServer(options: ServerOptions = {}): ServerHandle {
   // Validate executable configuration before creating directories or acquiring
   // the session writer lock. A bad boundary value is a startup programming
@@ -1298,6 +1377,18 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : path.join(process.cwd(), "sessions");
+  const serveLog = options.logFile ? new ServeLogWriter(options.logFile) : null;
+  const serveLogStartedAt = Date.now();
+  let serveStopLogged = false;
+  const logServerStop = (reason: string): void => {
+    if (serveStopLogged || serveLog === null) return;
+    serveStopLogged = true;
+    serveLog.write({
+      event: "server_stop",
+      reason,
+      uptime_ms: Math.max(0, Date.now() - serveLogStartedAt),
+    });
+  };
   fs.mkdirSync(sessionsDir, { recursive: true });
 
   const settingsStore = new SettingsStore(path.join(sessionsDir, "settings.json"));
@@ -1427,7 +1518,57 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   // a protocol/session record); the store creates its directories lazily.
   const undoRoot = path.join(sessionsDir, "undo");
   const metrics = new MetricsRegistry({ version: readPackageVersion() });
-  const runs = new RunManager({ persist: runtimeEvents.asPersist(), workers: options.workers, metrics });
+  const runLogStartedAt = new Map<string, number>();
+  const runLogSubmittedAt = new Map<string, number>();
+  const persistRuntimeEvent = runtimeEvents.asPersist();
+  const persistWithServeLog: PersistHook = (session, event) => {
+    persistRuntimeEvent(session, event);
+    if (serveLog === null) return;
+    const e = event as unknown as Record<string, unknown>;
+    const type = typeof e.type === "string" ? e.type : "";
+    const runId = typeof e.run_id === "string" ? e.run_id : "";
+    if (!runId) return;
+    const sessionName = path.basename(session);
+    if (type === "run_status") {
+      const status = typeof e.status === "string" ? e.status : "";
+      if (status === "queued") {
+        if (!runLogSubmittedAt.has(runId)) runLogSubmittedAt.set(runId, Date.now());
+        serveLog.write({ event: "run", phase: "submitted", run_id: runId, session: sessionName });
+      } else if (status === "running") {
+        runLogStartedAt.set(runId, Date.now());
+        serveLog.write({ event: "run", phase: "started", run_id: runId, session: sessionName });
+      }
+    } else if (type === "run_end") {
+      const status = typeof e.status === "string" ? e.status : "";
+      const phase =
+        status === "completed"
+          ? "finished"
+          : status === "failed"
+            ? "failed"
+            : status === "cancelled"
+              ? "cancelled"
+              : "";
+      if (phase) {
+        const startedAt = runLogStartedAt.get(runId) ?? runLogSubmittedAt.get(runId);
+        const durationMs = startedAt !== undefined ? Math.max(0, Date.now() - startedAt) : undefined;
+        serveLog.write({
+          event: "run",
+          phase,
+          run_id: runId,
+          session: sessionName,
+          status,
+          ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+        });
+      }
+      runLogStartedAt.delete(runId);
+      runLogSubmittedAt.delete(runId);
+    }
+  };
+  const runs = new RunManager({
+    persist: persistWithServeLog,
+    workers: options.workers,
+    metrics,
+  });
   const providerOverrides = options.providerOverrides ?? null;
 
   // Shared plugin selection (owner decision 2026-11-03): one list, both
@@ -5270,11 +5411,63 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
 
   const handler: http.RequestListener = (req, res) => {
     void (async () => {
+      const reqStartedAt = Date.now();
+      let reqPath = "/";
+      let reqLogged = false;
+      let reqStatus = 0;
+      let reqBytes = 0;
+      if (serveLog !== null) {
+        const originalWriteHead = res.writeHead.bind(res) as (...args: unknown[]) => http.ServerResponse;
+        (res as unknown as { writeHead: (...args: unknown[]) => http.ServerResponse }).writeHead = (
+          ...args: unknown[]
+        ) => {
+          if (typeof args[0] === "number") reqStatus = args[0];
+          return originalWriteHead(...args);
+        };
+        const originalWrite = res.write.bind(res) as (...args: unknown[]) => boolean;
+        (res as unknown as { write: (...args: unknown[]) => boolean }).write = (...args: unknown[]) => {
+          const chunk = args[0];
+          if (typeof chunk === "string") {
+            const enc = typeof args[1] === "string" ? (args[1] as BufferEncoding) : undefined;
+            reqBytes += Buffer.byteLength(chunk, enc);
+          } else if (chunk instanceof Uint8Array) {
+            reqBytes += chunk.byteLength;
+          }
+          return originalWrite(...args);
+        };
+        const originalEnd = res.end.bind(res) as (...args: unknown[]) => http.ServerResponse;
+        (res as unknown as { end: (...args: unknown[]) => http.ServerResponse }).end = (
+          ...args: unknown[]
+        ) => {
+          const chunk = args[0];
+          if (typeof chunk === "string") {
+            const enc = typeof args[1] === "string" ? (args[1] as BufferEncoding) : undefined;
+            reqBytes += Buffer.byteLength(chunk, enc);
+          } else if (chunk instanceof Uint8Array) {
+            reqBytes += chunk.byteLength;
+          }
+          return originalEnd(...args);
+        };
+        res.on("close", () => {
+          if (reqLogged) return;
+          reqLogged = true;
+          const method = req.method ?? "GET";
+          serveLog.write({
+            event: "request",
+            method,
+            path: reqPath,
+            status: reqStatus || res.statusCode || 0,
+            duration_ms: Math.max(0, Date.now() - reqStartedAt),
+            bytes: method === "HEAD" ? 0 : reqBytes,
+          });
+        });
+      }
       let pathname: string;
       let query: URLSearchParams;
       try {
         const url = new URL(req.url ?? "/", "http://localhost");
         pathname = url.pathname;
+        reqPath = url.pathname;
         query = url.searchParams;
       } catch {
         writeJson(res, 400, { detail: "invalid request body" });
@@ -5395,11 +5588,22 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           // Retention is a startup side effect of a served process: run it
           // after a successful bind, never when listen() failed.
           applySpillRetention();
+          const addr = server.address();
+          const boundPort =
+            addr !== null && typeof addr === "object" && "port" in addr ? addr.port : port;
+          serveLog?.write({
+            event: "server_start",
+            pid: process.pid,
+            port: boundPort,
+            sessions_dir: sessionsDir,
+            version: readPackageVersion(),
+          });
           resolve(server);
         });
       });
     },
     async close(): Promise<void> {
+      logServerStop("shutdown");
       for (const res of sseResponses) {
         try {
           res.end();

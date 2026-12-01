@@ -1312,6 +1312,7 @@ node dist/cli.js serve --approval-mode readonly           # pin the mode for the
 | `--sessions-dir` | `sessions` | directory of JSONL session files to expose |
 | `--workers` | (runtime default) | background run workers (env `TWO_BROTHERS_WORKERS`) |
 | `--spill-retention-days` | (off) | prune `<sessions-dir>/spill` files older than this many days once after a successful bind; the server already holds the writer lock, a failed bind prunes nothing, and a prune failure only logs a skip line and never fails startup. Off by default: spill files are otherwise only deleted by an explicit `spill gc` |
+| `--log-file` | (off) | append one bounded JSON object per line to `<path>` for operator diagnosis (`server_start`, `request`, `run`, `server_stop`, `log_error`); default off, no behavior change without it. Query/userinfo are stripped from request paths and the log never records headers, cookies, secrets, task/prompt text, tool output, approval detail, or session payloads; a later write failure warns once on stderr and serving continues |
 | `--approval-mode` | `ask`, `readonly`, `edits`, `allow-all` | `ask` | pin the [approval mode](#approval-modes) for every run this server starts (env `TWO_BROTHERS_APPROVAL_MODE`); the pin is in-memory only and never persisted — without it the saved `approval_policy` setting applies |
 
 Web runs also honor the shared compaction flags (`--compact`,

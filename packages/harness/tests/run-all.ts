@@ -57,6 +57,7 @@ import "./runevents.test.ts";
 import "./metrics.test.ts";
 import "./server.test.ts";
 import "./metricsapi.test.ts";
+import "./serverlog.test.ts";
 import "./cli.test.ts";
 import "./printmode.test.ts";
 import "./mcp.test.ts";

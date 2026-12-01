@@ -405,6 +405,13 @@ export const FLAGS: Record<string, FlagHelp> = {
       "serve: prune spill files older than n days once after a successful bind " +
       "(default off; files are never deleted automatically without it)",
   },
+  "log-file": {
+    name: "log-file",
+    value: "<path>",
+    description:
+      "serve: append one bounded JSON object per line (structured serve log) " +
+      "to <path>; default off, no behavior change without it",
+  },
   limit: {
     name: "limit",
     value: "<n>",
@@ -895,6 +902,7 @@ defineCommand({
     "workers",
     "sessions-dir",
     "spill-retention-days",
+    "log-file",
     "timeout",
     "provider",
     "base-url",
@@ -925,7 +933,16 @@ defineCommand({
     "verbose",
     "help",
   ],
-  acceptedFlags: [...SHARED_FLAGS, "host", "port", "workers", "thinking-budget", "approval-mode", "spill-retention-days"],
+  acceptedFlags: [
+    ...SHARED_FLAGS,
+    "host",
+    "port",
+    "workers",
+    "thinking-budget",
+    "approval-mode",
+    "spill-retention-days",
+    "log-file",
+  ],
   flagNotes: {
     timeout:
       "per-provider-attempt timeout in seconds (default 120; env TWO_BROTHERS_TIMEOUT); " +
@@ -944,6 +961,9 @@ defineCommand({
       "prune <sessions-dir>/spill files older than n days once at startup " +
       "(the server already holds the writer lock); default off, so spill files " +
       "are only ever deleted by an explicit retention setting or `spill gc`",
+    "log-file":
+      "append one bounded JSON object per line for operator diagnosis (server_start, " +
+      "request, run, server_stop, log_error); default off, no behavior change without it",
   },
   examples: [
     "two-brothers serve",

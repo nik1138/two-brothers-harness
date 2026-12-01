@@ -110,6 +110,14 @@ servers. The `doctor` row `mcp-config` validates the env-named file read-only.
 | The web **Compact** action ignores the budget I expected | `POST /api/sessions/{name}/compact` resolves the same config budgets, but an explicit `ServerOptions.compaction` (embedded use) still wins when one is set. | Restart `serve` with the flags; a browser client cannot pass budgets per request. `before_events`/`after_events` in the response says whether anything was cut. |
 | `serve --help` does not list the compaction flags | Older builds accepted the shared flags without listing them on the serve surface. | Current builds list `--compact`, `--compact-threshold`, `--compact-threshold-tokens`, `--compact-keep-recent` and `--context-window` in `serve --help`; the shared option table always parsed them. |
 
+## Serve structured log (`--log-file`)
+
+| Symptom | Why | Fix |
+|---|---|---|
+| You need to diagnose serve requests or run lifecycle without reading session payloads | `serve --log-file <path>` appends one bounded JSON object per line: `server_start`, `request`, `run`, `server_stop`, and `log_error`. Default off; no behavior change without it. | Start serve with `--log-file <path>`. Request paths keep only the URL path (query/userinfo stripped). The log never records headers, Authorization, cookies, API keys/secrets, task/prompt text, tool output, approval detail, or session payloads; `session` is the session file name only. |
+| Serve refuses to start with `invalid --log-file` | The startup path is a directory or not writable. | Point `--log-file` at a writable file path. Parent directories are created; an invalid startup path fails startup with exit code 2. |
+| A log write fails while serving | The log file became unwritable after startup. | The server warns once on stderr, emits `log_error` once, and keeps serving (fail-soft). Fix the file path/permissions and restart to resume logging. |
+
 ## Endpoint unreachable, refused, or rate-limited
 
 | Symptom | `doctor` check | Fix |

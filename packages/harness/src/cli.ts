@@ -5288,6 +5288,7 @@ async function doServe(
       port: { type: "string" as const },
       workers: { type: "string" as const },
       "spill-retention-days": { type: "string" as const },
+      "log-file": { type: "string" as const },
       ...APPROVAL_MODE_OPTIONS,
       ...THINKING_BUDGET_OPTIONS,
       ...HELP_OPTIONS,
@@ -5331,6 +5332,30 @@ async function doServe(
       return 2;
     }
     spillRetentionDays = days;
+  }
+
+  let logFile: string | undefined;
+  if (values["log-file"] !== undefined) {
+    const raw = String(values["log-file"]);
+    if (raw.trim() === "") {
+      io.error("[error] invalid --log-file: path must not be empty");
+      return 2;
+    }
+    logFile = path.resolve(raw);
+    try {
+      const st = fs.statSync(logFile, { throwIfNoEntry: false });
+      if (st?.isDirectory()) {
+        io.error(`[error] invalid --log-file: ${raw} is a directory`);
+        return 2;
+      }
+      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      const fd = fs.openSync(logFile, "a");
+      fs.closeSync(fd);
+    } catch (exc) {
+      const detail = exc instanceof Error ? exc.message : String(exc);
+      io.error(`[error] invalid --log-file: ${raw} (${detail})`);
+      return 2;
+    }
   }
 
   // Pinned approval mode: an explicit --approval-mode (or its env counterpart)
@@ -5383,6 +5408,7 @@ async function doServe(
     ...(approvalPolicy !== undefined ? { approvalPolicy } : {}),
     acceptance: acceptancePatch,
     ...(spillRetentionDays !== undefined ? { spillRetentionDays } : {}),
+    ...(logFile !== undefined ? { logFile } : {}),
   });
   const server = await app.listen(host, port);
   io.log(
