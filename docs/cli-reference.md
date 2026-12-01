@@ -1048,7 +1048,7 @@ equivalent `<sessions-dir>/<project>/<stem>/events.jsonl`). After a
 
 ```powershell
 node dist/cli.js runs list [--sessions-dir <dir>] [--session <name>] [--status <status>] [--limit <n>] [--json]
-node dist/cli.js runs show <run_id> [--sessions-dir <dir>] [--limit <n>] [--json]
+node dist/cli.js runs show <run_id> [--sessions-dir <dir>] [--format text|json|markdown] [--out <path>] [--force] [--limit <n>] [--json]
 ```
 
 | Option | Description |
@@ -1057,7 +1057,10 @@ node dist/cli.js runs show <run_id> [--sessions-dir <dir>] [--limit <n>] [--json
 | `--session <name>` | `runs list`: only runs from this session name (with or without `.jsonl`). |
 | `--status <status>` | `runs list`: only runs whose derived status matches this value. |
 | `--limit <n>` | `runs list`: cap rows (default 50, max 500). `runs show`: cap timeline events (default 200, max 500). |
-| `--json` | Print JSON instead of human text: `runs list` emits `{runs, limited, skipped_files, scanned_bytes, max_file_bytes, max_total_bytes}`; `runs show` emits `{run, events, limited, skipped_files}`. |
+| `--format <text\|json\|markdown>` | `runs show`: output format. `text` is the default and keeps the existing human output byte-stable. `json` emits the JSON report. `markdown` emits a self-contained Markdown report. |
+| `--out <path>` | `runs show`: write the rendered report atomically (temp + rename) and print the resolved path. Refuses an existing target unless `--force` is set. Without `--out`, the report goes to stdout. |
+| `--force` | `runs show`: allow overwriting an existing `--out` target. |
+| `--json` | Print JSON instead of human text. For `runs show`, `--json` is an alias for `--format json`. `runs list` emits `{runs, limited, skipped_files, scanned_bytes, max_file_bytes, max_total_bytes}`; `runs show` emits `{run, events, limited, skipped_files}`. |
 | `--help` | Print command help. |
 
 `runs list` groups sidecar events by `run_id`, newest first. The human table
@@ -1071,10 +1074,20 @@ beyond the total scan budget are skipped, and JSON/human output reports
 `limited` with the number of skipped sidecar files so data is never silently
 dropped.
 
-`runs show <run_id>` prints one run's bounded event timeline. The human timeline
-sanitizes control bytes; the JSON form is pure. An unknown run id exits 1 with
-`run <id> not found`. `show` stops scanning further files once the target run is
-found and may stop at the run's terminal event within its file.
+`runs show <run_id>` prints one run's bounded event timeline. The default text
+format is byte-stable and sanitizes control bytes; the JSON form is pure. The
+Markdown format is a self-contained report with a heading (run id and session),
+a summary table (status, session, started/ended when known, duration, tool
+calls, approvals, tokens when known), and a bounded event timeline (time, type,
+status/evidence clipped). Markdown table cells escape `|`, backticks and
+newlines so the output stays valid Markdown. When scan bounds are hit, the
+report states `limited`/`skipped_files`/`truncated` honestly.
+
+`--out <path>` writes the rendered report atomically (temp + rename), refuses an
+existing target unless `--force`, and prints the resolved path. Without `--out`,
+the report goes to stdout. An unknown run id exits 1 with `run <id> not found`.
+`show` stops scanning further files once the target run is found and may stop at
+the run's terminal event within its file.
 
 Neither subcommand acquires the store writer lock, and both work while a live
 server owns the store.
