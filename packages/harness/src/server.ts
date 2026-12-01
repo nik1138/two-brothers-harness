@@ -1262,6 +1262,19 @@ export function resolveDefaultWebDist(moduleUrl: string | URL = import.meta.url)
   return null;
 }
 
+function readPackageVersion(moduleUrl: string | URL = import.meta.url): string {
+  const pkgPath = path.join(path.dirname(fileURLToPath(moduleUrl)), "..", "package.json");
+  const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as { version?: unknown };
+  return typeof parsed.version === "string" && parsed.version.length > 0 ? parsed.version : "0.0.0";
+}
+
+function scrubHealthDiagnostic(text: string): string {
+  return text
+    .replace(/[A-Za-z]:[\\/][^\s"';,]*/g, "<path>")
+    .replace(/\\\\[^\s"';,]+/g, "<path>")
+    .slice(0, 200);
+}
+
 function normalizeServerAcceptanceOptions(
   value: AcceptanceConfigPatch | undefined,
 ): AcceptanceConfigPatch | undefined {
@@ -2745,7 +2758,59 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
 
   // -- routes: Stage 1 (session files + synchronous run) ---------------------
 
+  const startedAt = new Date().toISOString();
+  const startedMs = Date.now();
+  const packageVersion = readPackageVersion();
   const routes: Route[] = [];
+
+  routes.push(
+    compileRoute("GET", "/api/health", () => {
+      const errors: string[] = [];
+      let writerLock: { status: "none" | "live" | "stale"; owner?: string } = { status: "none" };
+      try {
+        const holder = layout.writerLock();
+        if (holder !== null) {
+          let alive = false;
+          try {
+            process.kill(holder.pid, 0);
+            alive = true;
+          } catch (exc) {
+            alive = (exc as NodeJS.ErrnoException).code === "EPERM";
+          }
+          const owner =
+            typeof holder.owner === "string" && holder.owner.length > 0
+              ? holder.owner.slice(0, 200)
+              : undefined;
+          writerLock = alive
+            ? { status: "live", ...(owner ? { owner } : {}) }
+            : { status: "stale", ...(owner ? { owner } : {}) };
+        }
+      } catch (exc) {
+        errors.push(`writer lock: ${scrubHealthDiagnostic(exc instanceof Error ? exc.message : String(exc))}`);
+      }
+
+      let runs = { active: 0, queued: 0 };
+      try {
+        runs = state.runs.counts();
+      } catch (exc) {
+        errors.push(`runs: ${scrubHealthDiagnostic(exc instanceof Error ? exc.message : String(exc))}`);
+      }
+
+      const body: Record<string, unknown> = {
+        ok: true,
+        name: "two-brothers",
+        version: packageVersion,
+        started_at: startedAt,
+        uptime_s: Math.max(0, Math.floor((Date.now() - startedMs) / 1000)),
+        runs,
+        writer_lock: writerLock,
+      };
+      // Bounded, secret-free diagnostic. The server is serving, so ok stays
+      // true; operators get a hint that one field is degraded.
+      if (errors.length > 0) body.error = scrubHealthDiagnostic(errors.join("; ")).slice(0, 200);
+      return body;
+    }),
+  );
 
   routes.push(
     compileRoute("GET", "/api/sessions", (ctx) => {
