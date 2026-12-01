@@ -1,13 +1,13 @@
 /**
  * Pure in-TUI key-binding editor (`/keys edit`).
  *
- * One small dialog lists the three rebindable global chords — the command
- * palette, the shortcut reference and the draft stash — with their effective
- * keys. Enter on a row enters capture mode; the next complete chord is handed
- * to the app as an intent, and the app validates/persists it through the same
- * keys-file schema the loader reads. Escape cancels a capture without closing
- * the dialog (the web Settings → Keyboard rule) and closes the dialog while
- * browsing.
+ * One small dialog lists the rebindable global and transcript chords — the
+ * command palette, the shortcut reference, the draft stash, tool expand/collapse,
+ * copy newest reply, and the status panel — with their effective keys. Enter on a
+ * row enters capture mode; the next complete chord is handed to the app as an
+ * intent, and the app validates/persists it through the same keys-file schema the
+ * loader reads. Escape cancels a capture without closing the dialog (the web
+ * Settings → Keyboard rule) and closes the dialog while browsing.
  *
  * Capture is terminal-honest and repeat-safe: a held key (terminal repeat flag),
  * a bare modifier press, a bracketed paste and an unrepresentable key never
@@ -51,10 +51,10 @@ export type KeysEditorRow =
   | { kind: "command"; id: RebindableTuiCommandId; title: string; keys: string }
   | { kind: "reset" };
 
-/** The fixed trailing row that returns all three chords to their defaults. */
-export const KEYS_EDITOR_RESET_LABEL = "[ Reset all three to defaults ]";
+/** The fixed trailing row that returns all rebindable chords to their defaults. */
+export const KEYS_EDITOR_RESET_LABEL = "[ Reset all to defaults ]";
 
-/** Every row in registry order (three commands, then reset). */
+/** Every row in registry order (rebindable commands, then reset). */
 export function keysEditorRows(commands: readonly TuiCommand[] = TUI_COMMANDS): KeysEditorRow[] {
   const rows: KeysEditorRow[] = REBINDABLE_TUI_COMMAND_IDS.map((id) => {
     const command = commands.find((candidate) => candidate.id === id);
@@ -76,7 +76,7 @@ export type KeysEditorPhase = "slots" | "capture";
 /** Immutable editor state (no callbacks, no I/O). */
 export interface KeysEditorState {
   phase: KeysEditorPhase;
-  /** Selected row index (0..2 command slots, 3 reset). */
+  /** Selected row index (command slots, then reset). */
   selected: number;
   /** Command awaiting a chord while `phase === "capture"`. */
   capturing: RebindableTuiCommandId | null;
@@ -241,8 +241,8 @@ export interface KeysEditorView {
 }
 
 const COPY =
-  "The three global chords can be changed here. Typing, Escape/quit, pickers, " +
-  "the approval panel and find keep their fixed keys.";
+  "Global and transcript read-side chords can be changed here. Typing, Escape/quit, " +
+  "pickers, the approval panel and find keep their fixed keys.";
 
 function sourceLines(data: KeysEditorData): [string, string] {
   const file = `file: ${data.source.path} (${data.source.origin})`;

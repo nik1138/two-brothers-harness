@@ -904,14 +904,14 @@ test("tui-keys: a wrong version and an oversized file warn", async () => {
   await withTempDir(async (dir) => {
     const keysPath = path.join(dir, "wrong-version.json");
     const secret = "sk-never-render-this-value";
-    writeFileAt(keysPath, JSON.stringify({ version: 2, note: secret, bindings: {} }));
+    writeFileAt(keysPath, JSON.stringify({ version: 3, note: secret, bindings: {} }));
     const wrongVersion = await runDoctor(
       baseOptions(dir, { env: envFor(dir, { TWO_BROTHERS_TUI_KEYS_FILE: keysPath }) }),
     );
     const versionCheck = requireCheck(wrongVersion, "tui-keys");
     assert.equal(versionCheck.status, "warn");
-    assert.match(versionCheck.detail ?? "", /unsupported version \(expected 1\)/);
-    assert.ok(!(versionCheck.detail ?? "").includes("version 2"), "the file's version value is not echoed");
+    assert.match(versionCheck.detail ?? "", /unsupported version \(expected 1 or 2\)/);
+    assert.ok(!(versionCheck.detail ?? "").includes("version 3"), "the file's version value is not echoed");
     assert.ok(!(versionCheck.detail ?? "").includes(secret), "unrelated file fields are not echoed");
 
     const oversizedPath = path.join(dir, "oversized-keys.json");

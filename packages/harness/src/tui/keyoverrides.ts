@@ -1,13 +1,28 @@
 /**
- * File-configured rebinding for a small, safe allowlist of global TUI commands.
+ * File-configured rebinding for the allowlisted global and transcript TUI
+ * commands.
  *
  * The configuration surface is a plain, versioned JSON document written by the
  * operator or by the in-TUI editor (`/keys edit`, which captures a chord and
  * saves through {@link saveTuiKeysBindings} — the same schema, validation and
- * atomic writer the loader reads):
+ * atomic writer the loader reads).
+ *
+ * `version: 1` keeps the original three-global shape (still accepted, and
+ * written when only those three are overridden):
  *
  * ```json
  * { "version": 1, "bindings": { "palette": ["ctrl+g"], "help": ["f2"], "stash": ["ctrl+u"] } }
+ * ```
+ *
+ * `version: 2` adds the transcript read-side actions in an explicit
+ * `transcript` section while `bindings` keeps the same three globals:
+ *
+ * ```json
+ * {
+ *   "version": 2,
+ *   "bindings": { "palette": ["ctrl+g"] },
+ *   "transcript": { "tool-expand": ["ctrl+y"], "copy": ["ctrl+k"], "panel": ["ctrl+b"] }
+ * }
  * ```
  *
  * The file path comes from `tui --keys-file <path>`, the
@@ -37,15 +52,26 @@
  *
  * ## Why an allowlist?
  *
- * Only commands that are global, non-typing and outside the app's modal
- * layering may be rebound:
+ * Only commands that are global/app-scope, non-typing and outside the app's
+ * modal layering may be rebound in this slice:
  *
  * - `palette` — the Ctrl+P command palette (always-scope; opens a modal list);
  * - `help` — the shortcut reference / help overlay (always-scope; the literal
  *   `?` keeps its "typing wins when the composer has text" rule, now derived
  *   from whichever chord the command carries);
  * - `stash` — stash/restore the composer draft (a one-slot, non-typing global
- *   action; no mutation of the workspace or the session).
+ *   action; no mutation of the workspace or the session);
+ * - `tool-expand` — expand/collapse the newest tool result (app scope);
+ * - `copy` — copy the newest committed reply (app scope);
+ * - `panel` — show or hide the status panel (app scope).
+ *
+ * The three globals live in the top-level `bindings` section (v1 and v2); the
+ * transcript read-side actions live in `transcript` (v2 only). The first slice
+ * keeps the conflict model global-app-safe: a rebound chord is rejected if it
+ * is printable/typing, already bound to any fixed chord in the app-resolvable
+ * set, duplicated across rebound commands, or held by another rebindable
+ * command unless that command moves/resets. Modal surfaces (approval, find,
+ * mention picker, composer, overlays) stay fixed.
  *
  * Everything else is intentionally fixed: typing/prompt-insertion keys and
  * newline/submit (`submit`, `newline`, `complete`), Escape/quit layering
@@ -76,11 +102,11 @@
  * (terminal suspend) and `ctrl+q`/`ctrl+s` (terminal flow control) are reserved
  * for the same reason.
  *
- * A file may only use the three allowlisted command ids; it cannot introduce a
- * new command. Chords may not repeat within one command or across the
- * allowlisted commands, and they may not collide with any *fixed* registry
- * chord (e.g. `ctrl+f` still belongs to find), so a rebinding can never shadow
- * an action the operator has no way to discover.
+ * A file may only use the allowlisted command ids; it cannot introduce a new
+ * command. Chords may not repeat within one command or across the allowlisted
+ * commands, and they may not collide with any *fixed* registry chord (e.g.
+ * `ctrl+f` still belongs to find), so a rebinding can never shadow an action
+ * the operator has no way to discover.
  */
 
 import {
@@ -105,8 +131,11 @@ import {
   type TuiCommand,
 } from "./keymap.ts";
 
-/** Version of the JSON document shape this module understands. */
-export const TUI_KEYS_VERSION = 1;
+/** Latest keys-document version this module writes. */
+export const TUI_KEYS_VERSION = 2;
+
+/** Supported keys-document versions. */
+export const TUI_KEYS_SUPPORTED_VERSIONS = [1, 2] as const;
 
 /** Upper bound on the configuration file (a hand-written file, not a database). */
 export const TUI_KEYS_MAX_BYTES = 16 * 1024;
@@ -114,8 +143,24 @@ export const TUI_KEYS_MAX_BYTES = 16 * 1024;
 /** Upper bound on chords for one command (e.g. the help overlay has two). */
 export const TUI_KEYS_MAX_CHORDS_PER_COMMAND = 4;
 
-/** The only command ids a keys file may rebind (see the module comment). */
-export const REBINDABLE_TUI_COMMAND_IDS = ["palette", "help", "stash"] as const;
+/** The three global chords rebindable in v1 and v2 (top-level `bindings`). */
+export const REBINDABLE_GLOBAL_COMMAND_IDS = ["palette", "help", "stash"] as const;
+
+/** Transcript read-side actions rebindable in v2 (`transcript` section). */
+export const REBINDABLE_TRANSCRIPT_COMMAND_IDS = ["tool-expand", "copy", "panel"] as const;
+
+/** Every command id a keys file may rebind. */
+export const REBINDABLE_TUI_COMMAND_IDS = [
+  ...REBINDABLE_GLOBAL_COMMAND_IDS,
+  ...REBINDABLE_TRANSCRIPT_COMMAND_IDS,
+] as const;
+
+/** One rebindable global command id. */
+export type RebindableGlobalCommandId = (typeof REBINDABLE_GLOBAL_COMMAND_IDS)[number];
+
+/** One rebindable transcript command id. */
+export type RebindableTranscriptCommandId =
+  (typeof REBINDABLE_TRANSCRIPT_COMMAND_IDS)[number];
 
 /** One rebindable command id. */
 export type RebindableTuiCommandId = (typeof REBINDABLE_TUI_COMMAND_IDS)[number];
@@ -125,13 +170,23 @@ export type TuiKeysBindings = Readonly<Record<string, readonly KeyChord[]>>;
 
 /** Result of parsing one document: bindings are only returned when valid. */
 export interface TuiKeysParseResult {
+  /** Parsed document version, or `null` when the document is invalid. */
+  version: 1 | 2 | null;
+  /** Global chords (`bindings` section, v1+v2). */
   bindings: TuiKeysBindings;
+  /** Transcript read-side actions (`transcript` section, v2). */
+  transcript: TuiKeysBindings;
   diagnostics: readonly string[];
 }
 
 /** Result of reading one file. `found` is false for an absent path. */
 export interface TuiKeysFileResult {
+  /** Parsed document version, or `null` when absent/invalid. */
+  version: 1 | 2 | null;
+  /** Global chords (`bindings` section, v1+v2). */
   bindings: TuiKeysBindings;
+  /** Transcript read-side actions (`transcript` section, v2). */
+  transcript: TuiKeysBindings;
   diagnostics: readonly string[];
   found: boolean;
 }
@@ -347,50 +402,32 @@ function errorMessage(exc: unknown): string {
   return exc instanceof Error ? exc.message : String(exc);
 }
 
-/**
- * Parse one versioned keys document. Structural problems (invalid JSON, wrong
- * version, a non-object `bindings` section, an empty/oversized chord list, an
- * unparsable chord) reject the whole document: the caller keeps the defaults.
- * Command-id/allowlist/duplicate/conflict checks happen in
- * {@link resolveTuiCommands}, which owns the registry.
- */
-export function parseTuiKeysDocument(text: string, source: string): TuiKeysParseResult {
-  // Accept a UTF-8 BOM: Windows editors commonly prepend one to hand-written
-  // JSON, and a BOM must not turn a valid file into a diagnostic.
-  const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const fail = (message: string): TuiKeysParseResult => ({
-    bindings: {},
-    diagnostics: [`${source}: ${message}`],
-  });
-
-  let document: unknown;
-  try {
-    document = JSON.parse(cleanText);
-  } catch {
-    // Never surface the parser message: V8 quotes a short input excerpt, and
-    // this diagnostic reaches `doctor` (a content-blind check) and the TUI.
-    return fail("invalid JSON");
+function parseBindingsSection(
+  raw: unknown,
+  section: "bindings" | "transcript",
+  source: string,
+): { bindings: Record<string, readonly KeyChord[]>; diagnostics: string[] } {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      bindings: {},
+      diagnostics: [`${source}: "${section}" must be an object mapping command ids to chord arrays`],
+    };
   }
-  if (document === null || typeof document !== "object" || Array.isArray(document)) {
-    return fail('the document must be a JSON object like { "version": 1, "bindings": { … } }');
-  }
-  const record = document as Record<string, unknown>;
-  if (record.version !== TUI_KEYS_VERSION) {
-    // The version value is file content too; report only what is expected.
-    return fail(`unsupported version (expected ${TUI_KEYS_VERSION})`);
-  }
-  const rawBindings = record.bindings;
-  if (rawBindings === undefined) {
-    // A versioned document with no bindings section is an empty configuration.
-    return { bindings: {}, diagnostics: [] };
-  }
-  if (rawBindings === null || typeof rawBindings !== "object" || Array.isArray(rawBindings)) {
-    return fail('"bindings" must be an object mapping command ids to chord arrays');
-  }
-
+  const allowed =
+    section === "bindings" ? REBINDABLE_GLOBAL_COMMAND_IDS : REBINDABLE_TRANSCRIPT_COMMAND_IDS;
+  const other =
+    section === "bindings" ? REBINDABLE_TRANSCRIPT_COMMAND_IDS : REBINDABLE_GLOBAL_COMMAND_IDS;
   const bindings: Record<string, readonly KeyChord[]> = {};
   const diagnostics: string[] = [];
-  for (const [id, value] of Object.entries(rawBindings as Record<string, unknown>)) {
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(allowed as readonly string[]).includes(id)) {
+      if ((other as readonly string[]).includes(id)) {
+        diagnostics.push(`${source}: "${id}" does not belong in "${section}"`);
+      } else {
+        diagnostics.push(`${source}: unknown or non-rebindable command id "${id}"`);
+      }
+      continue;
+    }
     if (!Array.isArray(value) || value.length === 0) {
       diagnostics.push(`${source}: "${id}" must be a non-empty array of chord strings`);
       continue;
@@ -414,11 +451,85 @@ export function parseTuiKeysDocument(text: string, source: string): TuiKeysParse
     }
     if (entryOk) bindings[id] = chords;
   }
+  return { bindings, diagnostics };
+}
+
+/**
+ * Parse one versioned keys document. Structural problems (invalid JSON, wrong
+ * version, unknown top-level keys in v2, a malformed section, an empty/oversized
+ * chord list, an unparsable chord) reject the whole document: the caller keeps
+ * the defaults. Command-id/allowlist/duplicate/conflict checks happen in
+ * {@link resolveTuiCommands}, which owns the registry.
+ */
+export function parseTuiKeysDocument(text: string, source: string): TuiKeysParseResult {
+  // Accept a UTF-8 BOM: Windows editors commonly prepend one to hand-written
+  // JSON, and a BOM must not turn a valid file into a diagnostic.
+  const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const fail = (message: string): TuiKeysParseResult => ({
+    version: null,
+    bindings: {},
+    transcript: {},
+    diagnostics: [`${source}: ${message}`],
+  });
+
+  let document: unknown;
+  try {
+    document = JSON.parse(cleanText);
+  } catch {
+    // Never surface the parser message: V8 quotes a short input excerpt, and
+    // this diagnostic reaches `doctor` (a content-blind check) and the TUI.
+    return fail("invalid JSON");
+  }
+  if (document === null || typeof document !== "object" || Array.isArray(document)) {
+    return fail('the document must be a JSON object like { "version": 2, "bindings": { … } }');
+  }
+  const record = document as Record<string, unknown>;
+  const version = record.version;
+  if (version !== 1 && version !== 2) {
+    // The version value is file content too; report only what is expected.
+    return fail("unsupported version (expected 1 or 2)");
+  }
+
+  if (version === 1) {
+    // v1: only `version` and `bindings` are meaningful; preserve legacy
+    // tolerance for unknown top-level keys so existing files keep loading.
+    const rawBindings = record.bindings;
+    if (rawBindings === undefined) {
+      return { version: 1, bindings: {}, transcript: {}, diagnostics: [] };
+    }
+    const parsed = parseBindingsSection(rawBindings, "bindings", source);
+    if (parsed.diagnostics.length > 0) {
+      return { version: null, bindings: {}, transcript: {}, diagnostics: parsed.diagnostics };
+    }
+    return { version: 1, bindings: parsed.bindings, transcript: {}, diagnostics: [] };
+  }
+
+  // v2: strict top-level shape.
+  const allowedTopLevel = new Set(["version", "bindings", "transcript"]);
+  for (const key of Object.keys(record)) {
+    if (!allowedTopLevel.has(key)) {
+      return fail(`unknown top-level key "${key}" (expected version, bindings, transcript)`);
+    }
+  }
+
+  let bindings: Record<string, readonly KeyChord[]> = {};
+  let transcript: Record<string, readonly KeyChord[]> = {};
+  const diagnostics: string[] = [];
+  if (record.bindings !== undefined) {
+    const parsed = parseBindingsSection(record.bindings, "bindings", source);
+    diagnostics.push(...parsed.diagnostics);
+    bindings = parsed.bindings;
+  }
+  if (record.transcript !== undefined) {
+    const parsed = parseBindingsSection(record.transcript, "transcript", source);
+    diagnostics.push(...parsed.diagnostics);
+    transcript = parsed.bindings;
+  }
   if (diagnostics.length > 0) {
     // Fail soft and atomically: one bad entry never leaves a half-applied table.
-    return { bindings: {}, diagnostics };
+    return { version: null, bindings: {}, transcript: {}, diagnostics };
   }
-  return { bindings, diagnostics: [] };
+  return { version: 2, bindings, transcript, diagnostics: [] };
 }
 
 /** Options for {@link readTuiKeysFile}. */
@@ -450,7 +561,9 @@ export function readTuiKeysFile(
     const code = (exc as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
       return {
+        version: null,
         bindings: {},
+        transcript: {},
         diagnostics:
           options.missingIsDiagnostic === true
             ? [`${filePath}: file not found; ${fallback}`]
@@ -459,21 +572,27 @@ export function readTuiKeysFile(
       };
     }
     return {
+      version: null,
       bindings: {},
+      transcript: {},
       diagnostics: [`${filePath}: cannot read (${errorMessage(exc)}); ${fallback}`],
       found: false,
     };
   }
   if (!stats.isFile()) {
     return {
+      version: null,
       bindings: {},
+      transcript: {},
       diagnostics: [`${filePath}: not a file; ${fallback}`],
       found: true,
     };
   }
   if (stats.size > TUI_KEYS_MAX_BYTES) {
     return {
+      version: null,
       bindings: {},
+      transcript: {},
       diagnostics: [
         `${filePath}: file is ${stats.size} bytes (max ${TUI_KEYS_MAX_BYTES}); ${fallback}`,
       ],
@@ -485,46 +604,64 @@ export function readTuiKeysFile(
     text = readFileSync(filePath, "utf8");
   } catch (exc) {
     return {
+      version: null,
       bindings: {},
+      transcript: {},
       diagnostics: [`${filePath}: cannot read (${errorMessage(exc)}); ${fallback}`],
       found: true,
     };
   }
   if (Buffer.byteLength(text, "utf8") > TUI_KEYS_MAX_BYTES) {
     return {
+      version: null,
       bindings: {},
+      transcript: {},
       diagnostics: [`${filePath}: file exceeds ${TUI_KEYS_MAX_BYTES} bytes; ${fallback}`],
       found: true,
     };
   }
   const parsed = parseTuiKeysDocument(text, filePath);
-  return { bindings: parsed.bindings, diagnostics: parsed.diagnostics, found: true };
+  return {
+    version: parsed.version,
+    bindings: parsed.bindings,
+    transcript: parsed.transcript,
+    diagnostics: parsed.diagnostics,
+    found: true,
+  };
 }
 
-/**
- * Validate raw bindings against the registry and produce the effective command
- * table. On any diagnostic the defaults are returned (atomically), so a bad
- * file can never leave a partially rebindable keyboard.
- */
-export function resolveTuiCommands(bindings: TuiKeysBindings = {}): TuiCommandsResolution {
-  const diagnostics: string[] = [];
-  const knownIds = new Set(TUI_COMMANDS.map((command) => command.id));
-  const entries = Object.entries(bindings);
-  if (entries.length === 0) {
-    return { commands: TUI_COMMANDS, diagnostics: [] };
-  }
+const GLOBAL_SET: ReadonlySet<string> = new Set(REBINDABLE_GLOBAL_COMMAND_IDS);
+const TRANSCRIPT_SET: ReadonlySet<string> = new Set(REBINDABLE_TRANSCRIPT_COMMAND_IDS);
 
-  const seen = new Map<string, { commandId: string; chord: KeyChord }>();
-  const overridden = new Map<string, readonly KeyChord[]>();
+function validateBindingSection(
+  sectionLabel: "bindings" | "transcript",
+  allowed: ReadonlySet<string>,
+  entries: readonly [string, readonly KeyChord[]][],
+  knownIds: ReadonlySet<string>,
+  seen: Map<string, { commandId: string; chord: KeyChord }>,
+  overridden: Map<string, readonly KeyChord[]>,
+  diagnostics: string[],
+): void {
   for (const [commandId, chords] of entries) {
     if (!knownIds.has(commandId)) {
-      diagnostics.push(`"${commandId}": unknown TUI command id`);
+      diagnostics.push(`"${commandId}": unknown or non-rebindable command id "${commandId}"`);
       continue;
     }
     if (!REBINDABLE_SET.has(commandId)) {
       diagnostics.push(
         `"${commandId}": not a rebindable command (allowed: ${REBINDABLE_TUI_COMMAND_IDS.join(", ")})`,
       );
+      continue;
+    }
+    if (!allowed.has(commandId)) {
+      const other = sectionLabel === "bindings" ? "transcript" : "bindings";
+      diagnostics.push(
+        `"${commandId}": belongs in the "${other}" section (not "${sectionLabel}")`,
+      );
+      continue;
+    }
+    if (overridden.has(commandId)) {
+      diagnostics.push(`"${commandId}": duplicate command entry`);
       continue;
     }
     if (!Array.isArray(chords) || chords.length === 0) {
@@ -559,6 +696,29 @@ export function resolveTuiCommands(bindings: TuiKeysBindings = {}): TuiCommandsR
     }
     overridden.set(commandId, accepted);
   }
+}
+
+/**
+ * Validate raw bindings against the registry and produce the effective command
+ * table. On any diagnostic the defaults are returned (atomically), so a bad
+ * file can never leave a partially rebindable keyboard.
+ */
+export function resolveTuiCommands(
+  bindings: TuiKeysBindings = {},
+  transcript: TuiKeysBindings = {},
+): TuiCommandsResolution {
+  const diagnostics: string[] = [];
+  const knownIds = new Set(TUI_COMMANDS.map((command) => command.id));
+  const bindingEntries = Object.entries(bindings);
+  const transcriptEntries = Object.entries(transcript);
+  if (bindingEntries.length === 0 && transcriptEntries.length === 0) {
+    return { commands: TUI_COMMANDS, diagnostics: [] };
+  }
+
+  const seen = new Map<string, { commandId: string; chord: KeyChord }>();
+  const overridden = new Map<string, readonly KeyChord[]>();
+  validateBindingSection("bindings", GLOBAL_SET, bindingEntries, knownIds, seen, overridden, diagnostics);
+  validateBindingSection("transcript", TRANSCRIPT_SET, transcriptEntries, knownIds, seen, overridden, diagnostics);
 
   // A rebinding must never shadow a fixed registry chord (the operator has no
   // way to discover that the fixed action lost its key), and it must not take a
@@ -572,7 +732,7 @@ export function resolveTuiCommands(bindings: TuiKeysBindings = {}): TuiCommandsR
         const requested = seen.get(identity);
         if (requested !== undefined) {
           const target = REBINDABLE_SET.has(command.id)
-            ? `another global chord ("${command.id}") — change or reset that one first`
+            ? `another rebindable chord ("${command.id}") — change or reset that one first`
             : `the fixed command "${command.id}"`;
           diagnostics.push(
             `"${requested.commandId}": ${formatChord(requested.chord)} is already bound to ${target}`,
@@ -609,7 +769,7 @@ export function resolveTuiCommandsFromFile(
   if (file.diagnostics.length > 0) {
     return { commands: TUI_COMMANDS, diagnostics: file.diagnostics };
   }
-  const resolved = resolveTuiCommands(file.bindings);
+  const resolved = resolveTuiCommands(file.bindings, file.transcript);
   if (resolved.diagnostics.length > 0) {
     // Prefix resolution diagnostics with the file they came from.
     return {
@@ -706,70 +866,120 @@ function sameChordList(left: readonly KeyChord[], right: readonly KeyChord[]): b
  * file, and a file that explicitly re-specifies a default reads as no override
  * (semantically identical).
  */
+export interface TuiKeysBindingsDocument {
+  bindings: TuiKeysBindings;
+  transcript: TuiKeysBindings;
+}
+
 export function tuiKeyBindingsFromCommands(
   commands: readonly TuiCommand[],
-): TuiKeysBindings {
+): TuiKeysBindingsDocument {
   const bindings: Record<string, readonly KeyChord[]> = {};
-  for (const id of REBINDABLE_TUI_COMMAND_IDS) {
+  const transcript: Record<string, readonly KeyChord[]> = {};
+  for (const id of REBINDABLE_GLOBAL_COMMAND_IDS) {
     const current = commands.find((command) => command.id === id);
-    if (current === undefined) continue;
     const fallback = TUI_COMMANDS.find((command) => command.id === id);
-    const currentKeys = current.keys ?? [];
-    if (sameChordList(currentKeys, fallback?.keys ?? [])) continue;
+    const currentKeys = current?.keys ?? [];
+    if (current === undefined || sameChordList(currentKeys, fallback?.keys ?? [])) continue;
     if (currentKeys.length === 0) continue;
     bindings[id] = currentKeys.map((chord) => ({ ...chord }));
   }
-  return bindings;
+  for (const id of REBINDABLE_TRANSCRIPT_COMMAND_IDS) {
+    const current = commands.find((command) => command.id === id);
+    const fallback = TUI_COMMANDS.find((command) => command.id === id);
+    const currentKeys = current?.keys ?? [];
+    if (current === undefined || sameChordList(currentKeys, fallback?.keys ?? [])) continue;
+    if (currentKeys.length === 0) continue;
+    transcript[id] = currentKeys.map((chord) => ({ ...chord }));
+  }
+  return { bindings, transcript };
 }
 
 /** Result of one editor change: the validated set, or honest diagnostics. */
 export type TuiKeysChangeResult =
-  | { ok: true; bindings: TuiKeysBindings; commands: readonly TuiCommand[] }
+  | {
+      ok: true;
+      bindings: TuiKeysBindings;
+      transcript: TuiKeysBindings;
+      commands: readonly TuiCommand[];
+    }
   | { ok: false; diagnostics: readonly string[] };
 
-function validateTuiKeysChange(next: TuiKeysBindings): TuiKeysChangeResult {
-  const resolved = resolveTuiCommands(next);
+function validateTuiKeysChange(
+  nextBindings: TuiKeysBindings,
+  nextTranscript: TuiKeysBindings,
+): TuiKeysChangeResult {
+  const resolved = resolveTuiCommands(nextBindings, nextTranscript);
   if (resolved.diagnostics.length > 0) {
     return { ok: false, diagnostics: resolved.diagnostics };
   }
-  return { ok: true, bindings: next, commands: resolved.commands };
+  return {
+    ok: true,
+    bindings: nextBindings,
+    transcript: nextTranscript,
+    commands: resolved.commands,
+  };
 }
 
 /**
  * Point one rebindable command at exactly one chord. The whole resulting set is
  * validated by {@link resolveTuiCommands} — the same duplicate, reserved and
  * fixed-chord rules the file loader applies — so the editor refuses a chord a
- * fixed key or another global chord already owns instead of silently shadowing
- * it. A rejected change returns the diagnostics and leaves the caller's
- * bindings untouched.
+ * fixed key or another rebindable chord already owns instead of silently
+ * shadowing it. A rejected change returns the diagnostics and leaves the
+ * caller's bindings untouched.
  */
 export function bindTuiCommandChord(
   bindings: TuiKeysBindings,
+  transcript: TuiKeysBindings,
   commandId: RebindableTuiCommandId,
   chord: KeyChord,
 ): TuiKeysChangeResult {
-  return validateTuiKeysChange({ ...bindings, [commandId]: [{ ...chord }] });
+  if (TRANSCRIPT_SET.has(commandId)) {
+    return validateTuiKeysChange(bindings, { ...transcript, [commandId]: [{ ...chord }] });
+  }
+  return validateTuiKeysChange({ ...bindings, [commandId]: [{ ...chord }] }, transcript);
 }
 
-/** Drop every override (all three commands back to their defaults); validated. */
+/** Drop every override (all rebindable commands back to their defaults); validated. */
 export function resetAllTuiCommandChords(): TuiKeysChangeResult {
-  return validateTuiKeysChange({});
+  return validateTuiKeysChange({}, {});
+}
+
+function nonEmptyBindings(
+  ids: readonly string[],
+  bindings: TuiKeysBindings,
+): Record<string, string[]> {
+  const written: Record<string, string[]> = {};
+  for (const id of ids) {
+    const chords = bindings[id];
+    if (chords === undefined || chords.length === 0) continue;
+    written[id] = chords.map(formatTuiChordSpec);
+  }
+  return written;
 }
 
 /**
  * The versioned document for a validated binding set. Chords are written in
  * the parser's canonical spec form (`[ctrl+][shift+][alt+]key`) and commands in
  * the allowlist's fixed order, so the same bindings always produce the same
- * bytes.
+ * bytes. Writes v1 when only globals are overridden, v2 when transcript
+ * overrides are present.
  */
-export function serializeTuiKeysDocument(bindings: TuiKeysBindings): string {
-  const written: Record<string, string[]> = {};
-  for (const id of REBINDABLE_TUI_COMMAND_IDS) {
-    const chords = bindings[id];
-    if (chords === undefined || chords.length === 0) continue;
-    written[id] = chords.map(formatTuiChordSpec);
+export function serializeTuiKeysDocument(
+  bindings: TuiKeysBindings,
+  transcript: TuiKeysBindings = {},
+): string {
+  const writtenBindings = nonEmptyBindings(REBINDABLE_GLOBAL_COMMAND_IDS, bindings);
+  const writtenTranscript = nonEmptyBindings(REBINDABLE_TRANSCRIPT_COMMAND_IDS, transcript);
+  if (Object.keys(writtenTranscript).length > 0) {
+    return `${JSON.stringify(
+      { version: 2, bindings: writtenBindings, transcript: writtenTranscript },
+      null,
+      2,
+    )}\n`;
   }
-  return `${JSON.stringify({ version: TUI_KEYS_VERSION, bindings: written }, null, 2)}\n`;
+  return `${JSON.stringify({ version: 1, bindings: writtenBindings }, null, 2)}\n`;
 }
 
 /** Outcome of one keys-file write: `ok` or one honest, actionable error. */
@@ -788,18 +998,19 @@ export type TuiKeysSaveResult = { ok: true } | { ok: false; error: string };
 export function saveTuiKeysBindings(
   filePath: string,
   bindings: TuiKeysBindings,
+  transcript: TuiKeysBindings = {},
 ): TuiKeysSaveResult {
   if (filePath.trim() === "") {
     return { ok: false, error: "no keys-file path is configured" };
   }
-  const resolved = resolveTuiCommands(bindings);
+  const resolved = resolveTuiCommands(bindings, transcript);
   if (resolved.diagnostics.length > 0) {
     return {
       ok: false,
       error: `refusing to write an invalid keys file: ${resolved.diagnostics.join("; ")}`,
     };
   }
-  const payload = serializeTuiKeysDocument(bindings);
+  const payload = serializeTuiKeysDocument(bindings, transcript);
   if (Buffer.byteLength(payload, "utf8") > TUI_KEYS_MAX_BYTES) {
     return { ok: false, error: `the keys document exceeds ${TUI_KEYS_MAX_BYTES} bytes` };
   }
@@ -854,6 +1065,8 @@ export interface TuiKeysLoadResult {
   /** Empty on success; honest lines on failure. */
   diagnostics: readonly string[];
   state: TuiKeysLoadState;
+  /** Parsed document version on a successful load, else `null`. */
+  version: 1 | 2 | null;
 }
 
 /** Status reported by `/keys show`. */
@@ -862,6 +1075,8 @@ export interface TuiKeysStatus {
   source: TuiKeysSource | null;
   state: TuiKeysLoadState | "none";
   diagnostics: readonly string[];
+  /** Parsed document version on a successful load, else `null`. */
+  version?: 1 | 2 | null;
   /**
    * How the file is kept up to date. Omitted by older callers: a session with
    * a captured source then reports `off`, one without a source `unavailable`.
@@ -895,20 +1110,27 @@ export function loadTuiKeyCommands(
       commands: TUI_COMMANDS,
       diagnostics: file.diagnostics,
       state: file.found ? "invalid" : "missing",
+      version: null,
     };
   }
   if (!file.found) {
-    return { commands: TUI_COMMANDS, diagnostics: [], state: "missing" };
+    return { commands: TUI_COMMANDS, diagnostics: [], state: "missing", version: null };
   }
-  const resolved = resolveTuiCommands(file.bindings);
+  const resolved = resolveTuiCommands(file.bindings, file.transcript);
   if (resolved.diagnostics.length > 0) {
     return {
       commands: TUI_COMMANDS,
       diagnostics: resolved.diagnostics.map((line) => `${source.path}: ${line}`),
       state: "invalid",
+      version: null,
     };
   }
-  return { commands: resolved.commands, diagnostics: [], state: "loaded" };
+  return {
+    commands: resolved.commands,
+    diagnostics: [],
+    state: "loaded",
+    version: file.version,
+  };
 }
 
 /**
@@ -929,7 +1151,12 @@ export function reloadTuiCommands(
     fallbackMessage: options.fallbackMessage ?? "the previous chords were kept",
   });
   if (loaded.state === "loaded") return loaded;
-  return { commands: previous, diagnostics: loaded.diagnostics, state: loaded.state };
+  return {
+    commands: previous,
+    diagnostics: loaded.diagnostics,
+    state: loaded.state,
+    version: loaded.version,
+  };
 }
 
 // --------------------------------------------------------------------------- //
@@ -1044,6 +1271,7 @@ export function watchTuiKeysFile(
           commands: options.current(),
           diagnostics: [`${source.path}: reload failed (unexpected error)`],
           state: "invalid",
+          version: null,
         };
       }
       try {
@@ -1101,9 +1329,12 @@ export function resolvedTuiKeysWatchState(
 }
 
 /** The three effective global chords as `palette Ctrl+P · help ? / F1 · stash Ctrl+O`. */
-export function globalKeySummary(commands: readonly TuiCommand[]): string {
+function keySummary(
+  ids: readonly RebindableTuiCommandId[],
+  commands: readonly TuiCommand[],
+): string {
   const parts: string[] = [];
-  for (const id of REBINDABLE_TUI_COMMAND_IDS) {
+  for (const id of ids) {
     const command = commands.find((candidate) => candidate.id === id);
     const keys = command === undefined ? "" : formatKeys(command);
     parts.push(`${id} ${keys === "" ? "(unbound)" : keys}`);
@@ -1111,8 +1342,18 @@ export function globalKeySummary(commands: readonly TuiCommand[]): string {
   return parts.join(" · ");
 }
 
-function hasGlobalOverrides(commands: readonly TuiCommand[]): boolean {
-  return REBINDABLE_TUI_COMMAND_IDS.some((id) => {
+/** The three effective global chords as `palette Ctrl+P · help ? / F1 · stash Ctrl+O`. */
+export function globalKeySummary(commands: readonly TuiCommand[]): string {
+  return keySummary(REBINDABLE_GLOBAL_COMMAND_IDS, commands);
+}
+
+/** The effective transcript read-side chords. */
+export function transcriptKeySummary(commands: readonly TuiCommand[]): string {
+  return keySummary(REBINDABLE_TRANSCRIPT_COMMAND_IDS, commands);
+}
+
+function hasOverrides(ids: readonly RebindableTuiCommandId[], commands: readonly TuiCommand[]): boolean {
+  return ids.some((id) => {
     const current = commands.find((candidate) => candidate.id === id);
     const fallback = TUI_COMMANDS.find((candidate) => candidate.id === id);
     return formatKeys({ keys: current?.keys }) !== formatKeys({ keys: fallback?.keys });
@@ -1133,17 +1374,19 @@ export function boundTuiKeysNotice(text: string): string {
 }
 
 /**
- * The `/keys show` lines: the three effective global chords, the captured
- * source (resolved path, origin, last load state), the honest watch state and
- * the last diagnostics. The source line never claims overrides are active when
- * the defaults are in force, and distinguishes "loaded" from absence/failure.
+ * The `/keys show` lines: effective global and transcript chords, the captured
+ * source (resolved path, origin, schema version, last load state), the honest
+ * watch state and the last diagnostics. The source line never claims overrides
+ * are active when the defaults are in force, and distinguishes "loaded" from
+ * absence/failure.
  */
 export function describeTuiKeys(
   commands: readonly TuiCommand[],
   status: TuiKeysStatus,
 ): string[] {
   const lines = [`keys: ${globalKeySummary(commands)}`];
-  const overrides = hasGlobalOverrides(commands);
+  lines.push(`transcript keys: ${transcriptKeySummary(commands)}`);
+  const overrides = hasOverrides(REBINDABLE_TUI_COMMAND_IDS, commands);
   if (status.source === null) {
     lines.push("keys file: none (no keys-file source captured for this TUI session)");
   } else {
@@ -1159,7 +1402,12 @@ export function describeTuiKeys(
           : overrides
             ? "invalid; previous chords kept"
             : "invalid; defaults active";
-    lines.push(boundTuiKeysNotice(`keys file: ${status.source.path} (${status.source.origin}) — ${stateText}`));
+    const versionText = status.version !== null && status.version !== undefined ? `, v${status.version}` : "";
+    lines.push(
+      boundTuiKeysNotice(
+        `keys file: ${status.source.path} (${status.source.origin}${versionText}) — ${stateText}`,
+      ),
+    );
   }
   lines.push(describeTuiKeysWatch(resolvedTuiKeysWatchState(status.source, status.watch)));
   if (status.diagnostics.length > 0) {

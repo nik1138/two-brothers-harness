@@ -1106,6 +1106,7 @@ export function resolveTuiKeyCommandsForCli(
   diagnostics: readonly string[];
   file: CliTuiKeysFile;
   state: TuiKeysLoadState;
+  version: 1 | 2 | null;
 } {
   const file = tuiKeysFileForCli(values, env, home);
   const source: TuiKeysSource = { path: file.path, origin: file.origin };
@@ -1115,6 +1116,7 @@ export function resolveTuiKeyCommandsForCli(
     diagnostics: loaded.diagnostics,
     file,
     state: loaded.state,
+    version: loaded.version,
   };
 }
 
@@ -2941,6 +2943,7 @@ async function doTui(
     keysSource: { path: keyResolution.file.path, origin: keyResolution.file.origin },
     keysState: keyResolution.state,
     keysDiagnostics: keyResolution.diagnostics,
+    keysVersion: keyResolution.version,
     ...(tuiKeysWatchForCli(values) ? { keysWatch: true } : {}),
     pluginsDir: pluginsDirForCli(values),
     skillsRoots: skillsRootsForCli(values),

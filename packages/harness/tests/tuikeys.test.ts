@@ -162,7 +162,7 @@ test("document: corrupt JSON, wrong version and wrong shapes are rejected with a
     "{not json",
     "[]",
     "null",
-    JSON.stringify({ version: 2, bindings: {} }),
+    JSON.stringify({ version: 3, bindings: {} }),
     JSON.stringify({ version: "1", bindings: {} }),
     JSON.stringify({ bindings: {} }),
     JSON.stringify({ version: TUI_KEYS_VERSION, bindings: [] }),
@@ -297,7 +297,7 @@ test("resolve: labels, matching, hints, palette and help all derive the effectiv
 test("resolve: unknown and non-allowlisted command ids are diagnosed; defaults stay in force", () => {
   const unknown = resolveTuiCommands({ nope: [chord("l", { ctrl: true })] });
   assert.equal(unknown.commands, TUI_COMMANDS);
-  assert.match(unknown.diagnostics[0] ?? "", /unknown TUI command/);
+  assert.match(unknown.diagnostics[0] ?? "", /unknown or non-rebindable command id/);
 
   for (const id of ["exit", "cancel", "find", "approval-allow"]) {
     const resolved = resolveTuiCommands({ [id]: [chord("l", { ctrl: true })] });
@@ -348,9 +348,9 @@ test("resolve: duplicate chords within one command and across commands are refus
 
 test("resolve: a chord bound to a fixed registry command is refused", () => {
   for (const [id, chordSpec] of [
-    ["palette", chord("f", { ctrl: true })],
-    ["help", chord("t", { ctrl: true })],
-    ["stash", chord("b", { ctrl: true })],
+    ["palette", chord("f", { ctrl: true })], // find (fixed)
+    ["help", chord("n", { ctrl: true })], // steer (fixed)
+    ["stash", chord("r", { ctrl: true })], // prompt-search (fixed)
   ] as Array<[string, KeyChord]>) {
     const resolved = resolveTuiCommands({ [id]: [chordSpec] });
     assert.equal(resolved.commands, TUI_COMMANDS);
@@ -426,7 +426,10 @@ test("catalogue: --keys-file is a documented tui flag with the env mirror", () =
   const env = ENVIRONMENT.find((entry) => entry.variable === "TWO_BROTHERS_TUI_KEYS_FILE");
   assert.ok(env !== undefined, "environment table has the keys-file env");
   assert.equal(env?.flag, "--keys-file");
-  assert.equal(REBINDABLE_TUI_COMMAND_IDS.join(","), "palette,help,stash");
+  assert.equal(
+    REBINDABLE_TUI_COMMAND_IDS.join(","),
+    "palette,help,stash,tool-expand,copy,panel",
+  );
 });
 
 test("catalogue: --keys-watch is a documented tui-only flag with its env mirror", () => {
@@ -602,32 +605,37 @@ test("describeTuiKeys: effective chords, source origin and last diagnostics, nev
   };
   const defaults = describeTuiKeys(TUI_COMMANDS, { source, state: "missing", diagnostics: [] });
   assert.equal(defaults[0], "keys: palette Ctrl+P · help ? / F1 · stash Ctrl+O");
-  assert.match(defaults[1] ?? "", /\(default\) — absent; defaults active/);
-  assert.match(defaults[2] ?? "", /^keys watch: off /, "watch is off by default");
-  assert.equal(defaults.length, 3, "no diagnostics line when the load was clean");
+  assert.equal(
+    defaults[1],
+    "transcript keys: tool-expand Ctrl+T · copy Ctrl+X · panel Ctrl+B",
+  );
+  assert.match(defaults[2] ?? "", /\(default\) — absent; defaults active/);
+  assert.match(defaults[3] ?? "", /^keys watch: off /, "watch is off by default");
+  assert.equal(defaults.length, 4, "no diagnostics line when the load was clean");
 
   const overridden = resolveTuiCommands({ palette: [chord("l", { ctrl: true })] }).commands;
   const loaded = describeTuiKeys(overridden, {
     source: { path: "/etc/two-brothers/keys.json", origin: "env" },
     state: "loaded",
     diagnostics: [],
+    version: 1,
   });
   assert.match(loaded[0] ?? "", /palette Ctrl\+L/);
-  assert.match(loaded[1] ?? "", /\(env\) — loaded$/);
+  assert.match(loaded[2] ?? "", /\(env, v1\) — loaded$/);
 
   const failed = describeTuiKeys(overridden, {
     source: { path: "/etc/two-brothers/keys.json", origin: "flag" },
     state: "invalid",
     diagnostics: [`x`.repeat(500)],
   });
-  assert.match(failed[1] ?? "", /\(flag\) — invalid; previous chords kept/);
-  assert.ok(failed[3]?.startsWith("keys diagnostics: "), "the last diagnostics are reported");
-  assert.ok((failed[3]?.length ?? 0) < 300, "the diagnostic line is bounded");
+  assert.match(failed[2] ?? "", /\(flag\) — invalid; previous chords kept/);
+  assert.ok(failed[4]?.startsWith("keys diagnostics: "), "the last diagnostics are reported");
+  assert.ok((failed[4]?.length ?? 0) < 300, "the diagnostic line is bounded");
 
   const embedded = describeTuiKeys(TUI_COMMANDS, { source: null, state: "none", diagnostics: [] });
-  assert.match(embedded[1] ?? "", /none/);
+  assert.match(embedded[2] ?? "", /none/);
   assert.match(
-    embedded[2] ?? "",
+    embedded[3] ?? "",
     /^keys watch: unavailable /,
     "an embedded session with no source reports honest unavailability",
   );
@@ -660,21 +668,30 @@ test("describeTuiKeys: all six load-state/override combinations are covered and 
       diagnostics: [],
       watch: "off",
     });
+    const expectedKeys =
+      entry.commands === overridden
+        ? "keys: palette Ctrl+L · help ? / F1 · stash Ctrl+O"
+        : "keys: palette Ctrl+P · help ? / F1 · stash Ctrl+O";
+    assert.equal(lines[0], expectedKeys);
     assert.equal(
       lines[1],
+      "transcript keys: tool-expand Ctrl+T · copy Ctrl+X · panel Ctrl+B",
+    );
+    assert.equal(
+      lines[2],
       `keys file: ${source.path} (flag) — ${entry.expected}`,
       `${entry.state}/${entry.expected}`,
     );
-    assert.match(lines[2] ?? "", /^keys watch: off /);
-    assert.equal(lines.length, 3);
+    assert.match(lines[3] ?? "", /^keys watch: off /);
+    assert.equal(lines.length, 4);
   }
 
   // An override is only claimed when it is actually active: the same loaded
   // file with the default table in force reports "defaults active".
   const overriddenLines = describeTuiKeys(overridden, { source, state: "loaded", diagnostics: [] });
-  assert.match(overriddenLines[1] ?? "", /loaded$/);
+  assert.match(overriddenLines[2] ?? "", /loaded$/);
   const plainLines = describeTuiKeys(TUI_COMMANDS, { source, state: "loaded", diagnostics: [] });
-  assert.match(plainLines[1] ?? "", /defaults active \(no overrides\)/);
+  assert.match(plainLines[2] ?? "", /defaults active \(no overrides\)/);
 });
 
 test("describeTuiKeys: watch state is reported as on / off / unavailable", () => {
@@ -686,7 +703,7 @@ test("describeTuiKeys: watch state is reported as on / off / unavailable", () =>
   ];
   for (const [watch, pattern] of cases) {
     const lines = describeTuiKeys(TUI_COMMANDS, { source, state: "loaded", diagnostics: [], watch });
-    assert.match(lines[2] ?? "", pattern, watch);
+    assert.match(lines[3] ?? "", pattern, watch);
   }
   // The line never runs away: an unwatchable embedded session says why once.
   assert.match(describeTuiKeysWatch("unavailable"), /no keys-file source captured/);
