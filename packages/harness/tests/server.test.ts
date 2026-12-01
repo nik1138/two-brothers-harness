@@ -5021,6 +5021,148 @@ test("plugins endpoint lists the plugins discovered in the default dir", async (
   }
 });
 
+// ---------------------------------------------------------------------------
+// /api/health (additive, read-only)
+// ---------------------------------------------------------------------------
+
+test("GET /api/health returns 200 shape and types", async () => {
+  const srv = await startServer();
+  try {
+    const res = await get<Record<string, any>>(srv.base, "/api/health");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.name, "two-brothers");
+    const expectedVersion = JSON.parse(
+      fs.readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
+    ).version as string;
+    assert.equal(res.body.version, expectedVersion);
+    assert.equal(typeof res.body.started_at, "string");
+    assert.ok(!Number.isNaN(Date.parse(res.body.started_at)), "started_at is ISO-8601");
+    assert.equal(typeof res.body.uptime_s, "number");
+    assert.ok(Number.isInteger(res.body.uptime_s));
+    assert.ok(res.body.uptime_s >= 0);
+    assert.deepEqual(Object.keys(res.body.runs).sort(), ["active", "queued"]);
+    assert.equal(typeof res.body.runs.active, "number");
+    assert.equal(typeof res.body.runs.queued, "number");
+    assert.ok(Number.isInteger(res.body.runs.active) && res.body.runs.active >= 0);
+    assert.ok(Number.isInteger(res.body.runs.queued) && res.body.runs.queued >= 0);
+    assert.ok(["none", "live", "stale"].includes(res.body.writer_lock.status));
+    const body = JSON.stringify(res.body);
+    assert.equal(/[A-Za-z]:[\\/]/.test(body), false, "no Windows absolute path");
+    assert.equal(/\/(Users|home|var|tmp|private)\//.test(body), false, "no Unix absolute path");
+    for (const key of ["api_key", "apikey", "secret", "password", "token"]) {
+      assert.equal(key in res.body, false, `no ${key} field`);
+    }
+  } finally {
+    await srv.close();
+  }
+});
+
+test("GET /api/health reports run counts (active=running+waiting, queued)", async () => {
+  const srv = await startServer({
+    workers: 1,
+    providerOverrides: {
+      junior: new MockProvider([
+        { tool: "workspace_write_file", args: { path: "health.txt", content: "ok" } },
+        {
+          text: JSON.stringify({
+            result: "written",
+            artifacts: ["health.txt"],
+            confidence: 0.8,
+          }),
+        },
+      ]),
+    },
+  });
+  const wsDir = tmpdir("tb-health-runs-");
+  try {
+    const ws = await post<Record<string, any>>(srv.base, "/api/workspaces", {
+      path: wsDir.root,
+      name: "health-runs",
+    });
+    const first = await startApprovalRun(srv, ws.body.id, "health-runs");
+    await awaitApproval(srv, first);
+    // The first run is parked waiting (counted as active). With workers=1 it
+    // holds the only slot, so the second stays queued.
+    const second = await post<Record<string, any>>(srv.base, "/api/runs", {
+      task: "queued behind the parked run",
+      mode: "consult",
+      provider: "mock",
+      workspace_id: ws.body.id,
+      session: "health-runs-queued",
+    });
+    assert.equal(second.status, 202);
+    assert.equal(second.body.status, "queued");
+
+    const health = await get<Record<string, any>>(srv.base, "/api/health");
+    assert.equal(health.status, 200);
+    assert.equal(health.body.runs.active, 1);
+    assert.equal(health.body.runs.queued, 1);
+  } finally {
+    // Best-effort cleanup: stopping cancels queued runs and resolves parked
+    // approvals as deny so the worker unwinds before close.
+    for (const id of srv.handle.state.runs.list().map((r) => String((r as any).run_id))) {
+      try { srv.handle.state.runs.stop(id); } catch { /* best effort */ }
+    }
+    await srv.close();
+    wsDir.cleanup();
+  }
+});
+
+test("GET /api/health reports writer_lock none/live/stale and leaves lock file unchanged", async () => {
+  const srv = await startServer();
+  try {
+    const lockPath = path.join(srv.dir, ".writer.json");
+
+    // none: no lock file
+    try { fs.rmSync(lockPath); } catch { /* absent */ }
+    let res = await get<Record<string, any>>(srv.base, "/api/health");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.writer_lock, { status: "none" });
+
+    // live: lock owned by this process
+    const liveLock = {
+      owner: "test-live",
+      pid: process.pid,
+      created: new Date().toISOString(),
+      nonce: "live-nonce",
+    };
+    fs.writeFileSync(lockPath, JSON.stringify(liveLock));
+    const liveBefore = fs.readFileSync(lockPath, "utf-8");
+    res = await get<Record<string, any>>(srv.base, "/api/health");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.writer_lock, { status: "live", owner: "test-live" });
+    assert.equal(fs.readFileSync(lockPath, "utf-8"), liveBefore);
+
+    // stale: dead/absurd pid
+    const staleLock = {
+      owner: "test-stale",
+      pid: 999999999,
+      created: new Date().toISOString(),
+      nonce: "stale-nonce",
+    };
+    fs.writeFileSync(lockPath, JSON.stringify(staleLock));
+    const staleBefore = fs.readFileSync(lockPath, "utf-8");
+    res = await get<Record<string, any>>(srv.base, "/api/health");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.writer_lock, { status: "stale", owner: "test-stale" });
+    assert.equal(fs.readFileSync(lockPath, "utf-8"), staleBefore);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("POST /api/health follows existing non-GET behavior", async () => {
+  const srv = await startServer();
+  try {
+    const res = await post<Record<string, unknown>>(srv.base, "/api/health", {});
+    assert.equal(res.status, 405);
+    assert.deepEqual(res.body, { detail: "Method Not Allowed" });
+  } finally {
+    await srv.close();
+  }
+});
+
 test("method mismatch answers 405", async () => {
   const srv = await startServer();
   try {

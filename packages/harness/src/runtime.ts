@@ -1320,6 +1320,23 @@ export class RunManager {
   }
 
   /**
+   * Live run counts for the additive `/api/health` endpoint. "active" counts
+   * runs currently executing or parked on an operator approval (`running` +
+   * `waiting`) — both are doing work from the operator's perspective, but
+   * `waiting` is parked rather than consuming a provider call. "queued" counts
+   * runs accepted but not yet dispatched. Terminal runs are excluded.
+   */
+  counts(): { active: number; queued: number } {
+    let active = 0;
+    let queued = 0;
+    for (const record of this._records.values()) {
+      if (record.status === "running" || record.status === "waiting") active += 1;
+      else if (record.status === "queued") queued += 1;
+    }
+    return { active, queued };
+  }
+
+  /**
    * Enforce {@link MAX_TERMINAL_RUNS}: evict the oldest terminal records past
    * the cap so a long-lived backend's `_records`/`_order` and the per-record
    * event buffers stay bounded. Only TERMINAL records are candidates — every

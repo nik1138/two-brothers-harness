@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`GET /api/health` liveness/readiness probe:** the `serve` backend now exposes
+  an additive, read-only `GET /api/health` endpoint returning bounded JSON with
+  `ok`, `name` (`"two-brothers"`), package `version`, `started_at`, integer
+  `uptime_s`, `runs {active, queued}` (`active` = `running`+`waiting`,
+  `queued` = queued; terminal runs excluded), and `writer_lock {status, owner?}`
+  (`live`/`stale`/`none`; dead-pid lock is `stale`, absent/malformed is `none`;
+  the probe never acquires or deletes the lock). The endpoint does not read
+  session content and keeps `ok: true` with a bounded `error` if the sessions
+  dir is missing/unreadable. No secrets, no absolute filesystem paths; non-GET
+  methods follow normal routing (405). Docs: `docs/cli-reference.md`.
+
 - **`doctor` reports the sessions-store writer lock:** `two-brothers doctor`
   now includes a read-only `writer-lock` check (deterministic order, after
   `sessions-dir`) for `<sessions-dir>/.writer.json`. An absent lock passes; a
