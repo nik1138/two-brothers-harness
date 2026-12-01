@@ -20,6 +20,11 @@
  *                JSON.parse error message can quote them (API keys included).
  *   sessions-dir writability probe; a missing directory is a warn ("will be
  *                created on first run") because doctor must not create it
+ *   writer-lock  sessions store writer lock (.writer.json): absent = pass, a
+ *                live lock = warn naming owner/pid/created, a stale lock = warn
+ *                with host-qualified safe-removal guidance, unreadable/malformed/
+ *                unknown-shape or unknown liveness = warn. Read-only; never writes
+ *                or deletes.
  *   roles        per-role provider kind / base URL / model; `mock` needs no
  *                endpoint or models, so it passes
  *   endpoint     kind-aware model discovery with a timeout: OpenAI-compatible
@@ -75,6 +80,7 @@ import {
 } from "./credential_origin.ts";
 import { plainCliStyle, type CliStyle } from "./clistyle.ts";
 import type { ThemeToken } from "./tui/theme.ts";
+import { SESSION_LOCK_FILE } from "./sessionlayout.ts";
 import {
   defaultTuiHistoryPath,
   loadHistory,
@@ -146,6 +152,12 @@ export interface DoctorOptions {
    * `Date.now`; inject a fixed sequence for deterministic reports.
    */
   now?: () => number;
+  /**
+   * Process-liveness probe for the sessions-store writer lock check. Defaults
+   * to `process.kill(pid, 0)`: EPERM = alive, ESRCH = dead, any other error =
+   * `"unknown"`. Injected so tests stay hermetic and never signal real pids.
+   */
+  isProcessAlive?: (pid: number) => boolean | "unknown";
 }
 
 /** Endpoint probe timeout used when `timeoutMs` is unset or non-positive. */
@@ -328,6 +340,109 @@ function checkSessionsDir(dir: string): DoctorCheck {
     );
   }
   return makeCheck(id, label, "pass", `writable: ${dir}`);
+}
+
+// ---------------------------------------------------------------------------
+// writer lock
+// ---------------------------------------------------------------------------
+
+function defaultIsProcessAlive(pid: number): boolean | "unknown" {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (exc) {
+    const code = (exc as NodeJS.ErrnoException | null | undefined)?.code;
+    if (code === "EPERM") return true;
+    if (code === "ESRCH") return false;
+    return "unknown";
+  }
+}
+
+function checkWriterLock(
+  sessionsDir: string,
+  isProcessAlive: (pid: number) => boolean | "unknown",
+): DoctorCheck {
+  const id = "writer-lock";
+  const label = "Writer lock";
+  const lockPath = path.join(sessionsDir, SESSION_LOCK_FILE);
+
+  let text: string;
+  try {
+    text = fs.readFileSync(lockPath, "utf-8");
+  } catch (exc) {
+    if (isMissingPath(exc)) {
+      return makeCheck(id, label, "pass", "no writer lock (the store is unlocked)");
+    }
+    return makeCheck(
+      id,
+      label,
+      "warn",
+      `cannot read writer lock at ${lockPath} — check file permissions`,
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return makeCheck(
+      id,
+      label,
+      "warn",
+      `writer lock at ${lockPath} is not valid JSON — inspect or remove it only when no serve/TUI writer is running`,
+    );
+  }
+
+  if (!isRecord(parsed)) {
+    return makeCheck(
+      id,
+      label,
+      "warn",
+      `writer lock at ${lockPath} has an unknown shape — inspect or remove it only when no serve/TUI writer is running`,
+    );
+  }
+
+  const owner = typeof parsed.owner === "string" ? parsed.owner.trim() : "";
+  const pid = typeof parsed.pid === "number" ? parsed.pid : Number.NaN;
+  const created = typeof parsed.created === "string" ? parsed.created : "";
+  if (!owner || !Number.isInteger(pid) || pid <= 0 || !created) {
+    return makeCheck(
+      id,
+      label,
+      "warn",
+      `writer lock at ${lockPath} has an unknown shape — inspect or remove it only when no serve/TUI writer is running`,
+    );
+  }
+
+  let alive: boolean | "unknown";
+  try {
+    alive = isProcessAlive(pid);
+  } catch {
+    alive = "unknown";
+  }
+
+  if (alive === true) {
+    return makeCheck(
+      id,
+      label,
+      "warn",
+      `a live ${owner} writer holds the store (pid ${pid}, created ${created}); writes may refuse`,
+    );
+  }
+  if (alive === false) {
+    return makeCheck(
+      id,
+      label,
+      "warn",
+      `stale writer lock on this host: ${owner} pid ${pid} from ${created} is not running here; if the sessions directory is shared across machines, verify on the owning host before removing; otherwise remove ${lockPath} or let the next serve/TUI replace it`,
+    );
+  }
+  return makeCheck(
+    id,
+    label,
+    "warn",
+    `writer lock: ${owner} pid ${pid} from ${created} — process liveness unknown; verify on the owning host before taking any action on ${lockPath}`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1022,6 +1137,8 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       : path.join(sessionsDir, "settings.json");
     const env: NodeJS.ProcessEnv = isRecord(raw.env) ? (raw.env as NodeJS.ProcessEnv) : process.env;
     const home = asText(raw.home) || homedir();
+    const isProcessAlive =
+      typeof raw.isProcessAlive === "function" ? raw.isProcessAlive : defaultIsProcessAlive;
     const providedRoots = Array.isArray(raw.webRoots) ? raw.webRoots : null;
     const webRoots =
       providedRoots === null
@@ -1033,6 +1150,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     await runCheck("engine", "Node engine", () => checkEngine());
     await runCheck("settings", "Settings file", () => checkSettings(settingsPath));
     await runCheck("sessions-dir", "Sessions directory", () => checkSessionsDir(sessionsDir));
+    await runCheck("writer-lock", "Writer lock", () => checkWriterLock(sessionsDir, isProcessAlive));
     await runCheck("roles", "Role configuration", () => checkRoles(config));
     await runCheck("endpoint", "Provider endpoint", () => checkEndpoint(config, raw));
     await runCheck("web-assets", "Web assets", () => checkWebAssets(webRoots));
