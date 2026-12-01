@@ -137,6 +137,7 @@ import {
   RUNS_SHOW_MAX_LIMIT,
   formatRunListHuman,
   formatRunShowHuman,
+  formatRunShowMarkdown,
   listRuns,
   showRun,
 } from "./runhistory.ts";
@@ -4415,6 +4416,9 @@ const RUNS_OPTIONS = {
   session: { type: "string" as const },
   status: { type: "string" as const },
   limit: { type: "string" as const },
+  format: { type: "string" as const },
+  out: { type: "string" as const },
+  force: { type: "boolean" as const, default: false },
   json: { type: "boolean" as const, default: false },
   ...HELP_OPTIONS,
 } satisfies ParseArgsOptionsConfig;
@@ -4443,8 +4447,23 @@ async function doRuns(
       ? values["sessions-dir"].trim()
       : "sessions";
   const jsonMode = values.json === true;
+  const formatRaw = typeof values.format === "string" ? values.format.trim().toLowerCase() : "";
+  const outRaw = typeof values.out === "string" ? values.out.trim() : "";
+  const force = values.force === true;
   const limitResult = parseLimit(values.limit, io);
   if (!limitResult.ok) return 2;
+  if (formatRaw !== "" && formatRaw !== "text" && formatRaw !== "json" && formatRaw !== "markdown") {
+    return runsUsageError(
+      `unknown format: ${String(values.format)} (use text, json or markdown)`,
+      io,
+    );
+  }
+  if (jsonMode && formatRaw !== "" && formatRaw !== "json") {
+    return runsUsageError(
+      `conflicting format: --json conflicts with --format ${formatRaw}`,
+      io,
+    );
+  }
   const subcommand = positionals[0];
   if (subcommand === undefined) {
     return runsUsageError("no subcommand: runs <list|show> [flags]", io);
@@ -4452,6 +4471,15 @@ async function doRuns(
   if (subcommand === "list") {
     if (positionals.length > 1) {
       return runsUsageError(`unexpected argument: ${positionals.slice(1).join(" ")}`, io);
+    }
+    if (formatRaw !== "" && formatRaw !== "json" && formatRaw !== "text") {
+      return runsUsageError(
+        `unsupported format for runs list: ${formatRaw} (use text or json)`,
+        io,
+      );
+    }
+    if (outRaw) {
+      return runsUsageError("--out is only supported for runs show", io);
     }
     const sessionFilter = typeof values.session === "string" ? values.session.trim() : "";
     const statusFilter = typeof values.status === "string" ? values.status.trim() : "";
@@ -4464,7 +4492,8 @@ async function doRuns(
       status: statusFilter || undefined,
       limit,
     });
-    if (jsonMode) {
+    const listJson = jsonMode || formatRaw === "json";
+    if (listJson) {
       io.log(JSON.stringify({
         runs: result.runs,
         limited: result.limited,
@@ -4489,6 +4518,7 @@ async function doRuns(
     if (positionals.length > 2) {
       return runsUsageError(`unexpected argument: ${positionals.slice(2).join(" ")}`, io);
     }
+    const format = jsonMode || formatRaw === "json" ? "json" : formatRaw === "markdown" ? "markdown" : "text";
     const limit = limitResult.limit === undefined
       ? RUNS_SHOW_DEFAULT_LIMIT
       : Math.min(Math.max(0, limitResult.limit), RUNS_SHOW_MAX_LIMIT);
@@ -4497,17 +4527,59 @@ async function doRuns(
       io.error(`run ${runId} not found`);
       return 1;
     }
-    if (jsonMode) {
-      io.log(JSON.stringify({
+    let body: string;
+    if (format === "json") {
+      body = JSON.stringify({
         run: detail.run,
         events: detail.events,
         limited: detail.limited,
         skipped_files: detail.skipped_files,
-      }));
+      });
+    } else if (format === "markdown") {
+      body = formatRunShowMarkdown(detail);
+    } else {
+      body = formatRunShowHuman(detail);
+    }
+    if (outRaw) {
+      const outPath = path.resolve(outRaw);
+      if (fs.existsSync(outPath) && !force) {
+        io.error(`[error] output file exists: ${outPath} (use --force to overwrite)`);
+        return 1;
+      }
+      const outDir = path.dirname(outPath);
+      const tmpPath = path.join(
+        outDir,
+        `.tmp-runs-show-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      );
+      try {
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.writeFileSync(tmpPath, body.endsWith("\n") ? body : body + "\n", "utf-8");
+        try {
+          fs.renameSync(tmpPath, outPath);
+        } catch (renameExc) {
+          if (force && fs.existsSync(outPath)) {
+            fs.rmSync(outPath, { force: true });
+            fs.renameSync(tmpPath, outPath);
+          } else {
+            throw renameExc;
+          }
+        }
+      } catch (exc) {
+        try {
+          fs.rmSync(tmpPath, { force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+        io.error(
+          `[error] cannot write ${outPath}: ${exc instanceof Error ? exc.message : String(exc)}`,
+        );
+        return 1;
+      }
+      io.log(outPath);
       return 0;
     }
-    io.log(formatRunShowHuman(detail));
-    if (detail.limited) {
+    io.log(body);
+    if (format === "text" && detail.limited) {
       io.error(`[note] scan limited: skipped ${detail.skipped_files} over-cap sidecar file(s); results may be incomplete`);
     }
     return 0;

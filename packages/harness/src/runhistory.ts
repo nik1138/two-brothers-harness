@@ -544,3 +544,79 @@ function summarizeEventExtra(ev: Record<string, unknown>): string {
   }
   return "";
 }
+
+const MARKDOWN_CELL_MAX_CHARS = 120;
+
+function clipMarkdownCell(text: string, maxChars = MARKDOWN_CELL_MAX_CHARS): string {
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  return `${chars.slice(0, maxChars).join("")}...`;
+}
+
+function escapeMarkdownTableCell(text: string): string {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "&#96;")
+    .replace(/\r\n|\r|\n/g, "<br>");
+}
+
+function formatMarkdownTimestamp(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds)) return "-";
+  return new Date(seconds * 1000).toISOString();
+}
+
+function formatMarkdownTokens(tokens: Record<string, unknown> | undefined): string {
+  if (tokens === undefined) return "-";
+  return escapeMarkdownTableCell(clipMarkdownCell(JSON.stringify(tokens)));
+}
+
+export function formatRunShowMarkdown(detail: RunDetail): string {
+  const r = detail.run;
+  const lines: string[] = [];
+  lines.push(`# Run ${escapeMarkdownTableCell(r.run_id)}`);
+  lines.push("");
+  lines.push(`- session: ${escapeMarkdownTableCell(r.session)}`);
+  lines.push("");
+  lines.push("## Summary");
+  lines.push("");
+  lines.push("| status | session | started | ended | duration_s | tool_calls | approvals | tokens |");
+  lines.push("| --- | --- | --- | --- | ---: | ---: | ---: | --- |");
+  const summaryRow = [
+    escapeMarkdownTableCell(r.status),
+    escapeMarkdownTableCell(r.session),
+    formatMarkdownTimestamp(r.started_at),
+    formatMarkdownTimestamp(r.ended_at),
+    r.duration_s !== undefined ? String(r.duration_s) : "-",
+    r.tools !== undefined ? String(r.tools) : "0",
+    r.approvals !== undefined ? String(r.approvals) : "0",
+    formatMarkdownTokens(r.tokens),
+  ];
+  lines.push(`| ${summaryRow.join(" | ")} |`);
+  lines.push("");
+  lines.push("## Timeline");
+  lines.push("");
+  lines.push(`events: ${detail.total_events}${detail.truncated ? ` (showing ${detail.events.length})` : ""}`);
+  if (detail.truncated) {
+    lines.push("");
+    lines.push("truncated: true");
+  }
+  if (detail.limited) {
+    lines.push("");
+    lines.push(`limited: true (skipped_files=${detail.skipped_files})`);
+  }
+  lines.push("");
+  lines.push("| time | type | status/evidence |");
+  lines.push("| --- | --- | --- |");
+  for (const ev of detail.events) {
+    const ts = formatMarkdownTimestamp(asNumber(ev.at));
+    const type = escapeMarkdownTableCell(asString(ev.type) ?? "?");
+    const extra = escapeMarkdownTableCell(clipMarkdownCell(summarizeEventExtra(ev)));
+    lines.push(`| ${ts} | ${type} | ${extra} |`);
+  }
+  if (detail.events.length === 0) {
+    lines.push("| - | - | - |");
+  }
+  lines.push("");
+  return lines.join("\n");
+}
