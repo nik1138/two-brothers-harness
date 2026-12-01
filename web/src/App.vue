@@ -84,7 +84,7 @@ import {
   steerAvailability,
   steerFailureNotice,
   steerTextError,
-  steeringDropNotice as steeringDropNoticeForRun,
+  shellSteeringDropNotice,
 } from './steering'
 import { formatCompactionWarning } from './compactionNotice'
 import {
@@ -919,9 +919,14 @@ const activity = computed(() => {
 const runError = computed(() =>
   selected.value ? (runErrorBySession.value[selected.value] ?? null) : null,
 )
-/** One notice from the newest run record: "so far" while non-terminal, final when terminal. */
+/**
+ * One notice from the newest run record: "so far" while non-terminal, and a
+ * final notice only when no successor run is live or queued behind it.
+ */
 const steeringDropNotice = computed(() =>
-  steeringDropNoticeForRun({
+  shellSteeringDropNotice({
+    live: activeRun.value !== null,
+    queued: queueView.value.current !== null,
     lastRun: selectedLastRun.value,
   }),
 )

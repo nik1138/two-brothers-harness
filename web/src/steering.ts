@@ -182,6 +182,27 @@ export function steeringDropNotice(input: {
 }
 
 /**
+ * The shell's single notice with the correct gate for BOTH cases: a live
+ * (non-terminal) newest record keeps its honest "so far" notice, while a
+ * terminal newest-record notice is suppressed whenever a run is live or a
+ * submission is queued behind it (the aggregate describes a finished run, and
+ * the successor owns the next notice). This makes the suppression independent
+ * of whether the queued successor's own record has been projected yet.
+ */
+export function shellSteeringDropNotice(input: {
+  live?: boolean | null
+  queued?: boolean | null
+  lastRun?: { status?: string; steering_dropped?: unknown } | null
+} | null): string | null {
+  const run = input?.lastRun ?? null
+  if (!run) return null
+  if (!TERMINAL_RUN_STATUSES.includes(String(run.status))) {
+    return steeringDropNotice({ lastRun: run })
+  }
+  return terminalSteeringDropNotice(input)
+}
+
+/**
  * Honest operator-facing outcome for a rejected steer. The backend detail is
  * preferred when present (it names the run's real status or the full queue);
  * the status mapping covers transport and older/edge shapes.

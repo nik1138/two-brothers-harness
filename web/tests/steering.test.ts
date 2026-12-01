@@ -25,6 +25,7 @@ import {
   steerHelp,
   steeredNotice,
   steerTextError,
+  shellSteeringDropNotice,
   steeringDropNotice,
   terminalSteeringDropNotice,
 } from '../src/steering'
@@ -230,4 +231,20 @@ test('terminalSteeringDropNotice keeps its terminal-only gate contract', () => {
     terminalSteeringDropNotice({ lastRun: { status: 'completed', steering_dropped: 2 } }),
     '2 steering messages were dropped and not applied to this run.',
   )
+})
+
+test('shellSteeringDropNotice keeps the live "so far" notice and gates terminal ones behind a successor', () => {
+  const liveDrops = { status: 'running', steering_dropped: 2 }
+  const terminalDrops = { status: 'completed', steering_dropped: 2 }
+  assert.match(
+    shellSteeringDropNotice({ lastRun: liveDrops }) ?? '',
+    /dropped so far/,
+  )
+  assert.equal(shellSteeringDropNotice({ live: true, lastRun: terminalDrops }), null)
+  assert.equal(shellSteeringDropNotice({ queued: true, lastRun: terminalDrops }), null)
+  assert.equal(
+    shellSteeringDropNotice({ lastRun: terminalDrops }),
+    '2 steering messages were dropped and not applied to this run.',
+  )
+  assert.equal(shellSteeringDropNotice({ lastRun: { status: 'queued' } }), null)
 })
