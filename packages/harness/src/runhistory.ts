@@ -495,6 +495,13 @@ export function formatRunListHuman(runs: RunSummary[], nowSec = Math.floor(Date.
   return lines.map(sanitizeHumanText).join("\n");
 }
 
+/** ISO timestamp for finite epoch seconds, or `null` for unknown/out-of-range. */
+function isoFromSeconds(seconds: number | undefined): string | null {
+  if (seconds === undefined || !Number.isFinite(seconds)) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 export function formatRunShowHuman(detail: RunDetail): string {
   const r = detail.run;
   const lines: string[] = [];
@@ -502,8 +509,8 @@ export function formatRunShowHuman(detail: RunDetail): string {
   lines.push(`session: ${r.session}`);
   lines.push(`status: ${r.status}`);
   if (r.mode !== undefined) lines.push(`mode: ${r.mode}`);
-  if (r.started_at !== undefined) lines.push(`started_at: ${new Date(r.started_at * 1000).toISOString()}`);
-  if (r.ended_at !== undefined) lines.push(`ended_at: ${new Date(r.ended_at * 1000).toISOString()}`);
+  if (r.started_at !== undefined) lines.push(`started_at: ${isoFromSeconds(r.started_at) ?? "-"}`);
+  if (r.ended_at !== undefined) lines.push(`ended_at: ${isoFromSeconds(r.ended_at) ?? "-"}`);
   if (r.duration_s !== undefined) lines.push(`duration_s: ${r.duration_s}`);
   if (r.tools !== undefined) lines.push(`tools: ${r.tools}`);
   if (r.approvals !== undefined) lines.push(`approvals: ${r.approvals}`);
@@ -511,7 +518,7 @@ export function formatRunShowHuman(detail: RunDetail): string {
   lines.push(`events: ${detail.total_events}${detail.truncated ? ` (showing ${detail.events.length})` : ""}`);
   for (const ev of detail.events) {
     const at = asNumber(ev.at);
-    const ts = at !== undefined ? new Date(at * 1000).toISOString() : "-";
+    const ts = isoFromSeconds(at) ?? "-";
     const type = asString(ev.type) ?? "?";
     const extra = summarizeEventExtra(ev);
     lines.push(`- [${ts}] ${type}${extra ? ` ${extra}` : ""}`);
@@ -562,8 +569,7 @@ function escapeMarkdownTableCell(text: string): string {
 }
 
 function formatMarkdownTimestamp(seconds: number | undefined): string {
-  if (seconds === undefined || !Number.isFinite(seconds)) return "-";
-  return new Date(seconds * 1000).toISOString();
+  return isoFromSeconds(seconds) ?? "-";
 }
 
 function formatMarkdownTokens(tokens: Record<string, unknown> | undefined): string {

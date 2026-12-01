@@ -429,9 +429,8 @@ export const FLAGS: Record<string, FlagHelp> = {
   },
   format: {
     name: "format",
-    value: "<format>",
-    description:
-      "output format: sessions export (markdown|json|html, default markdown), runs show (text|json|markdown, default text)",
+    value: "<markdown|json|html>",
+    description: "sessions export format (default markdown)",
   },
   output: {
     name: "output",

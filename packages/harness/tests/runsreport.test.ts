@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { main } from "../src/cli.ts";
-import { showRun } from "../src/runhistory.ts";
+import { formatRunShowHuman, formatRunShowMarkdown, showRun } from "../src/runhistory.ts";
 
 function mkdtemp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "tb-runsreport-"));
@@ -265,4 +265,28 @@ test("runsreport: markdown states limited/skipped_files/truncated honestly", asy
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("runsreport: out-of-range finite timestamps degrade to '-' in text and markdown", () => {
+  const detail = {
+    run: {
+      run_id: "r-extreme",
+      session: "s.jsonl",
+      status: "completed",
+      started_at: 1e15,
+      ended_at: 1e15,
+    },
+    events: [{ type: "run_status", status: "completed", run_id: "r-extreme", at: 1e15 }],
+    total_events: 1,
+    truncated: false,
+    limited: false,
+    skipped_files: 0,
+  };
+  const text = formatRunShowHuman(detail);
+  assert.match(text, /started_at: -/);
+  assert.match(text, /ended_at: -/);
+  assert.match(text, /- \[-\] run_status/);
+  const markdown = formatRunShowMarkdown(detail);
+  assert.match(markdown, /\| - \| - \| - \|/);
+  assert.doesNotMatch(markdown, /Invalid time value/);
 });
