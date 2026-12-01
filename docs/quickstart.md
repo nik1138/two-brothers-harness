@@ -851,6 +851,7 @@ the web unit tests, and the web build). The package's own gates are
 ## What's next
 
 - [CLI reference](cli-reference.md) — all commands and flags.
+- [Operations](operations.md) — routine checks, diagnostics bundles, and session hygiene.
 - [Troubleshooting](troubleshooting.md) — fixes for common provider, session, web and TUI failures.
 - [Attribution](attribution.md) — the MIT references behind the project.
 - [Protocol](../PROTOCOL.md) — how the message exchange is structured.
