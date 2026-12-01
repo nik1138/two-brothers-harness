@@ -12,7 +12,12 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
 import { resolveConfig, type Config } from "../src/config.ts";
-import { createServer, type ServerHandle, type ServerOptions } from "../src/server.ts";
+import {
+  createServer,
+  SERVE_LOG_ROTATE_BYTES,
+  type ServerHandle,
+  type ServerOptions,
+} from "../src/server.ts";
 import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
 
 function tmpdir(prefix: string): { root: string; cleanup: () => void } {
@@ -437,6 +442,102 @@ test("serve log records writeHead-with-headers responses and accurate byte lengt
   } finally {
     try { await srv.close(); } catch { /* already closed */ }
     srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log rotates at or over threshold and starts a fresh file", async () => {
+  const tmp = tmpdir("tb-log-rotate-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const oldLine = JSON.stringify({ ts: "2000-01-01T00:00:00.000Z", event: "old" }) + "\n";
+  fs.writeFileSync(logFile, oldLine, "utf-8");
+  assert.equal(SERVE_LOG_ROTATE_BYTES, 10 * 1024 * 1024);
+  const srv = await startServer({ logFile, logRotateBytes: Buffer.byteLength(oldLine, "utf8") });
+  try {
+    await srv.close();
+    assert.ok(fs.existsSync(`${logFile}.1`), "rotated .1 file should exist");
+    assert.equal(fs.readFileSync(`${logFile}.1`, "utf-8"), oldLine);
+    const lines = readLogLines(logFile);
+    assert.ok(lines.some((l) => l.event === "server_start"), "fresh log should contain server_start");
+    assert.ok(!lines.some((l) => l.event === "old"), "fresh log should not contain rotated content");
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log rotation replaces an existing .1 file", async () => {
+  const tmp = tmpdir("tb-log-rotate-replace-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const oldLine = JSON.stringify({ ts: "2000-01-01T00:00:00.000Z", event: "old" }) + "\n";
+  fs.writeFileSync(logFile, oldLine, "utf-8");
+  fs.writeFileSync(`${logFile}.1`, "stale-backup\n", "utf-8");
+  const srv = await startServer({ logFile, logRotateBytes: Buffer.byteLength(oldLine, "utf8") });
+  try {
+    await srv.close();
+    assert.equal(fs.readFileSync(`${logFile}.1`, "utf-8"), oldLine);
+    const lines = readLogLines(logFile);
+    assert.ok(lines.some((l) => l.event === "server_start"));
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log below threshold is left untouched", async () => {
+  const tmp = tmpdir("tb-log-rotate-below-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const oldLine = JSON.stringify({ ts: "2000-01-01T00:00:00.000Z", event: "old" }) + "\n";
+  fs.writeFileSync(logFile, oldLine, "utf-8");
+  const srv = await startServer({ logFile, logRotateBytes: Buffer.byteLength(oldLine, "utf8") + 1 });
+  try {
+    await srv.close();
+    assert.ok(!fs.existsSync(`${logFile}.1`), "below-threshold log should not rotate");
+    const lines = readLogLines(logFile);
+    assert.ok(lines.some((l) => l.event === "old"), "old content should remain");
+    assert.ok(lines.some((l) => l.event === "server_start"), "new content should append");
+  } finally {
+    try { await srv.close(); } catch { /* already closed */ }
+    srv.cleanup();
+    tmp.cleanup();
+  }
+});
+
+test("serve log rotation failure warns once and keeps serving original file", async () => {
+  const tmp = tmpdir("tb-log-rotate-fail-");
+  const logFile = path.join(tmp.root, "serve.jsonl");
+  const oldLine = JSON.stringify({ ts: "2000-01-01T00:00:00.000Z", event: "old" }) + "\n";
+  fs.writeFileSync(logFile, oldLine, "utf-8");
+  // Make .1 unremovable: directory containing an open file handle (Windows-safe).
+  const rotatedPath = `${logFile}.1`;
+  fs.mkdirSync(rotatedPath, { recursive: true });
+  const lockedPath = path.join(rotatedPath, "locked");
+  fs.writeFileSync(lockedPath, "locked", "utf-8");
+  const lockedFd = fs.openSync(lockedPath, "r");
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  let srv: RunningServer | undefined;
+  try {
+    srv = await startServer({ logFile, logRotateBytes: Buffer.byteLength(oldLine, "utf8") });
+    const res = await api(srv.base, "GET", "/api/health");
+    assert.equal(res.status, 200, "server should keep serving after rotation failure");
+    await srv.close();
+    srv = undefined;
+    const rotationWarnings = warnings.filter((w) => w.includes("serve log rotation failed"));
+    assert.equal(rotationWarnings.length, 1, `expected one rotation warning, got: ${warnings.join(" | ")}`);
+    const lines = readLogLines(logFile);
+    assert.ok(lines.some((l) => l.event === "old"), "original content should be preserved");
+    assert.ok(lines.some((l) => l.event === "server_start"), "server should continue appending");
+  } finally {
+    console.warn = originalWarn;
+    try { await srv?.close(); } catch { /* already closed */ }
+    try { fs.closeSync(lockedFd); } catch { /* already closed */ }
+    srv?.cleanup();
     tmp.cleanup();
   }
 });

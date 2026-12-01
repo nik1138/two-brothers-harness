@@ -410,7 +410,8 @@ export const FLAGS: Record<string, FlagHelp> = {
     value: "<path>",
     description:
       "serve: append one bounded JSON object per line (structured serve log) " +
-      "to <path>; default off, no behavior change without it",
+      "to <path>; default off, no behavior change without it. Rotates to <path>.1 " +
+      "at startup when at or above 10 MiB (fail-soft on rotation failure)",
   },
   limit: {
     name: "limit",
@@ -963,7 +964,8 @@ defineCommand({
       "are only ever deleted by an explicit retention setting or `spill gc`",
     "log-file":
       "append one bounded JSON object per line for operator diagnosis (server_start, " +
-      "request, run, server_stop, log_error); default off, no behavior change without it",
+      "request, run, server_stop, log_error); default off, no behavior change without it. " +
+      "At startup, a log at or above 10 MiB is rotated to <path>.1 (fail-soft on rotation failure)",
   },
   examples: [
     "two-brothers serve",
