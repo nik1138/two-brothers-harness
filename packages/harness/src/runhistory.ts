@@ -495,6 +495,13 @@ export function formatRunListHuman(runs: RunSummary[], nowSec = Math.floor(Date.
   return lines.map(sanitizeHumanText).join("\n");
 }
 
+/** ISO timestamp for finite epoch seconds, or `null` for unknown/out-of-range. */
+function isoFromSeconds(seconds: number | undefined): string | null {
+  if (seconds === undefined || !Number.isFinite(seconds)) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
 export function formatRunShowHuman(detail: RunDetail): string {
   const r = detail.run;
   const lines: string[] = [];
@@ -502,8 +509,8 @@ export function formatRunShowHuman(detail: RunDetail): string {
   lines.push(`session: ${r.session}`);
   lines.push(`status: ${r.status}`);
   if (r.mode !== undefined) lines.push(`mode: ${r.mode}`);
-  if (r.started_at !== undefined) lines.push(`started_at: ${new Date(r.started_at * 1000).toISOString()}`);
-  if (r.ended_at !== undefined) lines.push(`ended_at: ${new Date(r.ended_at * 1000).toISOString()}`);
+  if (r.started_at !== undefined) lines.push(`started_at: ${isoFromSeconds(r.started_at) ?? "-"}`);
+  if (r.ended_at !== undefined) lines.push(`ended_at: ${isoFromSeconds(r.ended_at) ?? "-"}`);
   if (r.duration_s !== undefined) lines.push(`duration_s: ${r.duration_s}`);
   if (r.tools !== undefined) lines.push(`tools: ${r.tools}`);
   if (r.approvals !== undefined) lines.push(`approvals: ${r.approvals}`);
@@ -511,7 +518,7 @@ export function formatRunShowHuman(detail: RunDetail): string {
   lines.push(`events: ${detail.total_events}${detail.truncated ? ` (showing ${detail.events.length})` : ""}`);
   for (const ev of detail.events) {
     const at = asNumber(ev.at);
-    const ts = at !== undefined ? new Date(at * 1000).toISOString() : "-";
+    const ts = isoFromSeconds(at) ?? "-";
     const type = asString(ev.type) ?? "?";
     const extra = summarizeEventExtra(ev);
     lines.push(`- [${ts}] ${type}${extra ? ` ${extra}` : ""}`);
@@ -543,4 +550,79 @@ function summarizeEventExtra(ev: Record<string, unknown>): string {
     return seq !== undefined ? `seq=${seq}` : "";
   }
   return "";
+}
+
+const MARKDOWN_CELL_MAX_CHARS = 120;
+
+function clipMarkdownCell(text: string, maxChars = MARKDOWN_CELL_MAX_CHARS): string {
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  return `${chars.slice(0, maxChars).join("")}...`;
+}
+
+function escapeMarkdownTableCell(text: string): string {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "&#96;")
+    .replace(/\r\n|\r|\n/g, "<br>");
+}
+
+function formatMarkdownTimestamp(seconds: number | undefined): string {
+  return isoFromSeconds(seconds) ?? "-";
+}
+
+function formatMarkdownTokens(tokens: Record<string, unknown> | undefined): string {
+  if (tokens === undefined) return "-";
+  return escapeMarkdownTableCell(clipMarkdownCell(JSON.stringify(tokens)));
+}
+
+export function formatRunShowMarkdown(detail: RunDetail): string {
+  const r = detail.run;
+  const lines: string[] = [];
+  lines.push(`# Run ${escapeMarkdownTableCell(r.run_id)}`);
+  lines.push("");
+  lines.push(`- session: ${escapeMarkdownTableCell(r.session)}`);
+  lines.push("");
+  lines.push("## Summary");
+  lines.push("");
+  lines.push("| status | session | started | ended | duration_s | tool_calls | approvals | tokens |");
+  lines.push("| --- | --- | --- | --- | ---: | ---: | ---: | --- |");
+  const summaryRow = [
+    escapeMarkdownTableCell(r.status),
+    escapeMarkdownTableCell(r.session),
+    formatMarkdownTimestamp(r.started_at),
+    formatMarkdownTimestamp(r.ended_at),
+    r.duration_s !== undefined ? String(r.duration_s) : "-",
+    r.tools !== undefined ? String(r.tools) : "0",
+    r.approvals !== undefined ? String(r.approvals) : "0",
+    formatMarkdownTokens(r.tokens),
+  ];
+  lines.push(`| ${summaryRow.join(" | ")} |`);
+  lines.push("");
+  lines.push("## Timeline");
+  lines.push("");
+  lines.push(`events: ${detail.total_events}${detail.truncated ? ` (showing ${detail.events.length})` : ""}`);
+  if (detail.truncated) {
+    lines.push("");
+    lines.push("truncated: true");
+  }
+  if (detail.limited) {
+    lines.push("");
+    lines.push(`limited: true (skipped_files=${detail.skipped_files})`);
+  }
+  lines.push("");
+  lines.push("| time | type | status/evidence |");
+  lines.push("| --- | --- | --- |");
+  for (const ev of detail.events) {
+    const ts = formatMarkdownTimestamp(asNumber(ev.at));
+    const type = escapeMarkdownTableCell(asString(ev.type) ?? "?");
+    const extra = escapeMarkdownTableCell(clipMarkdownCell(summarizeEventExtra(ev)));
+    lines.push(`| ${ts} | ${type} | ${extra} |`);
+  }
+  if (detail.events.length === 0) {
+    lines.push("| - | - | - |");
+  }
+  lines.push("");
+  return lines.join("\n");
 }

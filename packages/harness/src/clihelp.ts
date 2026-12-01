@@ -275,7 +275,7 @@ export const FLAGS: Record<string, FlagHelp> = {
     name: "force",
     description:
       "bypass the sessions-store single-writer lock (migrate, backup, restore; spill gc; unsafe while serve/TUI is running); " +
-      "for `support`, overwrite an existing --out target",
+      "for `support`, overwrite an existing --out target; for `runs show`, overwrite an existing --out report file",
   },
   compress: {
     name: "compress",
@@ -441,7 +441,8 @@ export const FLAGS: Record<string, FlagHelp> = {
   out: {
     name: "out",
     value: "<path>",
-    description: "output path: destination directory for `sessions backup`, file path for `support`",
+    description:
+      "output path: destination directory for `sessions backup`, file path for `support`, report file for `runs show`",
   },
   from: {
     name: "from",
@@ -1130,7 +1131,7 @@ defineCommand({
   commandLine: "two-brothers runs <list|show> [flags]",
   usage: [
     "runs list [--sessions-dir <dir>] [--session <name>] [--status <status>] [--limit <n>] [--json]",
-    "runs show <run_id> [--sessions-dir <dir>] [--limit <n>] [--json]",
+    "runs show <run_id> [--sessions-dir <dir>] [--format text|json|markdown] [--out <path>] [--force] [--limit <n>] [--json]",
   ],
   description:
     "Read-only run history over session runtime sidecars " +
@@ -1140,21 +1141,29 @@ defineCommand({
     "`runs list` groups events by run id (newest first, default limit 50, capped " +
     "at 500) and prints a human table or JSON {runs, limited, ...}; a " +
     "missing store prints an honest empty list and exits 0. `runs show <run_id>` " +
-    "prints one run's bounded event timeline (default 200 events, capped at 500); " +
-    "an unknown id exits 1 with `run <id> not found`. Scanning is bounded by per-file " +
-    "and total byte caps; skipped over-cap files are reported as `limited` with a count. " +
-    "Neither subcommand acquires the store writer lock and both work while a live server owns the store.",
-  flags: ["sessions-dir", "session", "status", "limit", "json", "help"],
+    "prints one run's bounded event timeline (default 200 events, capped at 500) as " +
+    "text (default, byte-stable), JSON, or a self-contained Markdown report; " +
+    "`--json` is an alias for `--format json`. `--out <path>` writes the rendered " +
+    "report atomically (temp + rename), refuses an existing target unless `--force`, " +
+    "and prints the path; without `--out` the report goes to stdout. An unknown id " +
+    "exits 1 with `run <id> not found`. Scanning is bounded by per-file and total byte " +
+    "caps; skipped over-cap files are reported as `limited` with a count. Neither " +
+    "subcommand acquires the store writer lock and both work while a live server owns the store.",
+  flags: ["sessions-dir", "session", "status", "limit", "format", "out", "force", "json", "help"],
   flagNotes: {
-    json: "print JSON instead of human text: list emits {runs, limited, skipped_files, scanned_bytes, max_file_bytes, max_total_bytes}; show emits {run, events, limited, skipped_files}",
+    json: "print JSON instead of human text: list emits {runs, limited, skipped_files, scanned_bytes, max_file_bytes, max_total_bytes}; show emits {run, events, limited, skipped_files}; alias for --format json",
     limit: "list: cap the rows (default 50, max 500); show: cap the timeline events (default 200, max 500)",
     session: "list: only runs from this session name (with or without .jsonl)",
     status: "list: only runs whose derived status matches this value",
+    format: "show: output format (text, json or markdown; default text); --json is an alias for --format json",
+    out: "show: write the rendered report to this path atomically (temp + rename) and print the path",
+    force: "show: overwrite an existing --out target",
   },
   examples: [
     "two-brothers runs list --sessions-dir sessions",
     "two-brothers runs list --session my-session --status completed --json",
     "two-brothers runs show run-abc123 --sessions-dir sessions",
+    "two-brothers runs show run-abc123 --format markdown --out run-report.md",
     "two-brothers runs show run-abc123 --json --limit 50",
   ],
 });
