@@ -161,6 +161,7 @@ import {
   saveLastSeen,
   shouldApplyTerminalProjections,
 } from './sessionStatus'
+import { rollbackPinnedSession } from './sessionSort'
 import type {
   CompletedRunInfo,
   LastRunInfo,
@@ -3120,18 +3121,22 @@ function onStopShortcut(e: KeyboardEvent): void {
 
 /** Pin/unpin a session optimistically; roll back and report one bounded error on failure. */
 async function onSessionPinned(name: string, pinned: boolean): Promise<void> {
-  const previous = sessions.value
-  const had = previous.some((session) => session.name === name)
-  if (!had) return
-  sessions.value = previous.map((session) =>
+  const before = sessions.value.find((session) => session.name === name)?.pinned === true
+  if (!sessions.value.some((session) => session.name === name)) return
+  sessions.value = sessions.value.map((session) =>
     session.name === name ? { ...session, pinned } : session,
   )
   try {
     await setSessionPinned(name, pinned)
   } catch (e) {
-    sessions.value = sessions.value.map((session) =>
-      session.name === name ? { ...session, pinned: !pinned } : session,
-    )
+    // Reconcile against the server (the authoritative list); only when that
+    // refresh itself fails fall back to the captured prior value, and only
+    // while this optimistic write is still the row's current state.
+    try {
+      await refreshSessions()
+    } catch {
+      sessions.value = rollbackPinnedSession(sessions.value, name, pinned, before)
+    }
     const detail = e instanceof ApiError ? e.message : 'request failed'
     showNotice(`Could not ${pinned ? 'pin' : 'unpin'} session: ${detail}`)
   }

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { filterSessions } from '../src/sessionFilter.ts'
-import { sortSessionsPinnedFirst } from '../src/sessionSort.ts'
+import { rollbackPinnedSession, sortSessionsPinnedFirst } from '../src/sessionSort.ts'
 import type { SessionInfo, Workspace } from '../src/types.ts'
 
 function session(overrides: Partial<SessionInfo> & Pick<SessionInfo, 'name'>): SessionInfo {
@@ -96,4 +96,31 @@ test('filter interplay: filter preserves matches and pinned-first sort applies w
     '20260101-a.jsonl',
     '20260103-c.jsonl',
   ])
+})
+
+test('rollbackPinnedSession restores only an unchanged optimistic write', () => {
+  const rows = [
+    session({ name: 'a.jsonl', pinned: true }),
+    session({ name: 'b.jsonl', pinned: false }),
+  ]
+  const restored = rollbackPinnedSession(rows, 'a.jsonl', true, false)
+  assert.equal(restored[0].pinned, false)
+  assert.equal(restored[1].pinned, false)
+
+  // A newer toggle (the row no longer carries our optimistic value) wins.
+  const newer = [session({ name: 'a.jsonl', pinned: false })]
+  assert.equal(rollbackPinnedSession(newer, 'a.jsonl', true, false)[0].pinned, false)
+
+  // A refreshed list that already dropped the row stays as-is.
+  assert.deepEqual(rollbackPinnedSession([], 'a.jsonl', true, false), [])
+})
+
+test('rollbackPinnedSession leaves unrelated rows untouched', () => {
+  const rows = [
+    session({ name: 'a.jsonl', pinned: true }),
+    session({ name: 'b.jsonl', pinned: true }),
+  ]
+  const out = rollbackPinnedSession(rows, 'z.jsonl', true, false)
+  assert.equal(out[0], rows[0])
+  assert.equal(out[1], rows[1])
 })
