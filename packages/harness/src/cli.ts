@@ -4402,17 +4402,27 @@ async function doRuns(
     const limit = limitResult.limit === undefined
       ? RUNS_LIST_DEFAULT_LIMIT
       : Math.min(Math.max(0, limitResult.limit), RUNS_LIST_MAX_LIMIT);
-    const runs = listRuns({
+    const result = await listRuns({
       sessionsDir,
       session: sessionFilter || undefined,
       status: statusFilter || undefined,
       limit,
     });
     if (jsonMode) {
-      io.log(JSON.stringify(runs));
+      io.log(JSON.stringify({
+        runs: result.runs,
+        limited: result.limited,
+        skipped_files: result.skipped_files,
+        scanned_bytes: result.scanned_bytes,
+        max_file_bytes: result.max_file_bytes,
+        max_total_bytes: result.max_total_bytes,
+      }));
       return 0;
     }
-    io.log(formatRunListHuman(runs));
+    io.log(formatRunListHuman(result.runs));
+    if (result.limited) {
+      io.error(`[note] scan limited: skipped ${result.skipped_files} over-cap sidecar file(s); results may be incomplete`);
+    }
     return 0;
   }
   if (subcommand === "show") {
@@ -4426,16 +4436,24 @@ async function doRuns(
     const limit = limitResult.limit === undefined
       ? RUNS_SHOW_DEFAULT_LIMIT
       : Math.min(Math.max(0, limitResult.limit), RUNS_SHOW_MAX_LIMIT);
-    const detail = showRun({ sessionsDir, runId, limit });
+    const detail = await showRun({ sessionsDir, runId, limit });
     if (detail === null) {
       io.error(`run ${runId} not found`);
       return 1;
     }
     if (jsonMode) {
-      io.log(JSON.stringify({ run: detail.run, events: detail.events }));
+      io.log(JSON.stringify({
+        run: detail.run,
+        events: detail.events,
+        limited: detail.limited,
+        skipped_files: detail.skipped_files,
+      }));
       return 0;
     }
     io.log(formatRunShowHuman(detail));
+    if (detail.limited) {
+      io.error(`[note] scan limited: skipped ${detail.skipped_files} over-cap sidecar file(s); results may be incomplete`);
+    }
     return 0;
   }
   return runsUsageError(`unknown subcommand: ${subcommand} (runs takes 'list' or 'show')`, io);

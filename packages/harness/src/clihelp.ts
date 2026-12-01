@@ -1109,14 +1109,15 @@ defineCommand({
     "equivalent). After a serve/TUI restart the in-memory RunManager is gone, " +
     "but the sidecars still hold run_status, tool, approval and result events. " +
     "`runs list` groups events by run id (newest first, default limit 50, capped " +
-    "at 500) and prints a human table or a JSON array with stable keys; a " +
+    "at 500) and prints a human table or JSON {runs, limited, ...}; a " +
     "missing store prints an honest empty list and exits 0. `runs show <run_id>` " +
     "prints one run's bounded event timeline (default 200 events, capped at 500); " +
-    "an unknown id exits 1 with `run <id> not found`. Neither subcommand " +
-    "acquires the store writer lock and both work while a live server owns the store.",
+    "an unknown id exits 1 with `run <id> not found`. Scanning is bounded by per-file " +
+    "and total byte caps; skipped over-cap files are reported as `limited` with a count. " +
+    "Neither subcommand acquires the store writer lock and both work while a live server owns the store.",
   flags: ["sessions-dir", "session", "status", "limit", "json", "help"],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, or a show object {run, events}",
+    json: "print JSON instead of human text: list emits {runs, limited, skipped_files, scanned_bytes, max_file_bytes, max_total_bytes}; show emits {run, events, limited, skipped_files}",
     limit: "list: cap the rows (default 50, max 500); show: cap the timeline events (default 200, max 500)",
     session: "list: only runs from this session name (with or without .jsonl)",
     status: "list: only runs whose derived status matches this value",

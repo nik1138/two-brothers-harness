@@ -5,7 +5,12 @@ import path from "node:path";
 import test from "node:test";
 
 import { main } from "../src/cli.ts";
-import { listRuns, showRun } from "../src/runhistory.ts";
+import {
+  RUNS_MAX_FILE_BYTES,
+  RUNS_MAX_TOTAL_BYTES,
+  listRuns,
+  showRun,
+} from "../src/runhistory.ts";
 
 function mkdtemp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "tb-runs-"));
@@ -72,10 +77,12 @@ test("runhistory: flat layout list/show, newest first, derived fields", async ()
       { type: "run_end", status: "failed", run_id: "run-2", at: 210 },
     ]);
 
-    const runs = listRuns({ sessionsDir: root });
+    const result = await listRuns({ sessionsDir: root });
+    assert.equal(result.limited, false);
+    const { runs } = result;
     assert.equal(runs.length, 2);
     assert.equal(runs[0].run_id, "run-2"); // newest first
-    assert.equal(runs[0].session, "beta.events.jsonl".replace(/\.events\.jsonl$/, "") ? "beta" : "beta");
+    assert.equal(runs[0].session, "beta");
     assert.equal(runs[0].status, "failed");
     assert.equal(runs[1].run_id, "run-1");
     assert.equal(runs[1].session, "alpha");
@@ -85,12 +92,13 @@ test("runhistory: flat layout list/show, newest first, derived fields", async ()
     assert.deepEqual(runs[1].tokens, { input_tokens: 10, output_tokens: 5 });
     assert.equal(runs[1].duration_s, 20);
 
-    const detail = showRun({ sessionsDir: root, runId: "run-1" });
+    const detail = await showRun({ sessionsDir: root, runId: "run-1" });
     assert.ok(detail);
     assert.equal(detail.run.run_id, "run-1");
     assert.equal(detail.total_events, 6);
     assert.equal(detail.events.length, 6);
     assert.equal(detail.truncated, false);
+    assert.equal(detail.limited, false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -99,7 +107,6 @@ test("runhistory: flat layout list/show, newest first, derived fields", async ()
 test("runhistory: dirs layout sidecar is read", async () => {
   const root = mkdtemp();
   try {
-    // directory layout: <root>/<project>/<stem>/events.jsonl
     const sessionDir = path.join(root, "proj-abc123", "mysession");
     writeJsonl(path.join(sessionDir, "events.jsonl"), [
       { type: "run_status", status: "started", run_id: "run-d1", at: 50 },
@@ -107,10 +114,9 @@ test("runhistory: dirs layout sidecar is read", async () => {
       { type: "run_status", status: "completed", run_id: "run-d1", at: 60 },
       { type: "run_end", status: "completed", run_id: "run-d1", at: 60, usage: { total_tokens: 7 } },
     ]);
-    // presence of session.jsonl makes it a normal dir session; not required by listEventSessions
     writeJsonl(path.join(sessionDir, "session.jsonl"), [{ seq: 1, from: "user", to: "senior", kind: "task", payload: {} }]);
 
-    const runs = listRuns({ sessionsDir: root });
+    const { runs } = await listRuns({ sessionsDir: root });
     assert.equal(runs.length, 1);
     assert.equal(runs[0].run_id, "run-d1");
     assert.equal(runs[0].session, "mysession.jsonl");
@@ -130,13 +136,12 @@ test("runhistory: torn trailing line and malformed interior line are tolerated",
     const good2 = JSON.stringify({ type: "run_status", status: "completed", run_id: "run-t", at: 2 });
     const good3 = JSON.stringify({ type: "run_end", status: "completed", run_id: "run-t", at: 2 });
     writeRaw(file, good1 + "\n{not-json\n" + good2 + "\n" + good3 + "\n{\"torn\":");
-    const runs = listRuns({ sessionsDir: root });
+    const { runs } = await listRuns({ sessionsDir: root });
     assert.equal(runs.length, 1);
     assert.equal(runs[0].run_id, "run-t");
     assert.equal(runs[0].status, "completed");
-    const detail = showRun({ sessionsDir: root, runId: "run-t" });
+    const detail = await showRun({ sessionsDir: root, runId: "run-t" });
     assert.ok(detail);
-    // malformed interior skipped, torn tail ignored => 3 good events
     assert.equal(detail.total_events, 3);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -157,17 +162,17 @@ test("runhistory: filters and limits", async () => {
       { type: "run_end", status: "completed", run_id: "r3", at: 30 },
     ]);
 
-    const bySession = listRuns({ sessionsDir: root, session: "s1" });
+    const bySession = (await listRuns({ sessionsDir: root, session: "s1" })).runs;
     assert.deepEqual(bySession.map((r) => r.run_id).sort(), ["r1", "r2"]);
 
-    const byStatus = listRuns({ sessionsDir: root, status: "completed" });
-    assert.deepEqual(byStatus.map((r) => r.run_id), ["r3", "r1"]); // newest first
+    const byStatus = (await listRuns({ sessionsDir: root, status: "completed" })).runs;
+    assert.deepEqual(byStatus.map((r) => r.run_id), ["r3", "r1"]);
 
-    const limited = listRuns({ sessionsDir: root, limit: 1 });
+    const limited = (await listRuns({ sessionsDir: root, limit: 1 })).runs;
     assert.equal(limited.length, 1);
     assert.equal(limited[0].run_id, "r3");
 
-    const detail = showRun({ sessionsDir: root, runId: "r1", limit: 1 });
+    const detail = await showRun({ sessionsDir: root, runId: "r1", limit: 1 });
     assert.ok(detail);
     assert.equal(detail.total_events, 2);
     assert.equal(detail.events.length, 1);
@@ -184,7 +189,7 @@ test("runhistory: unknown id returns null / CLI exits 1", async () => {
       { type: "run_status", status: "completed", run_id: "r1", at: 10 },
       { type: "run_end", status: "completed", run_id: "r1", at: 10 },
     ]);
-    assert.equal(showRun({ sessionsDir: root, runId: "missing" }), null);
+    assert.equal(await showRun({ sessionsDir: root, runId: "missing" }), null);
 
     const { io, stdout, stderr } = captureIO();
     const code = await main(["runs", "show", "missing", "--sessions-dir", root], io);
@@ -200,8 +205,9 @@ test("runhistory: missing store is honest empty list exit 0", async () => {
   const root = path.join(os.tmpdir(), "tb-runs-missing-" + Date.now() + "-" + Math.random().toString(16).slice(2));
   try {
     assert.equal(fs.existsSync(root), false);
-    const runs = listRuns({ sessionsDir: root });
-    assert.deepEqual(runs, []);
+    const result = await listRuns({ sessionsDir: root });
+    assert.deepEqual(result.runs, []);
+    assert.equal(result.limited, false);
     const { io, stdout, stderr } = captureIO();
     const code = await main(["runs", "list", "--sessions-dir", root], io);
     assert.equal(code, 0);
@@ -224,16 +230,20 @@ test("runhistory: JSON shape is stable and pure", async () => {
     const { io: io1, stdout: out1 } = captureIO();
     const code1 = await main(["runs", "list", "--sessions-dir", root, "--json"], io1);
     assert.equal(code1, 0);
-    const list = JSON.parse(out1.join("\n"));
-    assert.ok(Array.isArray(list));
-    assert.equal(list.length, 1);
-    assert.equal(list[0].run_id, "r1");
-    assert.equal(list[0].session, "s1");
-    assert.equal(list[0].status, "completed");
-    assert.equal(list[0].tools, 1);
-    assert.deepEqual(list[0].tokens, { input_tokens: 1 });
-    // no invented fields
-    assert.equal(list[0].mode, undefined);
+    const listPayload = JSON.parse(out1.join("\n"));
+    assert.ok(Array.isArray(listPayload.runs));
+    assert.equal(listPayload.limited, false);
+    assert.equal(listPayload.skipped_files, 0);
+    assert.equal(typeof listPayload.scanned_bytes, "number");
+    assert.equal(listPayload.max_file_bytes, RUNS_MAX_FILE_BYTES);
+    assert.equal(listPayload.max_total_bytes, RUNS_MAX_TOTAL_BYTES);
+    assert.equal(listPayload.runs.length, 1);
+    assert.equal(listPayload.runs[0].run_id, "r1");
+    assert.equal(listPayload.runs[0].session, "s1");
+    assert.equal(listPayload.runs[0].status, "completed");
+    assert.equal(listPayload.runs[0].tools, 1);
+    assert.deepEqual(listPayload.runs[0].tokens, { input_tokens: 1 });
+    assert.equal(listPayload.runs[0].mode, undefined);
 
     const { io: io2, stdout: out2 } = captureIO();
     const code2 = await main(["runs", "show", "r1", "--sessions-dir", root, "--json"], io2);
@@ -243,7 +253,8 @@ test("runhistory: JSON shape is stable and pure", async () => {
     assert.ok(Array.isArray(detail.events));
     assert.equal(detail.run.run_id, "r1");
     assert.equal(detail.events.length, 3);
-    // JSON mode pure - events are raw objects
+    assert.equal(detail.limited, false);
+    assert.equal(detail.skipped_files, 0);
     assert.equal(detail.events[0].type, "run_status");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -275,10 +286,112 @@ test("runhistory: started with no terminal is running", async () => {
       { type: "run_status", status: "started", run_id: "r-live", at: 10 },
       { type: "tool_started", tool: "shell", run_id: "r-live", at: 11 },
     ]);
-    const runs = listRuns({ sessionsDir: root });
+    const { runs } = await listRuns({ sessionsDir: root });
     assert.equal(runs.length, 1);
     assert.equal(runs[0].status, "running");
     assert.equal(runs[0].ended_at, undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runhistory: over-cap sidecar is skipped with limited flag and human note", async () => {
+  const root = mkdtemp();
+  const scanDefaults = (await import("../src/runhistory.ts")).runHistoryScanDefaults;
+  const prev = { ...scanDefaults };
+  try {
+    const small = path.join(root, "runtime", "small.events.jsonl");
+    writeJsonl(small, [
+      { type: "run_status", status: "completed", run_id: "r-small", at: 10 },
+      { type: "run_end", status: "completed", run_id: "r-small", at: 10 },
+    ]);
+    const big = path.join(root, "runtime", "big.events.jsonl");
+    writeJsonl(big, [
+      { type: "run_status", status: "completed", run_id: "r-big", at: 20, pad: "x".repeat(512) },
+      { type: "run_end", status: "completed", run_id: "r-big", at: 20 },
+    ]);
+    const smallSize = fs.statSync(small).size;
+    const bigSize = fs.statSync(big).size;
+    const maxFileBytes = smallSize + 1;
+    assert.ok(bigSize > maxFileBytes);
+
+    const result = await listRuns({ sessionsDir: root, maxFileBytes, maxTotalBytes: 1024 * 1024 });
+    assert.equal(result.limited, true);
+    assert.equal(result.skipped_files, 1);
+    assert.deepEqual(result.runs.map((r) => r.run_id), ["r-small"]);
+
+    // CLI human note with injectable defaults.
+    scanDefaults.maxFileBytes = maxFileBytes;
+    scanDefaults.maxTotalBytes = 1024 * 1024;
+    const { io, stdout, stderr } = captureIO();
+    const code = await main(["runs", "list", "--sessions-dir", root], io);
+    assert.equal(code, 0);
+    assert.ok(stdout.some((l) => l.includes("r-small")));
+    assert.ok(stderr.some((l) => l.includes("scan limited") && l.includes("skipped 1")));
+
+    const { io: ioJson, stdout: jsonOut, stderr: jsonErr } = captureIO();
+    const codeJson = await main(["runs", "list", "--sessions-dir", root, "--json"], ioJson);
+    assert.equal(codeJson, 0);
+    const payload = JSON.parse(jsonOut.join("\n"));
+    assert.equal(payload.limited, true);
+    assert.equal(payload.skipped_files, 1);
+    assert.deepEqual(payload.runs.map((r: { run_id: string }) => r.run_id), ["r-small"]);
+    assert.equal(jsonErr.length, 0);
+  } finally {
+    Object.assign(scanDefaults, prev);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runhistory: limit 1 returns newest run with large-but-valid files under cap", async () => {
+  const root = mkdtemp();
+  try {
+    const mkEvents = (runId: string, at: number, pad: number) => {
+      const events: unknown[] = [{ type: "run_status", status: "started", run_id: runId, at }];
+      for (let i = 0; i < pad; i += 1) {
+        events.push({ type: "tool_started", tool: "read_file", run_id: runId, at: at + i + 1, detail: "x".repeat(200) });
+      }
+      events.push({ type: "run_status", status: "completed", run_id: runId, at: at + pad + 2 });
+      events.push({ type: "run_end", status: "completed", run_id: runId, at: at + pad + 2 });
+      return events;
+    };
+    writeJsonl(path.join(root, "runtime", "old.events.jsonl"), mkEvents("r-old", 100, 300));
+    writeJsonl(path.join(root, "runtime", "new.events.jsonl"), mkEvents("r-new", 1000, 300));
+    const result = await listRuns({ sessionsDir: root, limit: 1 });
+    assert.equal(result.limited, false);
+    assert.equal(result.runs.length, 1);
+    assert.equal(result.runs[0].run_id, "r-new");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runhistory: show early-stop does not lose target run events", async () => {
+  const root = mkdtemp();
+  try {
+    // Newest-mtime-first: make target file newer, add another newer irrelevant file.
+    const targetFile = path.join(root, "runtime", "target.events.jsonl");
+    writeJsonl(targetFile, [
+      { type: "run_status", status: "started", run_id: "r-target", at: 10 },
+      { type: "tool_started", tool: "shell", run_id: "r-target", at: 11 },
+      { type: "run_status", status: "completed", run_id: "r-target", at: 12 },
+      { type: "run_end", status: "completed", run_id: "r-target", at: 12 },
+    ]);
+    const otherFile = path.join(root, "runtime", "other.events.jsonl");
+    writeJsonl(otherFile, [
+      { type: "run_status", status: "completed", run_id: "r-other", at: 5 },
+      { type: "run_end", status: "completed", run_id: "r-other", at: 5 },
+    ]);
+    // Ensure target is newest mtime so it is scanned first; show should stop after finding it.
+    const now = Date.now();
+    fs.utimesSync(otherFile, now / 1000, now / 1000);
+    fs.utimesSync(targetFile, (now + 5000) / 1000, (now + 5000) / 1000);
+
+    const detail = await showRun({ sessionsDir: root, runId: "r-target" });
+    assert.ok(detail);
+    assert.equal(detail.run.run_id, "r-target");
+    assert.equal(detail.total_events, 4);
+    assert.equal(detail.events[3].type, "run_end");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

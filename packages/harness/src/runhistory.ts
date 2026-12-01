@@ -9,6 +9,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as readline from "node:readline";
 
 import { SessionLayout } from "./sessionlayout.ts";
 
@@ -18,6 +19,15 @@ export const RUNS_LIST_MAX_LIMIT = 500;
 /** Default/cap for `runs show` timeline. */
 export const RUNS_SHOW_DEFAULT_LIMIT = 200;
 export const RUNS_SHOW_MAX_LIMIT = 500;
+/** Per-file / total scan budgets for bounded sidecar reads. */
+export const RUNS_MAX_FILE_BYTES = 64 * 1024 * 1024;
+export const RUNS_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+
+/** Mutable defaults for tests; production code uses the exported constants. */
+export const runHistoryScanDefaults = {
+  maxFileBytes: RUNS_MAX_FILE_BYTES,
+  maxTotalBytes: RUNS_MAX_TOTAL_BYTES,
+};
 
 /** Terminal run statuses carried by `run_status` / `run_end` events. */
 const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "stopped"]);
@@ -36,11 +46,25 @@ export interface RunSummary {
   mode?: string;
 }
 
+export interface RunScanLimit {
+  limited: boolean;
+  skipped_files: number;
+  scanned_bytes: number;
+  max_file_bytes: number;
+  max_total_bytes: number;
+}
+
 export interface RunDetail {
   run: RunSummary;
   events: Array<Record<string, unknown>>;
   total_events: number;
   truncated: boolean;
+  limited: boolean;
+  skipped_files: number;
+}
+
+export interface ListRunsResult extends RunScanLimit {
+  runs: RunSummary[];
 }
 
 export interface ListRunsOptions {
@@ -48,12 +72,16 @@ export interface ListRunsOptions {
   session?: string;
   status?: string;
   limit?: number;
+  maxFileBytes?: number;
+  maxTotalBytes?: number;
 }
 
 export interface ShowRunOptions {
   sessionsDir: string;
   runId: string;
   limit?: number;
+  maxFileBytes?: number;
+  maxTotalBytes?: number;
 }
 
 function clampLimit(raw: number | undefined, def: number, max: number): number {
@@ -67,47 +95,100 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Tolerant JSONL parse: skip malformed interior lines, ignore a torn tail. */
-function loadEventsFile(filePath: string): Array<Record<string, unknown>> {
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return [];
-  }
-  if (text.length === 0) return [];
-  const rawLines = text.split(/\r?\n/);
-  // split on a final newline leaves a trailing empty string; drop only that
-  // synthetic tail, not a real blank line elsewhere.
-  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
-  const events: Array<Record<string, unknown>> = [];
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const line = rawLines[i].trim();
-    if (!line) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      // A malformed final non-empty line is treated as a torn trailing line;
-      // malformed interior lines are skipped.
-      if (i === rawLines.length - 1) continue;
-      continue;
-    }
-    if (isRecord(parsed)) events.push(parsed);
-  }
-  return events;
+interface EventSource {
+  session: string;
+  path: string;
+  size: number;
+  mtimeMs: number;
 }
 
-interface SessionEventsSource {
-  session: string;
-  events: Array<Record<string, unknown>>;
+interface ScanState {
+  skippedFiles: number;
+  scannedBytes: number;
+  limited: boolean;
+}
+
+function normalizeSessionFilter(name: string): string {
+  const base = path.basename(name.trim().replace(/\\/g, "/"));
+  return base.toLowerCase().endsWith(".jsonl") ? base.slice(0, -6) : base;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeStatus(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const s = raw.trim().toLowerCase();
+  return s || undefined;
+}
+
+/**
+ * Stream-parse a JSONL sidecar with a one-line lookahead so malformed interior
+ * lines are skipped while a malformed final line is treated as a torn tail.
+ * Parsing stops early when `onEvent` returns `true`.
+ */
+async function streamEventsFile(
+  filePath: string,
+  onEvent: (event: Record<string, unknown>) => boolean | void,
+): Promise<void> {
+  let stream: fs.ReadStream;
+  try {
+    stream = fs.createReadStream(filePath, { encoding: "utf-8" });
+  } catch {
+    return;
+  }
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  let previous: string | null = null;
+  let sawAny = false;
+
+  const handleLine = (line: string, isFinal: boolean): boolean => {
+    const trimmed = line.trim();
+    if (!trimmed) return false;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      // Malformed final non-empty line is a torn tail; malformed interior is skipped.
+      return false;
+    }
+    if (!isRecord(parsed)) return false;
+    return onEvent(parsed) === true;
+  };
+
+  try {
+    for await (const line of rl) {
+      sawAny = true;
+      if (previous !== null) {
+        const stop = handleLine(previous, false);
+        if (stop) {
+          rl.close();
+          stream.destroy();
+          return;
+        }
+      }
+      previous = line;
+    }
+    if (sawAny && previous !== null) {
+      handleLine(previous, true);
+    }
+  } catch {
+    // Tolerant read: IO/decoding errors yield what we already parsed.
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
 }
 
 /**
  * Enumerate sidecar sources across both layouts. Read-only: no directories are
- * created, no layout is materialized.
+ * created, no layout is materialized. Sources are ordered newest-mtime-first.
  */
-function enumerateEventSources(sessionsDir: string): SessionEventsSource[] {
+function enumerateEventSources(sessionsDir: string): EventSource[] {
   const root = path.resolve(sessionsDir);
   let stat: fs.Stats;
   try {
@@ -118,7 +199,7 @@ function enumerateEventSources(sessionsDir: string): SessionEventsSource[] {
   if (!stat.isDirectory()) return [];
 
   const layout = new SessionLayout(root);
-  const bySession = new Map<string, SessionEventsSource>();
+  const bySession = new Map<string, EventSource>();
 
   const addLocation = (name: string, eventsPath: string): void => {
     if (bySession.has(name)) return;
@@ -129,14 +210,17 @@ function enumerateEventSources(sessionsDir: string): SessionEventsSource[] {
       return;
     }
     if (!fileStat.isFile()) return;
-    bySession.set(name, { session: name, events: loadEventsFile(eventsPath) });
+    bySession.set(name, {
+      session: name,
+      path: eventsPath,
+      size: fileStat.size,
+      mtimeMs: fileStat.mtimeMs,
+    });
   };
 
-  // Directory-layout sessions with transcripts and event-only dirs.
   for (const loc of layout.list()) addLocation(loc.name, loc.eventsPath);
   for (const loc of layout.listEventSessions()) addLocation(loc.name, loc.eventsPath);
 
-  // Flat runtime sidecars (including ones with no session transcript).
   const runtimeDir = path.join(root, "runtime");
   let files: string[] = [];
   try {
@@ -153,21 +237,33 @@ function enumerateEventSources(sessionsDir: string): SessionEventsSource[] {
     addLocation(name, path.join(runtimeDir, file));
   }
 
-  return [...bySession.values()].sort((a, b) => a.session.localeCompare(b.session));
+  return [...bySession.values()].sort((a, b) => {
+    if (a.mtimeMs !== b.mtimeMs) return b.mtimeMs - a.mtimeMs;
+    return a.session.localeCompare(b.session);
+  });
 }
 
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
+function scanLimitState(maxFileBytes: number, maxTotalBytes: number): ScanState {
+  return { skippedFiles: 0, scannedBytes: 0, limited: false };
 }
 
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function normalizeStatus(raw: string | undefined): string | undefined {
-  if (raw === undefined) return undefined;
-  const s = raw.trim().toLowerCase();
-  return s || undefined;
+function shouldSkipSource(
+  src: EventSource,
+  state: ScanState,
+  maxFileBytes: number,
+  maxTotalBytes: number,
+): boolean {
+  if (src.size > maxFileBytes) {
+    state.skippedFiles += 1;
+    state.limited = true;
+    return true;
+  }
+  if (state.scannedBytes + src.size > maxTotalBytes) {
+    state.skippedFiles += 1;
+    state.limited = true;
+    return true;
+  }
+  return false;
 }
 
 function deriveSummary(runId: string, session: string, events: Array<Record<string, unknown>>): RunSummary {
@@ -214,7 +310,6 @@ function deriveSummary(runId: string, session: string, events: Array<Record<stri
       terminalStatus = "failed";
       terminalAt = at ?? terminalAt;
     }
-    // mode if an event actually carries it
     if (mode === undefined && typeof ev.mode === "string" && ev.mode.trim()) {
       mode = ev.mode.trim();
     }
@@ -224,7 +319,6 @@ function deriveSummary(runId: string, session: string, events: Array<Record<stri
   if (terminalStatus !== undefined) {
     status = terminalStatus;
   } else if (lastStatus !== undefined) {
-    // Spec: "latest run_status; started with no terminal = running".
     status = lastStatus === "started" ? "running" : lastStatus;
   } else {
     status = "running";
@@ -247,23 +341,7 @@ function deriveSummary(runId: string, session: string, events: Array<Record<stri
   return summary;
 }
 
-function collectRuns(sessionsDir: string): RunSummary[] {
-  const sources = enumerateEventSources(sessionsDir);
-  const byRun = new Map<string, { session: string; events: Array<Record<string, unknown>> }>();
-  for (const src of sources) {
-    for (const ev of src.events) {
-      const runId = asString(ev.run_id);
-      if (!runId) continue;
-      let bucket = byRun.get(runId);
-      if (!bucket) {
-        bucket = { session: src.session, events: [] };
-        byRun.set(runId, bucket);
-      } else if (bucket.session !== src.session) {
-        // Keep the first session attribution; sidecar ownership should be unique.
-      }
-      bucket.events.push(ev);
-    }
-  }
+function finalizeRuns(byRun: Map<string, { session: string; events: Array<Record<string, unknown>> }>): RunSummary[] {
   const runs: RunSummary[] = [];
   for (const [runId, bucket] of byRun) {
     runs.push(deriveSummary(runId, bucket.session, bucket.events));
@@ -277,9 +355,31 @@ function collectRuns(sessionsDir: string): RunSummary[] {
   return runs;
 }
 
-export function listRuns(opts: ListRunsOptions): RunSummary[] {
+export async function listRuns(opts: ListRunsOptions): Promise<ListRunsResult> {
   const limit = clampLimit(opts.limit, RUNS_LIST_DEFAULT_LIMIT, RUNS_LIST_MAX_LIMIT);
-  let runs = collectRuns(opts.sessionsDir);
+  const maxFileBytes = opts.maxFileBytes ?? runHistoryScanDefaults.maxFileBytes;
+  const maxTotalBytes = opts.maxTotalBytes ?? runHistoryScanDefaults.maxTotalBytes;
+  const sources = enumerateEventSources(opts.sessionsDir);
+  const state = scanLimitState(maxFileBytes, maxTotalBytes);
+  const byRun = new Map<string, { session: string; events: Array<Record<string, unknown>> }>();
+
+  for (const src of sources) {
+    if (shouldSkipSource(src, state, maxFileBytes, maxTotalBytes)) continue;
+    state.scannedBytes += src.size;
+    await streamEventsFile(src.path, (ev) => {
+      const runId = asString(ev.run_id);
+      if (!runId) return false;
+      let bucket = byRun.get(runId);
+      if (!bucket) {
+        bucket = { session: src.session, events: [] };
+        byRun.set(runId, bucket);
+      }
+      bucket.events.push(ev);
+      return false;
+    });
+  }
+
+  let runs = finalizeRuns(byRun);
   if (opts.session) {
     const wanted = normalizeSessionFilter(opts.session);
     runs = runs.filter((r) => normalizeSessionFilter(r.session) === wanted || r.session === opts.session);
@@ -288,28 +388,53 @@ export function listRuns(opts: ListRunsOptions): RunSummary[] {
     const wanted = normalizeStatus(opts.status);
     if (wanted) runs = runs.filter((r) => r.status === wanted);
   }
-  return runs.slice(0, limit);
+  return {
+    runs: runs.slice(0, limit),
+    limited: state.limited,
+    skipped_files: state.skippedFiles,
+    scanned_bytes: state.scannedBytes,
+    max_file_bytes: maxFileBytes,
+    max_total_bytes: maxTotalBytes,
+  };
 }
 
-function normalizeSessionFilter(name: string): string {
-  const base = path.basename(name.trim().replace(/\\/g, "/"));
-  return base.toLowerCase().endsWith(".jsonl") ? base.slice(0, -6) : base;
-}
-
-export function showRun(opts: ShowRunOptions): RunDetail | null {
+export async function showRun(opts: ShowRunOptions): Promise<RunDetail | null> {
   const limit = clampLimit(opts.limit, RUNS_SHOW_DEFAULT_LIMIT, RUNS_SHOW_MAX_LIMIT);
+  const maxFileBytes = opts.maxFileBytes ?? runHistoryScanDefaults.maxFileBytes;
+  const maxTotalBytes = opts.maxTotalBytes ?? runHistoryScanDefaults.maxTotalBytes;
   const sources = enumerateEventSources(opts.sessionsDir);
+  const state = scanLimitState(maxFileBytes, maxTotalBytes);
   const runId = opts.runId.trim();
   if (!runId) return null;
   let session: string | undefined;
   const events: Array<Record<string, unknown>> = [];
+
   for (const src of sources) {
-    for (const ev of src.events) {
-      if (asString(ev.run_id) !== runId) continue;
+    if (shouldSkipSource(src, state, maxFileBytes, maxTotalBytes)) continue;
+    state.scannedBytes += src.size;
+    let foundInFile = false;
+    let terminalInFile = false;
+    await streamEventsFile(src.path, (ev) => {
+      if (asString(ev.run_id) !== runId) return false;
+      foundInFile = true;
       if (session === undefined) session = src.session;
-      if (session === src.session) events.push(ev);
+      if (session === src.session) {
+        events.push(ev);
+        const type = asString(ev.type);
+        if (type === "run_end" || type === "run_error") {
+          terminalInFile = true;
+          return true;
+        }
+      }
+      return false;
+    });
+    if (foundInFile && (terminalInFile || session !== undefined)) {
+      // Target run found in this file; skip remaining files.
+      // (A run should belong to one sidecar; continuing would be wasted scan.)
+      break;
     }
   }
+
   if (session === undefined) return null;
   events.sort((a, b) => {
     const atA = asNumber(a.at) ?? Infinity;
@@ -320,7 +445,14 @@ export function showRun(opts: ShowRunOptions): RunDetail | null {
   const summary = deriveSummary(runId, session, events);
   const total = events.length;
   const sliced = events.slice(0, limit);
-  return { run: summary, events: sliced, total_events: total, truncated: total > sliced.length };
+  return {
+    run: summary,
+    events: sliced,
+    total_events: total,
+    truncated: total > sliced.length,
+    limited: state.limited,
+    skipped_files: state.skippedFiles,
+  };
 }
 
 /** Sanitize control bytes for human terminal output; preserves \n and \t. */
