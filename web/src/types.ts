@@ -1108,3 +1108,35 @@ export interface McpStatus {
   configured: McpConfiguredServer[]
   lastRun: McpLastRun | null
 }
+
+/** Monotonic counters from GET /api/metrics (fixed key set, never reset). */
+export interface MetricsCounters {
+  runs_submitted: number
+  runs_completed: number
+  runs_failed: number
+  runs_cancelled: number
+  tool_calls: number
+  tool_errors: number
+  approvals_requested: number
+  approvals_allowed: number
+  approvals_denied: number
+  tokens_input: number
+  tokens_output: number
+}
+
+/** Point-in-time gauges from GET /api/metrics (fixed key set). */
+export interface MetricsGauges {
+  runs_active: number
+  runs_queued: number
+  runs_awaiting_approval: number
+  sse_clients: number
+}
+
+/** Read-only in-memory metrics snapshot from GET /api/metrics. */
+export interface MetricsSnapshot {
+  version: number
+  since: string
+  uptime_seconds: number
+  counters: MetricsCounters
+  gauges: MetricsGauges
+}

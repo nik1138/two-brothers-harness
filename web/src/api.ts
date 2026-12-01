@@ -13,6 +13,7 @@ import type {
   McpLastRun,
   McpRunServer,
   McpStatus,
+  MetricsSnapshot,
   ModelEffortInfo,
   ProviderPreset,
   RunApprovalsView,
@@ -1382,4 +1383,12 @@ export async function getModelsDevProvider(
   return request<ModelsDevProviderDetailResponse>(
     `/api/models-dev/providers/${encodeURIComponent(id)}`,
   )
+}
+
+/**
+ * Read-only in-memory process metrics from the serve backend. Older backends
+ * return 404; callers should treat that as "unsupported".
+ */
+export async function getMetrics(): Promise<MetricsSnapshot> {
+  return request<MetricsSnapshot>('/api/metrics')
 }
