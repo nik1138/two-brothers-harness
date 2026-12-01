@@ -189,6 +189,7 @@ test("report lists every check in deterministic order and is stable across runs"
         "settings",
         "sessions-dir",
         "sessions-integrity",
+        "storage",
         "writer-lock",
         "roles",
         "endpoint",
@@ -798,7 +799,7 @@ test("web assets default to the packaged/repo candidates without throwing", asyn
     });
     const web = requireCheck(report, "web-assets");
     assert.ok(["pass", "warn"].includes(web.status));
-    assert.equal(report.checks.length, 12);
+    assert.equal(report.checks.length, 13);
   });
 });
 
@@ -1348,8 +1349,9 @@ test("sessions-integrity: JSON report contains the check and order/count update"
     assert.deepEqual(Object.keys(check).sort(), ["detail", "id", "label", "status"]);
     const ids = body.checks.map((entry) => entry.id);
     assert.equal(ids.indexOf("sessions-integrity"), ids.indexOf("sessions-dir") + 1);
-    assert.equal(ids.indexOf("writer-lock"), ids.indexOf("sessions-integrity") + 1);
-    assert.equal(body.checks.length, 12);
+    assert.equal(ids.indexOf("storage"), ids.indexOf("sessions-integrity") + 1);
+    assert.equal(ids.indexOf("writer-lock"), ids.indexOf("storage") + 1);
+    assert.equal(body.checks.length, 13);
   });
 });
 
@@ -1373,6 +1375,143 @@ test("sessions-integrity: unreadable file warns via injectable read seam", async
     assert.equal(check.status, "warn");
     assert.match(check.detail ?? "", /unreadable 1/);
     assert.match(check.detail ?? "", /examples: locked\.jsonl/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// storage
+// ---------------------------------------------------------------------------
+
+function writeBytes(filePath: string, bytes: number): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, Buffer.alloc(bytes, 0x61));
+}
+
+test("storage: fixture store reports counts, layout split and subdir bytes", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    // Flat sessions (2 files, known sizes).
+    writeBytes(path.join(sessionsDir, "alpha.jsonl"), 1024);
+    writeBytes(path.join(sessionsDir, "beta.jsonl"), 2048);
+    // Dir-layout session.
+    writeBytes(path.join(sessionsDir, "proj", "gamma", "session.jsonl"), 4096);
+    // Store subdirs with known sizes.
+    writeBytes(path.join(sessionsDir, "spill", "a.txt"), 512);
+    writeBytes(path.join(sessionsDir, "spill", "nested", "b.txt"), 512);
+    writeBytes(path.join(sessionsDir, "undo", "u.bin"), 2560);
+    writeBytes(path.join(sessionsDir, "subagents", "s.jsonl"), 1536);
+    writeBytes(path.join(sessionsDir, "runtime", "r.log"), 3072);
+
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "storage");
+    assert.equal(check.status, "pass");
+    const detail = check.detail ?? "";
+    assert.match(detail, /^3 sessions \(2 flat\/1 dirs\) /);
+    assert.match(detail, /spill 1\.0 KiB/);
+    assert.match(detail, /undo 2\.5 KiB/);
+    assert.match(detail, /subagents 1\.5 KiB/);
+    assert.match(detail, /runtime 3\.0 KiB/);
+    assert.match(detail, /skipped 0 entries/);
+  });
+});
+
+test("storage: missing subdirs count as 0", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    writeBytes(path.join(sessionsDir, "only.jsonl"), 100);
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "storage");
+    assert.equal(check.status, "pass");
+    const detail = check.detail ?? "";
+    assert.match(detail, /1 sessions \(1 flat\/0 dirs\) /);
+    assert.match(detail, /spill 0; undo 0; subagents 0; runtime 0; skipped 0 entries/);
+  });
+});
+
+test("storage: missing sessions dir skips like other dir checks", async () => {
+  await withTempDir(async (dir) => {
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "storage");
+    assert.equal(check.status, "skip");
+    assert.match(check.detail ?? "", /sessions directory not found/);
+  });
+});
+
+test("storage: partial/unreadable scan warns and names skipped part", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    writeBytes(path.join(sessionsDir, "a.jsonl"), 128);
+    fs.mkdirSync(path.join(sessionsDir, "spill"), { recursive: true });
+
+    const report = await runDoctor(
+      baseOptions(dir, {
+        scanStorageSubdir: (dirPath) => {
+          if (path.basename(dirPath) === "spill") {
+            return { bytes: 0, entries: 1, skipped: 2, partial: true, note: "unreadable directory" };
+          }
+          return { bytes: 0, entries: 0, skipped: 0, partial: false };
+        },
+      }),
+    );
+    const check = requireCheck(report, "storage");
+    assert.equal(check.status, "warn");
+    const detail = check.detail ?? "";
+    assert.match(detail, /spill 0/);
+    assert.match(detail, /skipped [1-9]/);
+    assert.match(detail, /partial: .*spill: unreadable directory/);
+  });
+});
+
+test("storage: JSON report contains the check in order", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const report = await runDoctor(baseOptions(dir));
+    const body = JSON.parse(JSON.stringify(report)) as DoctorReport;
+    const check = body.checks.find((entry) => entry.id === "storage");
+    assert.ok(check, "machine report contains storage");
+    assert.equal(check.label, "Session storage");
+    assert.deepEqual(Object.keys(check).sort(), ["detail", "id", "label", "status"]);
+    const ids = body.checks.map((entry) => entry.id);
+    assert.equal(ids.indexOf("storage"), ids.indexOf("sessions-integrity") + 1);
+    assert.equal(ids.indexOf("writer-lock"), ids.indexOf("storage") + 1);
+  });
+});
+
+test("storage: check writes nothing", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    writeBytes(path.join(sessionsDir, "a.jsonl"), 64);
+    writeBytes(path.join(sessionsDir, "spill", "x.bin"), 32);
+
+    const snapshot = (): string[] => {
+      const out: string[] = [];
+      const walk = (current: string): void => {
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+          const full = path.join(current, entry.name);
+          const rel = path.relative(dir, full).split(path.sep).join("/");
+          if (entry.isDirectory()) {
+            out.push(`d:${rel}`);
+            walk(full);
+          } else if (entry.isFile()) {
+            out.push(`f:${rel}:${fs.statSync(full).size}`);
+          } else {
+            out.push(`o:${rel}`);
+          }
+        }
+      };
+      walk(dir);
+      out.sort();
+      return out;
+    };
+
+    const before = snapshot();
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "storage");
+    assert.equal(check.status, "pass");
+    const after = snapshot();
+    assert.deepEqual(after, before);
   });
 });
 
@@ -1561,13 +1700,13 @@ test("runDoctor never throws on partial or hostile input and still reports every
       settingsPath: path.join(dir, "settings.json"),
       webRoots: [],
     } as DoctorOptions);
-    assert.equal(partial.checks.length, 12);
+    assert.equal(partial.checks.length, 13);
     assert.equal(partial.ok, false, "openai roles without a base URL fail");
     assert.match(requireCheck(partial, "roles").detail ?? "", /no senior base URL/);
 
     const noOptions = await runDoctor({ cwd: dir } as unknown as DoctorOptions);
     assert.equal(typeof noOptions.ok, "boolean");
-    assert.equal(noOptions.checks.length, 12);
+    assert.equal(noOptions.checks.length, 13);
 
     const hostile = await runDoctor({
       config: makeConfig({ provider: "mock" }),
@@ -1577,7 +1716,7 @@ test("runDoctor never throws on partial or hostile input and still reports every
       webRoots: ["", 42 as unknown as string, path.join(dir, "web")],
       timeoutMs: Number.NaN,
     } as unknown as DoctorOptions);
-    assert.equal(hostile.checks.length, 12);
+    assert.equal(hostile.checks.length, 13);
     assert.ok(hostile.checks.every((check) => typeof check.label === "string"));
   });
 });

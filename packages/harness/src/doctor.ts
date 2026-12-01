@@ -26,6 +26,14 @@
  *                interior-corrupt/unreadable, and detects leftover backup/restore
  *                staging entries at the store root. Missing dir skips (sessions-dir's
  *                business); any issue or leftover warns, never fails.
+ *   storage      read-only session store footprint: session count and bytes
+ *                split by layout (flat/dirs) from `SessionLayout.list()`/stat
+ *                (no file reads), plus bytes under each existing `spill`,
+ *                `undo`, `subagents` and `runtime` subdirectory via a bounded
+ *                walk (capped entries/depth/total scan, skipped entries counted,
+ *                symlinks/reparse points never followed). Missing subdirs count
+ *                as 0. Missing/non-dir sessions dir skips; a partial/unreadable
+ *                scan warns and names what was skipped.
  *   writer-lock  sessions store writer lock (.writer.json): absent = pass, a
  *                live lock = warn naming owner/pid/created, a stale lock = warn
  *                with host-qualified safe-removal guidance, unreadable/malformed/
@@ -123,6 +131,16 @@ export interface DoctorReport {
   checks: DoctorCheck[];
 }
 
+/** Bounded scan summary for one session-store subdirectory (storage check). */
+export interface StorageDirScan {
+  bytes: number;
+  entries: number;
+  skipped: number;
+  partial: boolean;
+  /** Short reason/name for a partial/unreadable result (no absolute paths). */
+  note?: string;
+}
+
 /**
  * Everything `runDoctor` needs, all injectable so tests never touch the
  * network or the real home directory. Relative paths resolve against `cwd`.
@@ -169,6 +187,12 @@ export interface DoctorOptions {
    * text, or throws). Additive seam for hermetic unreadable-file tests.
    */
   readSessionFileForIntegrity?: (filePath: string) => string;
+  /**
+   * Injectable bounded walker for one session-store subdirectory (spill, undo,
+   * subagents, runtime). Returns bytes/skip/partial summary; used by the
+   * storage check. Additive seam for hermetic partial/unreadable scan tests.
+   */
+  scanStorageSubdir?: (dirPath: string) => StorageDirScan;
 }
 
 /** Endpoint probe timeout used when `timeoutMs` is unset or non-positive. */
@@ -502,6 +526,193 @@ function checkSessionsIntegrity(dir: string, readFile?: (filePath: string) => st
     return makeCheck(id, label, "pass", detail);
   }
   return makeCheck(id, label, "warn", detail);
+}
+
+// ---------------------------------------------------------------------------
+// storage
+// ---------------------------------------------------------------------------
+
+const STORAGE_SCAN_MAX_ENTRIES = 2000;
+const STORAGE_SCAN_MAX_DEPTH = 8;
+const STORAGE_SCAN_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+const STORAGE_SUBDIRS = ["spill", "undo", "subagents", "runtime"] as const;
+
+function formatStorageBytes(bytes: number): string {
+  if (bytes <= 0) return "0";
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 0.1) return `${mib.toFixed(1)} MiB`;
+  const kib = bytes / 1024;
+  if (kib >= 0.1) return `${kib.toFixed(1)} KiB`;
+  return `${bytes} B`;
+}
+
+function scanStorageSubdir(dirPath: string): StorageDirScan {
+  let bytes = 0;
+  let entries = 0;
+  let skipped = 0;
+  let partial = false;
+  const notes: string[] = [];
+  const note = (msg: string): void => {
+    if (!notes.includes(msg)) notes.push(msg);
+  };
+
+  const walk = (current: string, depth: number): void => {
+    if (partial) return;
+    if (depth > STORAGE_SCAN_MAX_DEPTH) {
+      partial = true;
+      skipped += 1;
+      note("depth limit");
+      return;
+    }
+    let dirents: fs.Dirent[];
+    try {
+      dirents = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      partial = true;
+      skipped += 1;
+      note("unreadable directory");
+      return;
+    }
+    for (const dirent of dirents) {
+      if (entries >= STORAGE_SCAN_MAX_ENTRIES) {
+        partial = true;
+        skipped += 1;
+        note("entry limit");
+        return;
+      }
+      if (bytes >= STORAGE_SCAN_MAX_TOTAL_BYTES) {
+        partial = true;
+        skipped += 1;
+        note("scan size limit");
+        return;
+      }
+      entries += 1;
+      if (dirent.isSymbolicLink()) {
+        skipped += 1;
+        continue;
+      }
+      const childPath = path.join(current, dirent.name);
+      if (dirent.isDirectory()) {
+        walk(childPath, depth + 1);
+        if (partial) return;
+        continue;
+      }
+      if (dirent.isFile()) {
+        try {
+          const size = fs.lstatSync(childPath).size;
+          bytes += size;
+          if (bytes > STORAGE_SCAN_MAX_TOTAL_BYTES) {
+            // Counted this file but mark scan as partial for the rest.
+            partial = true;
+            note("scan size limit");
+            return;
+          }
+        } catch {
+          partial = true;
+          skipped += 1;
+          note("unreadable file");
+        }
+        continue;
+      }
+      // Other entry types (sockets, fifos, etc.) - skip without counting as partial.
+      skipped += 1;
+    }
+  };
+
+  walk(dirPath, 0);
+  return { bytes, entries, skipped, partial, note: notes.length > 0 ? notes.join(", ") : undefined };
+}
+
+function checkStorage(
+  sessionsDir: string,
+  scanSubdir: (dirPath: string) => StorageDirScan = scanStorageSubdir,
+): DoctorCheck {
+  const id = "storage";
+  const label = "Session storage";
+
+  try {
+    if (!fs.statSync(sessionsDir).isDirectory()) {
+      return makeCheck(id, label, "skip", "sessions directory is not a directory — see Sessions directory check");
+    }
+  } catch (exc) {
+    if (isMissingPath(exc)) {
+      return makeCheck(id, label, "skip", "sessions directory not found — see Sessions directory check");
+    }
+    return makeCheck(id, label, "skip", "cannot inspect sessions directory — see Sessions directory check");
+  }
+
+  let locations;
+  try {
+    locations = new SessionLayout(sessionsDir).list();
+  } catch (exc) {
+    return makeCheck(id, label, "warn", `could not enumerate sessions: ${shortError(exc)}`);
+  }
+
+  let flatCount = 0;
+  let dirCount = 0;
+  let sessionBytes = 0;
+  let sessionStatSkipped = 0;
+  for (const loc of locations) {
+    if (loc.legacy) flatCount += 1;
+    else dirCount += 1;
+    try {
+      sessionBytes += fs.statSync(loc.sessionPath).size;
+    } catch {
+      sessionStatSkipped += 1;
+    }
+  }
+
+  const subdirParts: string[] = [];
+  let totalSkipped = sessionStatSkipped;
+  let partial = sessionStatSkipped > 0;
+  const partialNotes: string[] = [];
+  if (sessionStatSkipped > 0) partialNotes.push("session stat unreadable");
+
+  for (const name of STORAGE_SUBDIRS) {
+    const subdirPath = path.join(sessionsDir, name);
+    let exists = false;
+    let isDir = false;
+    try {
+      const st = fs.lstatSync(subdirPath);
+      exists = true;
+      isDir = st.isDirectory() && !st.isSymbolicLink();
+    } catch (exc) {
+      if (!isMissingPath(exc)) {
+        partial = true;
+        totalSkipped += 1;
+        partialNotes.push(`${name}: unreadable`);
+        subdirParts.push(`${name} 0`);
+        continue;
+      }
+    }
+    if (!exists) {
+      subdirParts.push(`${name} 0`);
+      continue;
+    }
+    if (!isDir) {
+      // Present but not a directory/symlinked directory - count as 0, note skip.
+      partial = true;
+      totalSkipped += 1;
+      partialNotes.push(`${name}: not a directory`);
+      subdirParts.push(`${name} 0`);
+      continue;
+    }
+    const scan = scanSubdir(subdirPath);
+    subdirParts.push(`${name} ${formatStorageBytes(scan.bytes)}`);
+    totalSkipped += scan.skipped;
+    if (scan.partial) {
+      partial = true;
+      partialNotes.push(scan.note ? `${name}: ${scan.note}` : `${name}: partial scan`);
+    }
+  }
+
+  const sessionCount = flatCount + dirCount;
+  const detail =
+    `${sessionCount} sessions (${flatCount} flat/${dirCount} dirs) ${formatStorageBytes(sessionBytes)}; ` +
+    `${subdirParts.join("; ")}; skipped ${totalSkipped} entries` +
+    (partialNotes.length > 0 ? `; partial: ${partialNotes.join(", ")}` : "");
+
+  return makeCheck(id, label, partial ? "warn" : "pass", detail);
 }
 
 // ---------------------------------------------------------------------------
@@ -1313,6 +1524,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     await runCheck("settings", "Settings file", () => checkSettings(settingsPath));
     await runCheck("sessions-dir", "Sessions directory", () => checkSessionsDir(sessionsDir));
     await runCheck("sessions-integrity", "Session store integrity", () => checkSessionsIntegrity(sessionsDir, raw.readSessionFileForIntegrity));
+    await runCheck("storage", "Session storage", () => checkStorage(sessionsDir, raw.scanStorageSubdir));
     await runCheck("writer-lock", "Writer lock", () => checkWriterLock(sessionsDir, isProcessAlive));
     await runCheck("roles", "Role configuration", () => checkRoles(config));
     await runCheck("endpoint", "Provider endpoint", () => checkEndpoint(config, raw));

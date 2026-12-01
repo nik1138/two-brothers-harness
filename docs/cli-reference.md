@@ -990,7 +990,10 @@ line per check, in this order — Node engine (the package's `>= 22.19` floor),
 settings file (`<sessions-dir>/settings.json`), sessions-directory
 writability, session-store integrity (`sessions-integrity`: read-only JSONL
 parse across both layouts plus interrupted backup/restore staging leftovers at
-the store root; bounded and warn-only), the sessions-store writer lock (`.writer.json`: absent, live,
+the store root; bounded and warn-only), session-store footprint
+(`storage`: read-only session count/bytes split by layout and bounded bytes
+under `spill`, `undo`, `subagents`, `runtime`; missing subdirs count as 0;
+partial/unreadable scan warns), the sessions-store writer lock (`.writer.json`: absent, live,
 stale, malformed or unknown-liveness — read-only; never written or deleted),
 per-role provider configuration (kind, base URL, model, key presence), the
 provider endpoint (`GET {base-url}/models`; skipped for `mock`), built web
