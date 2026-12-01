@@ -3362,9 +3362,10 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     // Attach the validated mention blocks to the shared context BEFORE the run.
     // The operator task is appended first so `renderTranscript`'s [[TASK]]
     // extraction is unchanged; the turn's harness is built with
-    // `dedupeInitialTask` so `harness.run` does not append a duplicate. Skills
-    // come first, then files (the server order), and identical blocks are
-    // never re-attached, so a retry does not grow the context.
+    // `dedupeInitialTask` so `harness.run` does not append a duplicate. A repeat
+    // submission is a new turn, so the task envelope is always appended even when
+    // identical text already exists in the context. Identical skill/file
+    // attachment blocks stay deduped so a retry does not re-attach them.
     const fileAttachmentPlan = fileAttachment;
     const preAppendedTask = attachment.plan.blocks.length > 0 || fileAttachmentPlan !== null;
     if (preAppendedTask) {
@@ -3376,9 +3377,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
               event.kind === "message" &&
               String(event.payload.text ?? "") === text,
           );
-        if (!hasMessage(task)) {
-          context.makeAndAppend("user", "senior", "message", { text: task });
-        }
+        context.makeAndAppend("user", "senior", "message", { text: task });
         const blocks = [
           ...attachment.plan.blocks,
           ...(fileAttachmentPlan?.blocks ?? []),

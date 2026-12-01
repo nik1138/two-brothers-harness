@@ -2881,3 +2881,104 @@ test("a TUI turn executes only persisted-selected plugins (strict opt-in, unsele
     }
   }
 });
+
+test("identical @file/@skill retry appends a new task turn and keeps attachment blocks deduped", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-retry-attach-"));
+  try {
+    const workspace = path.join(root, "workspace");
+    fs.mkdirSync(path.join(workspace, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(workspace, "docs", "note.md"), "# Note\n\nRemember this.\n", "utf8");
+
+    const skillsRoot = path.join(root, "skills");
+    const skillDir = path.join(skillsRoot, "checklist");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      [
+        "---",
+        "name: checklist",
+        "description: Check the tests first",
+        "scope: shared",
+        "---",
+        "",
+        "Always check the tests first.",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const sessionsDir = path.join(root, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const sessionFile = path.join(sessionsDir, "retry.jsonl");
+    const { app, input, output } = startApp({
+      cfg: resolveConfig({ provider: "mock", sessionFile }),
+      sessionsDir,
+      skillsRoots: [skillsRoot],
+      workspaceRoot: workspace,
+    });
+
+    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")), "welcome renders");
+
+    const task = "@skill:checklist review @docs/note.md";
+    const readEvents = (): Array<{ from?: string; kind?: string; payload?: { text?: unknown } }> =>
+      sessionLines(sessionFile).map((line) => JSON.parse(line) as { from?: string; kind?: string; payload?: { text?: unknown } });
+
+    const submitAndWaitForDecision = async (decisionCount: number): Promise<void> => {
+      input.paste(task);
+      assert.ok(await waitFor(() => lastFrameText(output).includes(task)), "pasted task appears in composer");
+      // A pasted mention token can open the inline picker; dismiss it so Enter submits.
+      if (/(SKILLS|FILES|COMMANDS) \(/.test(lastFrameText(output))) {
+        input.key("escape");
+        assert.ok(
+          await waitFor(() => !/(SKILLS|FILES|COMMANDS) \(/.test(lastFrameText(output))),
+          "mention picker dismissed",
+        );
+      }
+      input.enter();
+      const completed = await waitFor(() => {
+        const decisions = readEvents().filter(
+          (event) => event.from === "senior" && event.kind === "decision",
+        ).length;
+        return decisions >= decisionCount && /ready —|turn completed|turn failed/.test(lastFrameText(output));
+      }, 30_000);
+      if (!completed) {
+        const decisions = readEvents().filter(
+          (event) => event.from === "senior" && event.kind === "decision",
+        ).length;
+        const tail = lastFrameText(output).slice(-1200);
+        assert.ok(completed, `turn ${decisionCount} completed with a decision; decisions=${decisions}; tail:\n${tail}`);
+      }
+    };
+
+    await submitAndWaitForDecision(1);
+    await submitAndWaitForDecision(2);
+
+    const events = readEvents();
+    const userMessages = events.filter(
+      (event) => event.from === "user" && event.kind === "message",
+    );
+    const taskMessages = userMessages.filter(
+      (event) => String(event.payload?.text ?? "") === task,
+    );
+    assert.equal(taskMessages.length, 2, "the identical task is appended as a new turn");
+
+    const skillBlocks = userMessages.filter((event) =>
+      String(event.payload?.text ?? "").includes('<skill-loaded name="checklist">'),
+    );
+    assert.equal(skillBlocks.length, 1, "the identical skill attachment block stays deduped");
+
+    const fileBlocks = userMessages.filter((event) =>
+      String(event.payload?.text ?? "").includes('<file path="docs/note.md">'),
+    );
+    assert.equal(fileBlocks.length, 1, "the identical file attachment block stays deduped");
+
+    const decisions = events.filter(
+      (event) => event.from === "senior" && event.kind === "decision",
+    );
+    assert.equal(decisions.length, 2, "both turns complete with a decision");
+
+    assert.equal(await quit(input, app), 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
