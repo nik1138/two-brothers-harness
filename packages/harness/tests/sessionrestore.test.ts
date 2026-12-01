@@ -496,6 +496,59 @@ test("sessions restore refuses symlink/reparse entry in backup", async () => {
   });
 });
 
+test("sessions restore refuses symlinked/junction directory escape in backup root", async (t) => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src);
+    const backup = path.join(dir, "backup");
+    await backupSessionsStore({ sessionsDir: src, outDir: backup });
+
+    const outside = path.join(dir, "outside");
+    fs.mkdirSync(outside, { recursive: true });
+    const secret = "top-secret";
+    fs.writeFileSync(path.join(outside, "secret.txt"), secret, "utf-8");
+
+    const linkdir = path.join(backup, "linkdir");
+    let canJunction = false;
+    try {
+      // Junctions on Windows do not require admin; symlink type may vary by platform.
+      fs.symlinkSync(outside, linkdir, process.platform === "win32" ? "junction" : "dir");
+      canJunction = fs.lstatSync(linkdir).isSymbolicLink();
+    } catch {
+      canJunction = false;
+    }
+
+    const target = path.join(dir, "target");
+    tamperManifest(backup, (m) => {
+      m.files.push({
+        path: "linkdir/secret.txt",
+        bytes: Buffer.byteLength(secret),
+        sha256: sha256(secret),
+      });
+    });
+
+    const result = await restoreSessionsStore({ fromDir: backup, sessionsDir: target });
+
+    if (!canJunction) {
+      // Should not happen on Windows (junctions need no admin), but skip honestly if unavailable.
+      assert.equal(result.ok, false);
+      assert.equal(fs.existsSync(target), false);
+      t.skip("symlink/junction creation unavailable on this platform");
+      return;
+    }
+
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.equal(result.kind, "refusal");
+    assert.match(
+      (result.issues ?? []).join("\n") + result.error,
+      /symlink|reparse|escapes backup root|real path/i,
+    );
+    assert.equal(fs.existsSync(target), false);
+    assert.equal(fs.existsSync(path.join(target, "linkdir", "secret.txt")), false);
+  });
+});
+
 test("sessions restore ignores extra backup files not in manifest and counts them", async () => {
   await withTempDir(async (dir) => {
     const src = path.join(dir, "sessions");

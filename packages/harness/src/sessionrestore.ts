@@ -360,12 +360,65 @@ function collectBackupDiskFiles(fromDir: string): string[] {
   return out;
 }
 
+type VerifiedBackupFile =
+  | { ok: true; realPath: string }
+  | { ok: false; issue: string };
+
+function resolveVerifiedBackupFile(fromDir: string, fromReal: string, relPosix: string): VerifiedBackupFile {
+  const parts = relPosix.split("/");
+  let current = path.resolve(fromDir);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    current = path.join(current, part);
+    const st = lstatSafe(current);
+    if (st === null) {
+      return { ok: false, issue: `missing file: ${relPosix}` };
+    }
+    if (st.isSymbolicLink()) {
+      return { ok: false, issue: `refusing symlink/reparse point: ${relPosix}` };
+    }
+    const last = i === parts.length - 1;
+    if (last) {
+      if (!st.isFile()) {
+        return { ok: false, issue: `not a regular file: ${relPosix}` };
+      }
+    } else if (!st.isDirectory()) {
+      return { ok: false, issue: `not a directory in path: ${relPosix}` };
+    }
+  }
+
+  let realPath: string;
+  try {
+    realPath = fs.realpathSync(current);
+  } catch (exc) {
+    return {
+      ok: false,
+      issue: `cannot resolve real path for ${relPosix}: ${exc instanceof Error ? exc.message : String(exc)}`,
+    };
+  }
+  if (!isPathInside(fromReal, realPath)) {
+    return { ok: false, issue: `manifest path escapes backup root via real path: ${relPosix}` };
+  }
+  return { ok: true, realPath };
+}
+
 async function verifyManifestFiles(
   fromDir: string,
   manifest: BackupManifest,
 ): Promise<{ ok: true; ignored: number; warnings: string[] } | { ok: false; issues: string[] }> {
   const issues: string[] = [];
   const fromResolved = path.resolve(fromDir);
+  let fromReal: string;
+  try {
+    fromReal = fs.realpathSync(fromResolved);
+  } catch (exc) {
+    return {
+      ok: false,
+      issues: [
+        `cannot resolve backup root real path: ${exc instanceof Error ? exc.message : String(exc)}`,
+      ],
+    };
+  }
 
   for (const file of manifest.files) {
     if (issues.length > MAX_ISSUES) break;
@@ -374,16 +427,19 @@ async function verifyManifestFiles(
       pushIssue(issues, `manifest path escapes backup root: ${file.path}`);
       continue;
     }
-    const st = lstatSafe(full);
+
+    const verified = resolveVerifiedBackupFile(fromResolved, fromReal, file.path);
+    if (!verified.ok) {
+      pushIssue(issues, verified.issue);
+      continue;
+    }
+
+    const st = lstatSafe(verified.realPath);
     if (st === null) {
       pushIssue(issues, `missing file: ${file.path}`);
       continue;
     }
-    if (st.isSymbolicLink()) {
-      pushIssue(issues, `refusing symlink/reparse point: ${file.path}`);
-      continue;
-    }
-    if (!st.isFile()) {
+    if (st.isSymbolicLink() || !st.isFile()) {
       pushIssue(issues, `not a regular file: ${file.path}`);
       continue;
     }
@@ -393,7 +449,7 @@ async function verifyManifestFiles(
     }
     let hash: string;
     try {
-      hash = await sha256File(full);
+      hash = await sha256File(verified.realPath);
     } catch (exc) {
       pushIssue(issues, `cannot hash ${file.path}: ${exc instanceof Error ? exc.message : String(exc)}`);
       continue;
@@ -407,15 +463,12 @@ async function verifyManifestFiles(
 
   const manifestSet = new Set(manifest.files.map((f) => f.path.toLowerCase()));
   manifestSet.add(BACKUP_MANIFEST_FILE.toLowerCase());
-  // Also ignore manifest.json if present? The lead said "backup-manifest.json ... not manifest.json".
-  // We only ignore the real manifest file by default.
   const diskFiles = collectBackupDiskFiles(fromResolved);
   let ignored = 0;
   const warnings: string[] = [];
   for (const rel of diskFiles) {
     const lower = rel.toLowerCase();
     if (manifestSet.has(lower)) continue;
-    // Do not count the manifest file itself as ignored; it's already in manifestSet.
     ignored += 1;
   }
   return { ok: true, ignored, warnings };
@@ -433,10 +486,15 @@ function targetHasEntries(targetDir: string): boolean {
 }
 
 function copyVerifiedToStaging(fromDir: string, stagingDir: string, manifest: BackupManifest): void {
+  const fromResolved = path.resolve(fromDir);
+  const fromReal = fs.realpathSync(fromResolved);
   for (const file of manifest.files) {
-    const src = path.resolve(fromDir, ...file.path.split("/"));
+    const verified = resolveVerifiedBackupFile(fromResolved, fromReal, file.path);
+    if (!verified.ok) {
+      throw new Error(`restore verification failed during copy: ${verified.issue}`);
+    }
     const dest = path.join(stagingDir, ...file.path.split("/"));
-    copyFileSyncCommitted(src, dest);
+    copyFileSyncCommitted(verified.realPath, dest);
   }
 }
 
