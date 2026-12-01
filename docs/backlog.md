@@ -2217,3 +2217,61 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 - **B7 — the plugin MCP default-role asymmetry is documented** (see
   [Plugin system — Contributed MCP servers](plugins.md#contributed-mcp-servers)),
   not changed; a v2 change would be a deliberate break.
+
+## Decisions recorded 2026-12-02
+
+- **Program 7 (2026-12-02, night shift) вЂ” operate, observe, resume.** Shipped
+  and independently reviewed in two waves. Wave 1: structured
+  `serve --log-file` JSONL (bounded lines, query/userinfo stripped, fail-soft
+  writes), read-only `runs list|show` over both store layouts (streamed parse,
+  per-file/total byte budgets with an honest `limited` marker, no writer
+  lock), in-memory `GET /api/metrics` (fixed keys, `no-store`, no PII, no
+  lock) wired to run/tool/approval/token/SSE observations, per-session
+  `pinned` metadata with HTTP/CLI/web surfaces, a curated read-only `support`
+  diagnostics bundle, and an always-visible client-side sidebar filter.
+  Wave 2: serve-log startup rotation at 10 MiB, a read-only web Telemetry card,
+  a `runs show --format markdown` report with atomic `--out`, support
+  writer-lock liveness `state`, web pin UI with pinned-first sorting and
+  server-authoritative reconciliation, and a `docs/operations.md` hub.
+  Review fixes: bounded runs scan, SSE gauge idempotence, search-hook/e2e
+  alignment, default-name reservation, shared `FLAGS.format` help preserved,
+  pin rollback race, extreme-timestamp guards. The integration audit found no
+  P0/P1 on a real serve process; its two P2 clarity gaps (support lock state,
+  `server_stop` graceful-only wording) were fixed. Gates: package
+  **3 295 / 3 282 / 0 / 13**, web **876/876**, CLI E2E **20/20**, faults
+  **7/7**, server E2E PASS, browser **47 / 0 / 1** in **345.8 s**. No tag,
+  publish or version bump; D1 cleanup remains open (130 worktrees, nothing
+  removed).
+- **Session pinning is metadata, not a settings list.** `pinned` lives in
+  `meta.json`, defaults false, is preserved across metadata edits/renames, and
+  is exposed additively by `GET /api/sessions[/{name}]` and
+  `PATCH /api/sessions/{name}`. The server keeps its mtime-descending order;
+  the web client sorts pinned-first stably. The CLI adds `sessions pin|unpin`.
+- **Run history is a bounded read-only projection.** `runs list|show` reads
+  runtime sidecars without acquiring the store writer lock, skips over-cap
+  files with an explicit `limited`/`skipped_files` report, and can emit a
+  shareable Markdown report; `--json` stays an alias for `--format json`, and
+  default text output is byte-stable.
+- **Metrics are in-process and fixed-key.** `GET /api/metrics` reports only
+  the documented counters/gauges with `Cache-Control: no-store`, never acquires
+  the lock, never includes prompts/tasks/model output, and returns before any
+  run. The web Telemetry card is read-only (one fetch on Settings mount plus a
+  manual Refresh; no polling) and treats a 404 as an older-backend unsupported
+  state.
+- **The serve log is opt-in, bounded and privacy-scoped.** One JSON line per
+  event, 4096-char cap, query/userinfo stripped, no headers/cookies/secrets/
+  task-or-prompt text/tool output/session payloads. `server_stop` is written
+  on a graceful close only (a hard kill cannot); a startup rotation at 10 MiB
+  keeps `<path>.1` bounded without a new flag, and rotation failure is
+  fail-soft.
+- **The support bundle is a whitelist, not a dump.** It includes local doctor
+  checks (no endpoint probe), storage counts, curated settings booleans/names,
+  env var names only, and an additive writer-lock `state`
+  (`none|live|stale|unknown`); it never includes keys/tokens/passwords/
+  encrypted blobs/session payloads/task text, never creates the store, and
+  never acquires or removes the lock.
+- **The sidebar filter is client-side.** It is visible whenever sessions
+  exist, matches title/workspace/stem, shows `N of M`, restores focus on
+  `Escape`/clear, and does not change the `Ctrl/вЊ+K` palette, API calls, or
+  keyboard shortcuts. Pin/unpin is the row-menu action; pinned-first sorting
+  composes with the filter.
