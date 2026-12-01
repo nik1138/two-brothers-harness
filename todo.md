@@ -8,12 +8,12 @@ Last updated: **2026-12-02** (program 7 merged).
 
 ## Current state
 
-- `main` = `origin/main` = **`2f81c0a`** + this docs/changelog refresh,
+- `main` = `origin/main` = **`0762dcb`** (docs commit `2ace935` plus the steering-notice fix),
   **pushed**. Program 7 merged six wave-1 lanes (web filter, session pin,
   metrics, support bundle, runs history, structured serve log), six wave-2
   lanes (operations docs, log rotation, Telemetry card, support lock state,
   web pin UI, runs Markdown report), and the merged-tree fixes
-  (`cbab83a`, `1cb6bf0`). **302 commits since `v0.0.2`.**
+  (`cbab83a`, `1cb6bf0`). **304 commits since `v0.0.2`.**
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
   **No tag, publish, or version bump this session.** The GitHub Release
   *page* remains the one owner-manual step.
@@ -46,12 +46,12 @@ Last updated: **2026-12-02** (program 7 merged).
   contains no unique work** (9 superseded WIP worktrees, 6 old branches,
   detached `9a96b9d`, `C:/code/tb-lane-touch`; `dev` is an unrelated
   pre-rewrite history line). Nothing was removed — cleanup is D1.
-- **Merged-tree gates (on `2f81c0a`)** — smoke **PASS**: package
+- **Merged-tree gates (on `0762dcb`)** — smoke **PASS**: package
   **3 295 tests / 3 282 pass / 0 fail / 13 skipped**, typecheck + build PASS,
   selftest PASS, hermetic CLI E2E **20/20**, faults **7/7**, hermetic server
   E2E PASS (live suites skipped — no endpoint), reference selftest PASS, web
-  **876/876**, web build PASS. Browser E2E **47 PASS / 0 FAIL / 1 opt-in
-  SKIP** in **345.8 s**. Root `npm run check` and the release rehearsal are
+  **877/877**, web build PASS. Browser E2E **47 PASS / 0 FAIL / 1 opt-in
+  SKIP** in **345.8 s** / **348.3 s** in the final rehearsal. Root `npm run check` (117 dist files) and the release rehearsal (7/7 PASS, 720.3 s, no publish) are
   recorded in the final checkpoint evidence.
 - Packaging metadata unchanged since `8baae35`: tarball **428 files /
   1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures stay current;
@@ -99,9 +99,9 @@ into `main`; worktree cleanup has **not** started.
 - [x] **Independent integration audit** on a real `serve` process
       (`.tmp/audit-p7/report.md`): all wave-1 claims passed; two P2 clarity
       gaps fixed.
-- [x] **Gates**: smoke PASS (package 3 295/3 282/0/13, web 876/876, CLI E2E
+- [x] **Gates**: smoke PASS (package 3 295/3 282/0/13, web 877/877, CLI E2E
       20/20, faults 7/7, server E2E PASS, reference selftest PASS, builds
-      PASS); browser matrix 47/0/1 in 345.8 s.
+      PASS); browser matrix 47/0/1 in 345.8 s (348.3 s in rehearsal); release rehearsal 7/7 PASS.
 - [x] **Documentation**: `docs/operations.md` hub (indexed and linked),
       `docs/cli-reference.md` for runs/support/serve log/metrics/pin,
       `docs/session-storage.md` `pinned`, `docs/troubleshooting.md` serve log

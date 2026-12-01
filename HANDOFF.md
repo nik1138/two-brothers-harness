@@ -7,10 +7,10 @@ file is the current state for the next session. The previous refresh
 mechanics and evidence live in `docs/release.md`.
 
 Last updated: **2026-12-02** (program 7, night shift). **Checkpoint:
-`2f81c0a`** — program 7 is merged into `main` (six wave-1 lanes, six wave-2
-lanes, one follow-up fix lane, and two merged-tree fixes); this docs/changelog
-refresh is the tracked commit on top and `main` is pushed. **No tag, publish
-or version bump.**
+`0762dcb`** — program 7 is merged into `main` (six wave-1 lanes, six wave-2
+lanes, one follow-up fix lane, two merged-tree fixes and one browser-flake
+fix); the docs/changelog refresh is `2ace935` below the final fix and `main` is
+pushed. **No tag, publish or version bump.**
 
 Evidence: `.tmp/smoke-program7b.log` (first merged-tree smoke, caught the
 stale pin assertions and the unused sidebar helper), `.tmp/smoke-program7c.log`
@@ -22,12 +22,12 @@ stale pin assertions and the unused sidebar helper), `.tmp/smoke-program7c.log`
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` = **`2f81c0a`** + this docs/changelog refresh. Program 7 merged twelve feature/docs lanes plus a follow-up fix lane; `main` is pushed. **302 commits since `v0.0.2`** |
+| Branch / HEAD | `main` = `origin/main` = **`0762dcb`** + this docs refresh. Program 7 merged twelve feature/docs lanes, a follow-up fix lane, two merged-tree fixes and the steering-notice flake fix; `main` is pushed. **304 commits since `v0.0.2`** |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
-| This session | Program 7 ("operate, observe, resume"): structured `serve --log-file` JSONL with startup rotation, read-only `runs list|show` (bounded sidecar scan, markdown report, atomic `--out`), in-memory metrics at `GET /api/metrics` plus a read-only web Telemetry card, session pinning (meta flag, API, CLI, web pin/Unpin + pinned-first sorting), a `support` diagnostics bundle with a curated privacy whitelist, an always-visible web sidebar session filter, and a docs/operations hub. Audit-driven fixes: support writer-lock `state`, `server_stop` graceful-only docs, pin rollback reconciliation, extreme-timestamp guards. **Nothing removed, no branch deleted.** |
+| This session | Program 7 ("operate, observe, resume"): structured `serve --log-file` JSONL with startup rotation, read-only `runs list|show` (bounded sidecar scan, markdown report, atomic `--out`), in-memory metrics at `GET /api/metrics` plus a read-only web Telemetry card, session pinning (meta flag, API, CLI, web pin/Unpin + pinned-first sorting), a `support` diagnostics bundle with a curated privacy whitelist, an always-visible web sidebar session filter, and a docs/operations hub. Audit/rehearsal-driven fixes: support writer-lock `state`, `server_stop` graceful-only docs, pin rollback reconciliation, extreme-timestamp guards, and a deterministic steering-drop gate that removed the one browser-matrix flake. **Nothing removed, no branch deleted.** |
 | CI | The push triggered the GitHub workflow for the new `main`; results were **not observed** in this session (no `gh` CLI). The last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Smoke **PASS** (`2f81c0a`): package **3 295 tests / 3 282 pass / 0 fail / 13 skipped**; typecheck PASS; build PASS; dist selftest PASS; hermetic CLI E2E **20/20**; real-socket faults **7/7**; hermetic server E2E **PASS** (live suites skipped — no endpoint); reference selftest PASS; web **876 / 876 pass / 0 fail**; web build PASS. Root `npm run check` and the release rehearsal are recorded below |
-| Browser E2E | **47 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in **345.8 s** on `2f81c0a`; no Node backend/fixture leftovers |
+| Merged-tree package gate | Smoke **PASS** (`0762dcb`): package **3 295 tests / 3 282 pass / 0 fail / 13 skipped**; typecheck PASS; build PASS; dist selftest PASS; hermetic CLI E2E **20/20**; real-socket faults **7/7**; hermetic server E2E **PASS** (live suites skipped — no endpoint); reference selftest PASS; web **877 / 877 pass / 0 fail**; web build PASS. Root `npm run check` **PASS** (117 dist files); release rehearsal **PASS 7/7** (build + dependency gate, smoke, tarball install, publint/attw `pack:check`, browser E2E, clean final tree; 720.3 s) |
+| Browser E2E | **47 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in **345.8 s** on `2f81c0a` and **348.3 s** in the final rehearsal on `0762dcb`; no Node backend/fixture leftovers |
 | Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; the release rehearsal below re-packs locally |
 | Live serve | **Not running** — no listener on `:8600`. `packages/harness/sessions/.writer.json` is still a **stale lock** (`owner: serve`, `pid 85188`, dead). `doctor` reports `writer-lock: warn` (host-qualified stale guidance), `sessions-integrity` and `storage` report store health, and `support` now adds an additive `state: "stale"` to its writer-lock section |
 | Provider settings | Unchanged since 2026-11-26: one encrypted provider key plus the local `lmstudio` provider and role settings in `packages/harness/sessions/settings.json`; the owner should still confirm the re-created key/roles are intended |
@@ -80,14 +80,20 @@ key list, PATCH validation message) with the merged pin contract.
 
 ### Gates on the merged tree
 
-- Smoke **PASS** (`2f81c0a`, `.tmp/smoke-program7c.log`): package
-  **3 295 tests / 3 282 pass / 0 fail / 13 skipped**; web **876/876**;
+- Smoke **PASS** (`0762dcb`, rehearsal log `.tmp/release-rehearsal-program7b.log`):
+  package **3 295 tests / 3 282 pass / 0 fail / 13 skipped**; web **877/877**;
   CLI E2E **20/20**; faults **7/7**; server E2E PASS; reference selftest PASS;
   typecheck/build/selftest/web build PASS.
 - Browser E2E **47 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in
-  **345.8 s** (`.tmp/browser-e2e-program7.log`).
-- Release rehearsal (no publish) and root `npm run check` are recorded in
-  `docs/release.md`/the final commit message for this checkpoint.
+  **345.8 s** (`.tmp/browser-e2e-program7.log`) and **348.3 s** in the final
+  rehearsal. The first rehearsal on `2f81c0a` failed once on
+  `cooperation-surfaces` under load; the deterministic gate in `0762dcb`
+  removes that race (3/3 isolated runs plus the final matrix green).
+- **Release rehearsal PASS 7/7** (720.3 s, no publish): clean tree, build +
+  root `npm run check` (117 dist files), smoke, tarball install smoke,
+  `publint`/`attw` `pack:check`, browser E2E, clean final tree.
+  `.tmp/release-rehearsal-program7.log` is the first run (browser flake);
+  `.tmp/release-rehearsal-program7b.log` is the green run.
 
 ## Decisions recorded 2026-12-02
 

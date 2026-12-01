@@ -1238,9 +1238,9 @@ figures above remain the historical record for that commit. Program 7 added no
 browser scenario (the web pin/filter/Telemetry surfaces are covered by the
 existing matrix plus their unit suites) and re-validated the full matrix on the
 merged tree at `2f81c0a`: **47 PASS, 0 FAIL, 1 opt-in `real` skip** in
-**345.8 s** over those 46 blocks, with web suite **876/876** and
+**345.8 s** over those 46 blocks (and **47 PASS / 0 FAIL / 1 skip** in **348.3 s** in the final release rehearsal, which also passed tarball install and `pack:check`), with web suite **877/877** and
 `npm run build` green; the merged-tree smoke recorded package
-**3 295 tests / 3 282 pass / 0 fail / 13 skipped**, web **876/876**, CLI E2E
+**3 295 tests / 3 282 pass / 0 fail / 13 skipped**, web **877/877**, CLI E2E
 **20/20**, faults **7/7**, reference selftest PASS, and the new suites
 `serverlog`, `runhistory`, `runsreport`, `metrics`, `metricsapi`,
 `sessionpin`, `supportbundle`, `sessionFilter`, `sessionPin` and
