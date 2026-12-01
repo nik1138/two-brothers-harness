@@ -642,7 +642,9 @@ node dist/cli.js sessions show <name> [--limit N] [--json]
 `sessions --json` prints one JSON array with one flat object per session, keys
 in this order: `{name, title, envelopes, updated, error, pinned}` — `name` keeps
 the `.jsonl` suffix, `updated` is local `YYYY-MM-DD HH:MM`, `error` is `null`
-or a message such as `corrupt line 3`, and `pinned` is a boolean. Human output
+or a message such as `corrupt line 3`, and `pinned` is an additive boolean
+field (default `false`); existing consumers that ignore unknown fields are
+unaffected, and list order remains unchanged (mtime descending). Human output
 marks pinned rows with a leading `*` in the session column. An empty or missing
 directory prints `[]` and exits 0.
 

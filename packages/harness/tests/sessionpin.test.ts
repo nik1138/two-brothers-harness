@@ -257,3 +257,47 @@ test("CLI pin/unpin/idempotence/JSON and list/show flags", () => {
     cleanup();
   }
 });
+test("compatibility: no-meta sidecar, legacy title-only PATCH, list order unchanged", async () => {
+  const { root, cleanup } = tmpdir("tb-pin-compat-");
+  const srv = await startServer(root);
+  try {
+    const older = writeSession(root, "older.jsonl", "older");
+    const newer = writeSession(root, "newer.jsonl", "newer");
+    // Force deterministic mtime ordering (newer first).
+    const now = Date.now() / 1000;
+    fs.utimesSync(older, now - 100, now - 100);
+    fs.utimesSync(newer, now, now);
+
+    // No meta sidecar: list still reports pinned false.
+    const list = await api<Array<Record<string, unknown>>>(srv.base, "GET", "/api/sessions");
+    assert.equal(list.status, 200);
+    const olderRow = list.body.find((row) => row.name === "older.jsonl");
+    const newerRow = list.body.find((row) => row.name === "newer.jsonl");
+    assert.equal(olderRow?.pinned, false);
+    assert.equal(newerRow?.pinned, false);
+
+    // Order remains mtime descending (unchanged).
+    assert.deepEqual(
+      list.body.map((row) => row.name),
+      ["newer.jsonl", "older.jsonl"],
+    );
+
+    // Legacy title-only PATCH succeeds and keeps existing fields plus additive pinned.
+    const patched = await api<Record<string, unknown>>(srv.base, "PATCH", "/api/sessions/older.jsonl", {
+      title: "Legacy title",
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.name, "older.jsonl");
+    assert.equal(patched.body.title, "Legacy title");
+    assert.equal(patched.body.pinned, false);
+
+    const show = await api<Record<string, unknown>>(srv.base, "GET", "/api/sessions/older.jsonl");
+    assert.equal(show.status, 200);
+    assert.equal(show.body.name, "older.jsonl");
+    assert.equal(show.body.title, "Legacy title");
+    assert.equal(show.body.pinned, false);
+  } finally {
+    await srv.close();
+    cleanup();
+  }
+});

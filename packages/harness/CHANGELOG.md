@@ -10,11 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Session pinning: per-session metadata now stores an optional `pinned` boolean
-  (default false, preserved across metadata edits and layout moves); the
-  sessions list/detail HTTP routes expose `pinned`; `PATCH /api/sessions/{name}`
-  accepts `{"pinned": boolean}` alone or combined with `title`/`workspace_id`;
-  and the CLI adds `sessions pin|unpin <name>`, marks pinned rows in human list
-  output, and reports `pinned` in JSON list/show output.
+  (additive, default `false`, preserved across metadata edits and layout moves);
+  the sessions list/detail HTTP routes expose `pinned` as an additive field so
+  existing consumers that ignore unknown fields are unaffected, and
+  `GET /api/sessions` order remains unchanged (mtime descending).
+  `PATCH /api/sessions/{name}` accepts `{"pinned": boolean}` alone or combined
+  with `title`/`workspace_id`; the CLI adds `sessions pin|unpin <name>`, marks
+  pinned rows in human list output, and reports `pinned` in JSON list/show
+  output.
 
 - **Served web app security headers and caching:** the `serve` backend now sets security and caching headers on served static app files (`GET`/`HEAD` identical). All served app files include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cross-Origin-Opener-Policy: same-origin`. HTML responses (`/`, SPA fallback, any `.html`) set `Cache-Control: no-cache` and a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`) because naive-ui injects inline styles; `connect-src 'self'` covers same-origin API/SSE, and the app's pre-paint theme/density script is now an external same-origin file (`web/public/prepaint.js`) so `script-src 'self'` holds. Vite-hashed `/assets/*` responses (basename with a content hash, e.g. `name-<hash>.<ext>`) set `Cache-Control: public, max-age=31536000, immutable`; non-hashed `/assets/*` responses set `Cache-Control: no-cache`. `/assets/*` 404s and other non-hashed static files use conservative `Cache-Control: no-cache` and do not claim immutability. API and SSE responses are unchanged. Docs: `docs/troubleshooting.md`.
 - **`sessions import`:** `two-brothers sessions import <file>` brings one
