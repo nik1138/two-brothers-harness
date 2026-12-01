@@ -5,10 +5,13 @@ import assert from "node:assert/strict";
 
 import {
   TwoBrothersHarness,
+  WORK_MODE_NO_WORKSPACE_WARNING,
+  runFailureWarnings,
   sanitizePayload,
   fileSessionTailsSize,
   type HarnessRunFailure,
 } from "../src/harness.ts";
+import { Workspace } from "../src/workspace.ts";
 import { resolveConfig } from "../src/config.ts";
 import { MockProvider, type Provider } from "../src/provider.ts";
 import type { ChatMessage } from "../src/context.ts";
@@ -226,4 +229,64 @@ test("the session-file mutex removes its tail entry once the run settles", async
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("explicit work mode without a workspace emits the warning once", async () => {
+  const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }));
+  const result = await harness.run("inspect the repo");
+  assert.deepEqual(
+    result.warnings.filter((warning) => warning === WORK_MODE_NO_WORKSPACE_WARNING),
+    [WORK_MODE_NO_WORKSPACE_WARNING],
+  );
+});
+
+test("work mode with a bound workspace does not emit the no-workspace warning", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-work-ws-"));
+  try {
+    const workspace = new Workspace(dir);
+    const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }), {
+      workspace,
+    });
+    const result = await harness.run("inspect the repo");
+    assert.equal(
+      result.warnings.some((warning) => warning === WORK_MODE_NO_WORKSPACE_WARNING),
+      false,
+      result.warnings.join("\n"),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("consult and auto modes do not emit the work-no-workspace warning", async () => {
+  for (const mode of ["consult", "auto"] as const) {
+    const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode }));
+    const result = await harness.run("inspect the repo");
+    assert.equal(
+      result.warnings.some((warning) => warning === WORK_MODE_NO_WORKSPACE_WARNING),
+      false,
+      `${mode}: ${result.warnings.join("\n")}`,
+    );
+  }
+});
+
+test("thrown failure carries work-no-workspace warning once", async () => {
+  class ThrowProvider extends MockProvider {
+    override async chat(): Promise<string> {
+      throw new Error("boom");
+    }
+  }
+  const harness = new TwoBrothersHarness(resolveConfig({ provider: "mock", mode: "work" }), {
+    senior: new ThrowProvider(),
+    junior: new ThrowProvider(),
+  });
+  await assert.rejects(
+    () => harness.run("inspect the repo"),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.message, "boom");
+      assert.deepEqual(runFailureWarnings(err), [WORK_MODE_NO_WORKSPACE_WARNING]);
+      return true;
+    },
+  );
 });

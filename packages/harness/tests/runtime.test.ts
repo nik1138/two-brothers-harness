@@ -241,6 +241,30 @@ test("a failed job keeps the partial usage attached to its error", async () => {
   assert.deepEqual(end.usage, expected);
 });
 
+test("a failed job carries warnings attached to its error", async () => {
+  const manager = new RunManager();
+  const warning =
+    "work mode requested without a workspace: the junior has no workspace tools, so file changes and commands are unavailable; bind --workspace or use consult";
+  const job: RunJob = async () => {
+    const failure = new Error("provider failed");
+    Object.defineProperty(failure, "warnings", { value: [warning], configurable: true });
+    throw failure;
+  };
+  const record = manager.submit("task", "s.jsonl", job);
+  assert.equal(await manager.wait(record.runId), true);
+  assert.equal(record.status, "failed");
+  assert.deepEqual(record.warnings, [warning]);
+  assert.deepEqual(record.public().warnings, [warning]);
+  const end = record.events.at(-1) as {
+    type: string;
+    status: string;
+    warnings?: string[];
+  };
+  assert.equal(end.type, "run_end");
+  assert.equal(end.status, "failed");
+  assert.deepEqual(end.warnings, [warning]);
+});
+
 test("a failed job without usage reports zeros, not invented numbers", async () => {
   const manager = new RunManager();
   const job: RunJob = async () => {

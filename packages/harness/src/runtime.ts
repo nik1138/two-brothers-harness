@@ -54,7 +54,7 @@ import {
   sameHttpOrigin,
 } from "./credential_origin.ts";
 import { normalizeEffortValue, type EffortValue } from "./effort.ts";
-import { runFailureUsage } from "./harness.ts";
+import { runFailureUsage, runFailureWarnings } from "./harness.ts";
 import { emptyUsage, ProviderAbortError, type UsageTotals } from "./provider.ts";
 import type { ApprovalBroker } from "./permissions.ts";
 import type { RunApprovalBroker, RunEndEvent, RuntimeEvent, UsageByRole } from "./runevents.ts";
@@ -1593,6 +1593,12 @@ export class RunManager {
         // `usage` frame) — nothing is invented.
         const failureUsage = runFailureUsage(exc);
         if (failureUsage !== undefined) record.usage = failureUsage;
+        const failureWarnings = runFailureWarnings(exc);
+        if (Array.isArray(failureWarnings) && failureWarnings.length > 0) {
+          record.warnings = failureWarnings.filter(
+            (warning): warning is string => typeof warning === "string" && warning.length > 0,
+          );
+        }
         this._emit(record, { type: "run_error", message: String(exc) });
       }
       this._emit(record, this._runEnd(record));

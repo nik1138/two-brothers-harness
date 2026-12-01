@@ -1382,8 +1382,8 @@ Design anchors that already exist:
   while the identical CLI `run` produced 1. Not fixed here. Shipped in wave 24:
   `serve` now derives the same settings, see `src/server.ts` and
   `docs/cli-reference.md`.
-- **Shipped in wave 24 — CLI `run --mode work` without a workspace binds no
-  tools** (medium finding, verified 2026-11-08) — the CLI has no workspace
+- **Shipped in wave 24, refined — explicit `work` mode without a workspace is
+  tool-less** (medium finding, verified 2026-11-08) — the CLI has no workspace
   surface (`--workspace` is TUI-only; `serve` is the workspace-bound path), so
   a `run --mode work` gives the junior an empty tool belt while the senior's
   review/decision can still accept a fabricated deliverable as verified. Live
@@ -1391,12 +1391,12 @@ Design anchors that already exist:
   Studio `lfm3-1.7b`, the run exited 0 with the deliverable "Created
   /workspace/hello.txt …", the review verdict `accept` and the decision "File
   creation verified and accepted", yet no file existed and no tool was called.
-  Wave 24 ships the honest notice:
-  `packages/harness/src/cli.ts::workModeWithoutToolsWarning`, called from
-  `runOnce` after MCP/plugin binding, emits one
-  `[warn] work mode has no tools bound: ...` stderr line whenever the junior's
-  belt (`shared` + `junior`) is empty — a senior-only tool does not suppress
-  it — while stdout, exit codes and `--json` output stay unchanged. Tests:
+  The harness now emits one stable `result.warnings` entry
+  (`WORK_MODE_NO_WORKSPACE_WARNING`) when requested/effective mode is `work`
+  and no workspace is bound (not for `auto`, `consult`, or a bound workspace);
+  CLI/serve/TUI surfaces print/carry it through the existing warning paths.
+  `cli.ts::workModeWithoutToolsWarning` remains the stable predicate helper.
+  Tests: `packages/harness/tests/harness.test.ts`,
   `packages/harness/tests/cli.test.ts`; docs: `docs/cli-reference.md` §Modes.
 
 ## Shipped 2026-11-08 (wave 25: crash-torn resume, TUI steering, persisted compaction, signals, tab title)

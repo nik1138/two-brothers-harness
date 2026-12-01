@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue or leftover warns (never fails), with scanned/skipped counts, per-class
   counts, up to three example names and leftover count. No files are written or
   deleted. Docs: `docs/cli-reference.md`, `docs/troubleshooting.md`, `docs/session-storage.md`.
+- **Explicit work mode without a workspace warns:** when requested/effective
+  mode is `work` and no workspace is bound, the harness adds one stable
+  `result.warnings` entry (`WORK_MODE_NO_WORKSPACE_WARNING`) stating the junior
+  has no workspace tools and file changes/commands are unavailable. The warning
+  is not emitted for `auto` (which has its own downgrade warning), `consult`,
+  or a bound workspace; CLI/serve/TUI surfaces carry it through their existing
+  warning paths, including the thrown-failure path (`runFailureWarnings`).
 
 - **`doctor` reports the sessions-store writer lock:** `two-brothers doctor`
   now includes a read-only `writer-lock` check (deterministic order, after

@@ -105,7 +105,13 @@ import {
   sanitizeOneLine,
 } from "./clilayout.ts";
 import { formatDoctorReport, runDoctor } from "./doctor.ts";
-import { TwoBrothersHarness, type PromptAuditEntry, type ToolScopes } from "./harness.ts";
+import {
+  TwoBrothersHarness,
+  WORK_MODE_NO_WORKSPACE_WARNING,
+  runFailureWarnings,
+  type PromptAuditEntry,
+  type ToolScopes,
+} from "./harness.ts";
 import { RuntimeEventStore, type RuntimeEvent } from "./runevents.ts";
 import {
   loadMcpToolSpecs,
@@ -1224,28 +1230,18 @@ export function mergePluginScopes(
 }
 
 /**
- * Honest work-mode notice for the CLI path, or `null` when no warning applies.
- *
- * `two-brothers run --mode work` has no workspace option, so no workspace
- * built-ins can bind; without any shared or junior MCP/plugin-contributed tool
- * the junior has no way to read or write files. Senior-only tools do not help
- * the junior, so they never suppress the warning. In that configuration a small
- * model can fabricate a deliverable that the run accepts with exit 0. The
- * warning is one bounded line on stderr (stdout and exit codes stay untouched).
+ * Honest work-mode notice, or `null` when no warning applies. Work mode
+ * without a workspace leaves the junior with no workspace tools, so file
+ * changes and commands are unavailable. The harness emits the same warning in
+ * `result.warnings`; this helper keeps the condition stable for tests/CLI.
  */
 export function workModeWithoutToolsWarning(
   mode: Config["mode"],
-  scopes: ToolScopes,
+  workspaceBound = false,
 ): string | null {
   if (mode !== "work") return null;
-  const juniorBelt = [...(scopes.shared ?? []), ...(scopes.junior ?? [])];
-  if (juniorBelt.length > 0) return null;
-  return (
-    "work mode has no tools bound: CLI runs are not workspace-bound, so the junior " +
-    "has no shared/junior tools and cannot read or write files; a deliverable it " +
-    "claims may not exist. Use `serve`/TUI with a workspace, or bind a shared or " +
-    "junior tool (for example an MCP server with role shared/junior, or a plugin tool)."
-  );
+  if (workspaceBound) return null;
+  return WORK_MODE_NO_WORKSPACE_WARNING;
 }
 
 /** Loose view of a `UsageTotals` (or an empty object) for CLI rendering. */
@@ -1601,14 +1597,6 @@ async function runOnce(
   }
   // Plugin tools join after the MCP scopes (shared/senior/junior buckets).
   if (bindings !== null) toolScopes = mergePluginScopes(toolScopes, bindings);
-  // Work mode without any belt is the one configuration where the CLI cannot
-  // deliver on the mode's promise: there is no workspace option on this path,
-  // so the junior has no filesystem access. Warn once, before the run starts,
-  // on stderr only — stdout/exit codes stay exactly as they are.
-  const workWarning = workModeWithoutToolsWarning(cfg.mode, toolScopes);
-  if (workWarning !== null) {
-    io.error(paintWarningPrefix(textStyle, `[warn] ${workWarning}`));
-  }
   // One AbortController per turn. The signal handlers below exist only while
   // this turn is active, so an idle REPL keeps its prior Ctrl+C behavior.
   // The first SIGINT/SIGTERM (and SIGHUP on POSIX) aborts cooperatively — the
@@ -5503,26 +5491,35 @@ export async function main(
     io.log(packageVersion());
     return 0;
   }
-  if (command === "selftest") return doSelftest(argv.slice(1), io, cliStyle);
-  if (command === "sessions") return doSessions(argv.slice(1), io, cliStyle);
-  if (command === "spill") return doSpill(argv.slice(1), io, cliStyle);
-  if (command === "mcp") return doMcp(argv.slice(1), io, cliStyle);
-  if (command === "run") return doRun(argv.slice(1), io, cliStyle);
-  if (command === "chat") return doChat(argv.slice(1), io, cliStyle);
-  if (command === "tui") return doTui(argv.slice(1), io, cliStyle);
-  if (command === "serve") return doServe(argv.slice(1), io, cliStyle);
-  if (command === "models") return doModels(argv.slice(1), io, cliStyle);
-  if (command === "onboard") return doOnboard(argv.slice(1), io, cliStyle);
-  if (command === "doctor") return doDoctor(argv.slice(1), io, cliStyle);
-  if (command === "config") return doConfig(argv.slice(1), io, cliStyle);
-  if (command === "completions") return doCompletions(argv.slice(1), io, cliStyle);
-  // An option in the command position (`two-brothers --bogus`) is an unknown
-  // option; anything else is an unknown command (both exit 2 with a hint).
-  if (command.startsWith("-")) {
-    reportUnknownOption(command, undefined, io);
-    return 2;
+  try {
+    if (command === "selftest") return await doSelftest(argv.slice(1), io, cliStyle);
+    if (command === "sessions") return await doSessions(argv.slice(1), io, cliStyle);
+    if (command === "spill") return await doSpill(argv.slice(1), io, cliStyle);
+    if (command === "mcp") return await doMcp(argv.slice(1), io, cliStyle);
+    if (command === "run") return await doRun(argv.slice(1), io, cliStyle);
+    if (command === "chat") return await doChat(argv.slice(1), io, cliStyle);
+    if (command === "tui") return await doTui(argv.slice(1), io, cliStyle);
+    if (command === "serve") return await doServe(argv.slice(1), io, cliStyle);
+    if (command === "models") return await doModels(argv.slice(1), io, cliStyle);
+    if (command === "onboard") return await doOnboard(argv.slice(1), io, cliStyle);
+    if (command === "doctor") return await doDoctor(argv.slice(1), io, cliStyle);
+    if (command === "config") return await doConfig(argv.slice(1), io, cliStyle);
+    if (command === "completions") return await doCompletions(argv.slice(1), io, cliStyle);
+    // An option in the command position (`two-brothers --bogus`) is an unknown
+    // option; anything else is an unknown command (both exit 2 with a hint).
+    if (command.startsWith("-")) {
+      reportUnknownOption(command, undefined, io);
+      return 2;
+    }
+    return reportUnknownCommand(command, io, cliStyle);
+  } catch (err) {
+    const warnings = runFailureWarnings(err) ?? [];
+    for (const warning of warnings) {
+      io.error(paintWarningPrefix(cliStyle, `[warn] ${warning}`));
+    }
+    io.error(err instanceof Error ? err.message : String(err));
+    return 1;
   }
-  return reportUnknownCommand(command, io, cliStyle);
 }
 
 /**
@@ -5551,6 +5548,9 @@ if (invokedAsScript) {
       process.exitCode = code;
     })
     .catch((err) => {
+      for (const warning of runFailureWarnings(err) ?? []) {
+        console.error(`[warn] ${warning}`);
+      }
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
     });
