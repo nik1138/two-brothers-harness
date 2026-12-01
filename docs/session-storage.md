@@ -164,8 +164,9 @@ two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--jso
 writing. The dry-run lock check uses pid liveness; a real backup applies
 `SessionLayout` acquire/reclaim semantics, including malformed-lock grace.
 `--json` emits one machine-readable summary object on success (including
-`compressed: true|false` and the manifest, whose per-file entries include
-`encoding` for compressed backups) and a clear error object on refusal. Usage
+`compressed: true` for `--compress` backups, omitted for plain v1 backups, and
+the manifest, whose per-file entries include `encoding` for compressed backups)
+and a clear error object on refusal. Usage
 errors (missing dirs, unknown flags) exit 2 with a one-line message.
 
 Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent

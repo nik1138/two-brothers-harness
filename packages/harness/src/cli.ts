@@ -3963,7 +3963,7 @@ async function backupSessionsCommand(
         {
           ok: true,
           dryRun: result.dryRun,
-          compressed: result.compressed,
+          ...(result.compressed ? { compressed: true } : {}),
           outDir: result.outDir,
           notes: result.notes,
           manifest: result.manifest,

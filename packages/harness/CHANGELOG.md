@@ -59,8 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{path, bytes, sha256}` entries. `--compress` gzips each stored file on disk
   as `<path>.gz` (the manifest `path` keeps the logical uncompressed relative
   path) and writes `format_version: 2` with `encoding: "gzip"`, uncompressed
-  `bytes`/`sha256`, and `stored_bytes`/`stored_sha256`; dry-run/JSON report
-  `compressed` and per-file encoding. There is no remote upload. Tests:
+  `bytes`/`sha256`, and `stored_bytes`/`stored_sha256`; dry-run/JSON include
+  `compressed: true` and per-file encoding for compressed backups (plain v1
+  backups omit `compressed`). There is no remote upload. Tests:
   `tests/sessionbackup.test.ts`; docs: `docs/session-storage.md`,
   `docs/cli-reference.md`.
 - **`sessions restore` backup restore:** `two-brothers sessions restore

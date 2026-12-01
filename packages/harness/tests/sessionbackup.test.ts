@@ -149,6 +149,7 @@ test("sessions backup --dry-run writes nothing and reports lock status", async (
     const summary = JSON.parse(io.out.join("\n"));
     assert.equal(summary.ok, true);
     assert.equal(summary.dryRun, true);
+    assert.equal("compressed" in summary, false);
     assert.ok(Array.isArray(summary.notes));
     assert.ok(summary.notes.some((n: string) => /lock/i.test(n)));
     assert.equal(fs.existsSync(out), false);
