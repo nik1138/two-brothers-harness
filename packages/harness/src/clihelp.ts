@@ -944,7 +944,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, undo, migrate, back up and restore stored sessions",
+  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, back up and restore stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -953,6 +953,7 @@ defineCommand({
     "sessions export <name> [--format markdown|json|html] [--output <path>]",
     "sessions fork <name> [--at <seq>] [--name <new>] [--json]",
     "sessions rewind <name> --turns <n> [--json]",
+    "sessions repair <name> [--sessions-dir <dir>] [--dry-run] [--json]",
     "sessions undo <name> [--run <id>] [--apply] [--discard] [--json]",
     "sessions migrate [--sessions-dir <dir>] [--dry-run] [--force] [--json]",
     "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]",
@@ -970,8 +971,13 @@ defineCommand({
     "searches every session (title and envelope text), `sessions export " +
     "<name>` renders one session as a Markdown, JSON or self-contained HTML " +
     "document, `sessions fork <name>` copies a session (or a prefix) into a " +
-    "new session file with a local lineage link, and `sessions rewind <name> " +
-    "--turns <n>` drops the last n operator turns from a session. " +
+    "new session file with a local lineage link, `sessions rewind <name> " +
+    "--turns <n>` drops the last n operator turns from a session, and " +
+    "`sessions repair <name>` repairs exactly one repairable corruption: a torn " +
+    "trailing JSONL record (the last non-empty line fails to parse and every " +
+    "earlier line parses). Repair refuses interior corruption, multiple bad " +
+    "lines, ambiguity, read errors, unknown names, and live writer locks; " +
+    "`--dry-run` reports the planned repair without writing. " +
     "`sessions undo <name>` previews/apply/discards a workspace-bound run's " +
     "captured file mutations through the session's linked workspace. " +
     "`sessions migrate` moves flat `<sessions-dir>/<name>.jsonl` files into the " +
@@ -1008,7 +1014,7 @@ defineCommand({
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo/backup/restore/migrate result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/backup/restore/migrate result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",
@@ -1022,7 +1028,7 @@ defineCommand({
     run: "undo: run id (default: the session's newest undo record)",
     apply: "undo: restore/delete the reversible files instead of previewing",
     discard: "undo: drop the record and collect unreferenced blobs (cannot combine with --apply)",
-    "dry-run": "migrate/backup/restore: report the plan without writing",
+    "dry-run": "repair/migrate/backup/restore: report the plan without writing",
     force:
       "migrate/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure",
   },
@@ -1034,6 +1040,7 @@ defineCommand({
     "  export <name>   download one session (markdown, json or html)",
     "  fork <name>     copy a session/prefix into a new session file",
     "  rewind <name>   drop the last operator turns from a session",
+    "  repair <name>   repair a torn trailing JSONL record (safe, explicit)",
     "  undo <name>     preview/apply/discard a run's captured file changes",
     "  migrate         move flat sessions into the directory layout",
     "  backup          snapshot the sessions store into --out (quiescent, local)",
@@ -1051,6 +1058,8 @@ defineCommand({
     "two-brothers sessions export s --format html --output session.html",
     "two-brothers sessions fork s --at 4 --name branch-a",
     "two-brothers sessions rewind s --turns 1",
+    "two-brothers sessions repair s",
+    "two-brothers sessions repair s --dry-run --json",
     "two-brothers sessions undo s",
     "two-brothers sessions undo s --run run-1 --json",
     "two-brothers sessions undo s --run run-1 --apply",

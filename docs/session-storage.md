@@ -223,6 +223,7 @@ two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [-
 ## Operational checks
 
 - `two-brothers doctor --sessions-dir <dir>` checks writability and session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic).
+- `two-brothers sessions repair <name> [--sessions-dir <dir>] [--dry-run] [--json]` repairs exactly one torn trailing JSONL record (the last non-empty line fails to parse and every earlier line parses). It refuses interior corruption, multiple bad lines, ambiguity, read errors, unknown names, and live writer locks; stale/malformed locks may proceed. The repair truncates to the last complete good line, keeps one trailing newline, rewrites atomically in the same directory, and never touches sidecars, metadata, the layout marker, or other sessions.
 - `two-brothers sessions --sessions-dir <dir>` lists both layouts.
 - `serve`/TUI hold `<sessions-dir>/.writer.json` while running; migration and
   `spill gc` briefly take the same lock and refuse while it names a live pid.

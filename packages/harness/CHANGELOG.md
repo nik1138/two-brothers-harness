@@ -30,6 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue or leftover warns (never fails), with scanned/skipped counts, per-class
   counts, up to three example names and leftover count. No files are written or
   deleted. Docs: `docs/cli-reference.md`, `docs/troubleshooting.md`, `docs/session-storage.md`.
+- **`sessions repair <name>`:** explicit, safe repair for the one repairable
+  corruption `doctor` reports — a torn trailing JSONL record. The command
+  resolves `<name>` strictly in both layouts (flat and directory), reads raw
+  bytes (a single trailing EOF newline is not a record), and repairs only when
+  exactly the last non-empty line fails to parse and every earlier line parses.
+  It truncates to the byte offset after the last complete good line (keeping one
+  trailing newline), rewrites atomically in the same directory (temp + rename),
+  reports dropped bytes, and never renumbers `seq` or touches runtime sidecars,
+  metadata, the layout marker, or other sessions. It refuses unknown names,
+  interior corruption, multiple bad lines, ambiguity/read errors, and live
+  writer locks (pid alive, EPERM = alive); stale/malformed locks may proceed.
+  `--dry-run` reports the planned repair without writing; `--json` emits one
+  bounded object `{ok,name,path,layout,repaired,dropped_bytes,dry_run,reason?}`.
+  Exit codes: 0 success/no-op/dry-run plan, 1 refusal/failure, 2 usage. Docs:
+  `docs/cli-reference.md`, `docs/troubleshooting.md`, `docs/session-storage.md`.
 - **Explicit work mode without a workspace warns:** when requested/effective
   mode is `work` and no workspace is bound, the harness adds one stable
   `result.warnings` entry (`WORK_MODE_NO_WORKSPACE_WARNING`) stating the junior
