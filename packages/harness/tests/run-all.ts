@@ -54,6 +54,7 @@ import "./runtime.test.ts";
 import "./runhistorybound.test.ts";
 import "./runevents.test.ts";
 import "./server.test.ts";
+import "./serverlog.test.ts";
 import "./cli.test.ts";
 import "./printmode.test.ts";
 import "./mcp.test.ts";
