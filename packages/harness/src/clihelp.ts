@@ -274,7 +274,8 @@ export const FLAGS: Record<string, FlagHelp> = {
   force: {
     name: "force",
     description:
-      "bypass the sessions-store single-writer lock (migrate, backup, restore; spill gc; unsafe while serve/TUI is running)",
+      "bypass the sessions-store single-writer lock (migrate, backup, restore; spill gc; unsafe while serve/TUI is running); " +
+      "for `support`, overwrite an existing --out target",
   },
   compress: {
     name: "compress",
@@ -421,8 +422,8 @@ export const FLAGS: Record<string, FlagHelp> = {
   },
   out: {
     name: "out",
-    value: "<dir>",
-    description: "sessions backup: destination directory for the snapshot",
+    value: "<path>",
+    description: "output path: destination directory for `sessions backup`, file path for `support`",
   },
   from: {
     name: "from",
@@ -1301,6 +1302,40 @@ defineCommand({
 });
 
 defineCommand({
+  name: "support",
+  summary: "write a read-only local diagnostics bundle for sharing",
+  commandLine: "two-brothers support [--sessions-dir <dir>] [--out <path>] [--json] [--force]",
+  usage: ["support [--sessions-dir <dir>] [--out <path>] [--json] [--force]"],
+  description:
+    "Collect a local, read-only diagnostics bundle as one JSON file. The bundle " +
+    "includes generated_at, package version, node/platform/arch, absolute " +
+    "sessions_dir, layout, store lock state (read only, never acquired), local " +
+    "doctor checks (writer-lock, sessions-integrity, storage, roles, web-assets, " +
+    "plugins, tui-keys) with no network/endpoint probe, a session-storage " +
+    "counts/bytes summary, a curated settings summary, and TWO_BROTHERS_* " +
+    "environment variable names only (never values). It never includes API keys, " +
+    "tokens, secrets, passwords, encrypted blobs, session payloads, task text, " +
+    "prompt text, or tool output. The default output is " +
+    "two-brothers-support-<UTC yyyyMMdd-HHmmss>.json in the current directory; " +
+    "default name collisions append -1. --out names the file and refuses to " +
+    "overwrite an existing target unless --force is set. The command does not " +
+    "create the sessions directory, mutate settings, or acquire the writer lock, " +
+    "and it works with a missing store.",
+  flags: ["sessions-dir", "out", "force", "json", "help"],
+  flagNotes: {
+    out: "write the bundle to this file path (default: two-brothers-support-<UTC yyyyMMdd-HHmmss>.json in cwd)",
+    force: "overwrite an existing --out target",
+    json: "print only {path, bytes} as JSON",
+    "sessions-dir": "sessions directory to inspect (default sessions)",
+  },
+  examples: [
+    "two-brothers support",
+    "two-brothers support --sessions-dir ./sessions --out support.json --force",
+    "two-brothers support --json",
+  ],
+});
+
+defineCommand({
   name: "config",
   summary: "resolved configuration: roles, sources, roots and limits",
   commandLine: "two-brothers config [--json] [provider flags]",
@@ -1439,6 +1474,7 @@ export const COMMAND_ORDER: readonly string[] = [
   "mcp",
   "onboard",
   "doctor",
+  "support",
   "config",
   "completions",
   "selftest",

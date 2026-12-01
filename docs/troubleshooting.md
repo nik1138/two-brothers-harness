@@ -24,6 +24,13 @@ engine), `settings` (Settings file), `sessions-dir` (Sessions directory),
 `tui-keys` (TUI keys file), `tui-history` (TUI prompt history) and
 `mcp-config` (MCP configuration).
 
+To share diagnostics, run `node dist/cli.js support` (or `--json` for machine-readable
+output). It writes a read-only local bundle with local doctor checks, storage and
+layout metadata, a curated settings summary, and `TWO_BROTHERS_*` environment
+variable names only — never API keys, tokens, secrets, passwords, encrypted blobs,
+session payloads, task text, prompt text, or tool output. Review the bundle before
+sharing it. See [`support`](cli-reference.md#support) in the CLI reference.
+
 ## No provider or model configured
 
 | Symptom | `doctor` check | Fix |
