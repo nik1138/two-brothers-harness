@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { NScrollbar } from 'naive-ui'
-import { sessionTitle } from '../chat'
 import { filterSessions } from '../sessionFilter'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
@@ -59,10 +58,6 @@ const filterInput = ref<HTMLInputElement | null>(null)
 const collapsedGroups = ref<Record<string, boolean>>({})
 /** Groups whose preview window was expanded with "Show N more". */
 const expandedGroups = ref<Record<string, boolean>>({})
-
-function titleOf(s: SessionInfo): string {
-  return s.title || sessionTitle(s.name)
-}
 
 const liveNames = computed(() =>
   props.liveSessions ?? (props.live ? [props.live] : []),
