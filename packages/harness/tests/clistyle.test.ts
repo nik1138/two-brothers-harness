@@ -566,7 +566,7 @@ test("clihelp: generated help columns scale with the terminal width", () => {
     .find((line) => line.includes("two-brothers sessions")) as string;
   assert.ok(
     sessionsWide.includes(
-      "list, read, search, export, fork, rewind, undo and migrate stored sessions",
+      "list, read, search, export, fork, rewind, undo, migrate and back up stored sessions",
     ),
     sessionsWide,
   );
@@ -576,7 +576,7 @@ test("clihelp: generated help columns scale with the terminal width", () => {
     .find((line) => line.includes("two-brothers sessions")) as string;
   assert.ok(
     !sessionsFallback.includes(
-      "list, read, search, export, fork, rewind, undo and migrate stored sessions",
+      "list, read, search, export, fork, rewind, undo, migrate and back up stored sessions",
     ),
     sessionsFallback,
   );

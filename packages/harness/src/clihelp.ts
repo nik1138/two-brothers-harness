@@ -408,6 +408,11 @@ export const FLAGS: Record<string, FlagHelp> = {
     value: "<path>",
     description: "write the sessions export to a file instead of stdout ('-' = stdout)",
   },
+  out: {
+    name: "out",
+    value: "<dir>",
+    description: "sessions backup: destination directory for the snapshot",
+  },
   at: {
     name: "at",
     value: "<seq>",
@@ -919,7 +924,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, undo and migrate stored sessions",
+  summary: "list, read, search, export, fork, rewind, undo, migrate and back up stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -930,6 +935,7 @@ defineCommand({
     "sessions rewind <name> --turns <n> [--json]",
     "sessions undo <name> [--run <id>] [--apply] [--discard] [--json]",
     "sessions migrate [--sessions-dir <dir>] [--dry-run] [--force] [--json]",
+    "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]",
   ],
   description:
     "List the JSONL session files of a sessions directory with readable titles " +
@@ -950,13 +956,17 @@ defineCommand({
     "`sessions migrate` moves flat `<sessions-dir>/<name>.jsonl` files into the " +
     "project/session directory layout (`<project>/<name>/session.jsonl` plus " +
     "`meta.json` and `events.jsonl`), preserving bytes and sidecars; `--dry-run` " +
-    "prints the plan. Session names resolve with or without the .jsonl suffix.",
+    "prints the plan. `sessions backup` takes a quiescent local snapshot of the " +
+    "sessions store into `--out`, writing `backup-manifest.json` last (no " +
+    "restore, no compression, no remote upload); `--dry-run` reports what would " +
+    "be copied. Session names resolve with or without the .jsonl suffix.",
   flags: [
     "sessions-dir",
     "json",
     "limit",
     "format",
     "output",
+    "out",
     "at",
     "name",
     "turns",
@@ -968,21 +978,22 @@ defineCommand({
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo/backup/migrate result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",
     output:
       "export destination path; '-' or omitted writes to stdout and prints a 'wrote <path>' note to stderr",
+    out: "backup: destination directory for the snapshot (required)",
     at: "fork: last envelope seq to copy (1..last; default the whole session)",
     name: "fork: explicit new session name (default <source>-fork-<k>; never overwrites)",
     turns: "rewind: number of operator turns to remove (strict integer 1-100)",
     run: "undo: run id (default: the session's newest undo record)",
     apply: "undo: restore/delete the reversible files instead of previewing",
     discard: "undo: drop the record and collect unreferenced blobs (cannot combine with --apply)",
-    "dry-run": "migrate: print the planned moves without writing",
+    "dry-run": "migrate/backup: report the plan without writing",
     force:
-      "migrate: proceed even when serve/TUI holds the store lock (unsafe; stop the writer first)",
+      "migrate/backup: bypass the sessions-store single-writer lock (unsafe; stop the writer first) or, for backup, allow replacing a non-empty --out",
   },
   details: [
     "Subcommands:",
@@ -994,6 +1005,7 @@ defineCommand({
     "  rewind <name>   drop the last operator turns from a session",
     "  undo <name>     preview/apply/discard a run's captured file changes",
     "  migrate         move flat sessions into the directory layout",
+    "  backup          snapshot the sessions store into --out (quiescent, local)",
   ],
   examples: [
     "two-brothers sessions",
@@ -1013,6 +1025,8 @@ defineCommand({
     "two-brothers sessions undo s --run run-1 --discard",
     "two-brothers sessions migrate --dry-run",
     "two-brothers sessions migrate --json",
+    "two-brothers sessions backup --sessions-dir sessions --out sessions-backup",
+    "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --dry-run --json",
   ],
 });
 
