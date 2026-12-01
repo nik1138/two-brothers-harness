@@ -216,7 +216,8 @@ export class InputParser {
   /**
    * Extract complete SGR mouse events from `raw`, buffering an incomplete
    * trailing `ESC[<...` prefix. Returns `pending: true` when more bytes are
-   * needed to complete (or reject) a buffered mouse prefix.
+   * needed to complete (or reject) a buffered mouse prefix. Non-mouse bytes in
+   * the same chunk are preserved as key events in order.
    */
   private extractMouseEvents(raw: string): { events: InputEvent[]; pending: boolean } {
     const candidate = this.mouseBuffer + raw;
@@ -228,24 +229,36 @@ export class InputParser {
     while (i < candidate.length) {
       const esc = candidate.indexOf("\u001b[<", i);
       if (esc === -1) {
-        // No mouse start; keep a short tail that could still become `ESC[<...`.
         const tail = this.trailingMousePrefix(candidate, i);
+        const textEnd = tail.length > 0 ? candidate.length - tail.length : candidate.length;
+        if (textEnd > i) {
+          if (events.length > 0 || this.mouseBuffer !== "") {
+            events.push({
+              type: "key",
+              key: normalizeKey({ raw: candidate.slice(i, textEnd), sequence: candidate.slice(i, textEnd) }),
+            });
+          } else {
+            // Pure keypress chunk (no mouse found, no buffer): let feed()
+            // preserve original keypress metadata.
+            this.mouseBuffer = "";
+            return { events: [], pending: false };
+          }
+        }
         if (tail.length > 0) {
           this.mouseBuffer = tail;
           pending = true;
         } else {
           this.mouseBuffer = "";
         }
-        // No mouse events found in this chunk; let the caller treat it as a key.
-        return events.length > 0 ? { events, pending: false } : { events: [], pending };
+        return { events, pending };
       }
 
-      // Bytes before a mouse sequence in a fresh chunk: drop the prefix (it is
-      // mixed with a mouse sequence in the same keypress - rare) and scan for
-      // the mouse sequence so mouse bytes never reach the composer.
-      if (esc > i && this.mouseBuffer === "" && events.length === 0) {
+      if (esc > i) {
+        events.push({
+          type: "key",
+          key: normalizeKey({ raw: candidate.slice(i, esc), sequence: candidate.slice(i, esc) }),
+        });
         i = esc;
-        // fall through to parse the mouse sequence at i
       }
 
       const rest = candidate.slice(esc);
@@ -256,9 +269,11 @@ export class InputParser {
           this.mouseBuffer = rest;
           return { events, pending: true };
         }
-        // Invalid/oversized: drop the buffered mouse prefix and stop.
+        // Invalid/oversized: drop the buffered mouse prefix bytes, but keep any
+        // non-mouse text already emitted and let feed() handle the remaining raw
+        // if nothing was emitted.
         this.mouseBuffer = "";
-        return { events, pending: false };
+        return events.length > 0 ? { events, pending: false } : { events: [], pending: false };
       }
 
       const seq = rest.slice(0, end + 1);
@@ -269,23 +284,6 @@ export class InputParser {
       }
       // Malformed complete sequence: drop it (never reaches composer).
       i = esc + end + 1;
-      // Continue scanning for more mouse sequences in the same chunk.
-      if (i < candidate.length) {
-        const tail = candidate.slice(i);
-        // If remaining is just more mouse or a prefix, keep looping/buffering.
-        if (tail.startsWith("\u001b[<")) {
-          // loop continues
-        } else if (this.trailingMousePrefix(tail, 0).length > 0) {
-          this.mouseBuffer = this.trailingMousePrefix(tail, 0);
-          pending = true;
-          break;
-        } else {
-          // Non-mouse trailing bytes after a mouse sequence: ignore them when
-          // they were part of a mouse-only chunk; a mixed keypress was already
-          // handled above.
-          break;
-        }
-      }
     }
     if (!pending) this.mouseBuffer = "";
     return { events, pending };

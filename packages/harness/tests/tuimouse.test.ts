@@ -160,6 +160,55 @@ test("SGR mouse parser: malformed/truncated sequences never become composer text
   assert.equal(parseSgrMouse(""), null);
 });
 
+test("SGR mouse parser: mixed mouse+text chunks preserve non-mouse bytes", () => {
+  const parser = createInputParser();
+  // Text before mouse.
+  assert.deepEqual(parser.feed({ raw: "abc\u001b[<64;1;1M", sequence: "abc\u001b[<64;1;1M" }), [
+    { type: "key", key: { name: "abc", ctrl: false, shift: false, raw: "abc" } },
+    { type: "mouse", mouse: { button: 64, x: 1, y: 1, action: "press" } },
+  ]);
+  // Text after mouse.
+  assert.deepEqual(parser.feed({ raw: "\u001b[<65;2;3Mxyz", sequence: "\u001b[<65;2;3Mxyz" }), [
+    { type: "mouse", mouse: { button: 65, x: 2, y: 3, action: "press" } },
+    { type: "key", key: { name: "xyz", ctrl: false, shift: false, raw: "xyz" } },
+  ]);
+  // Text before and after mouse.
+  assert.deepEqual(parser.feed({ raw: "ab\u001b[<64;1;1Mcd", sequence: "ab\u001b[<64;1;1Mcd" }), [
+    { type: "key", key: { name: "ab", ctrl: false, shift: false, raw: "ab" } },
+    { type: "mouse", mouse: { button: 64, x: 1, y: 1, action: "press" } },
+    { type: "key", key: { name: "cd", ctrl: false, shift: false, raw: "cd" } },
+  ]);
+  // Two mouse sequences in one chunk.
+  assert.deepEqual(parser.feed({ raw: "\u001b[<64;1;1M\u001b[<65;2;2M", sequence: "\u001b[<64;1;1M\u001b[<65;2;2M" }), [
+    { type: "mouse", mouse: { button: 64, x: 1, y: 1, action: "press" } },
+    { type: "mouse", mouse: { button: 65, x: 2, y: 2, action: "press" } },
+  ]);
+  // Two mouse sequences with text around/between.
+  assert.deepEqual(parser.feed({ raw: "A\u001b[<64;1;1MB\u001b[<65;2;2MC", sequence: "A\u001b[<64;1;1MB\u001b[<65;2;2MC" }), [
+    { type: "key", key: { name: "A", ctrl: false, shift: false, raw: "A" } },
+    { type: "mouse", mouse: { button: 64, x: 1, y: 1, action: "press" } },
+    { type: "key", key: { name: "B", ctrl: false, shift: false, raw: "B" } },
+    { type: "mouse", mouse: { button: 65, x: 2, y: 2, action: "press" } },
+    { type: "key", key: { name: "C", ctrl: false, shift: false, raw: "C" } },
+  ]);
+});
+
+test("SGR mouse parser: mouse + paste markers keep paste boundaries and drop mouse bytes", () => {
+  const parser = createInputParser();
+  const events: InputEvent[] = [];
+  events.push(...parser.feed({ raw: "\u001b[<64;1;1M", sequence: "\u001b[<64;1;1M" }));
+  events.push(...parser.feed({ name: "paste-start" }));
+  events.push(...parser.feed({ raw: "pasted\u001b[<65;1;1Mtext", sequence: "pasted\u001b[<65;1;1Mtext" }));
+  events.push(...parser.feed({ name: "paste-end" }));
+  events.push(...parser.feed({ raw: "\u001b[<65;2;2MZ", sequence: "\u001b[<65;2;2MZ" }));
+  assert.deepEqual(events, [
+    { type: "mouse", mouse: { button: 64, x: 1, y: 1, action: "press" } },
+    { type: "paste", text: "pastedtext" },
+    { type: "mouse", mouse: { button: 65, x: 2, y: 2, action: "press" } },
+    { type: "key", key: { name: "Z", ctrl: false, shift: false, raw: "Z" } },
+  ]);
+});
+
 test("SGR mouse parser: coexistence with bracketed paste", () => {
   const parser = createInputParser();
   const events: InputEvent[] = [];
