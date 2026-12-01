@@ -838,6 +838,55 @@ on a clean dry run) and each entry is
 `already`, `conflict` or `error`. See [Session storage](session-storage.md)
 for the two layouts, compatibility rules and the backup caveat.
 
+#### `sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]`
+
+Take a quiescent local snapshot of a sessions store. The command holds the
+store's single-writer lock through the existing `SessionLayout` API (the same
+lock `sessions migrate` and `spill gc` use) and refuses with a clear error when
+a live writer holds it. `--force` bypasses the lock; this is unsafe while
+`serve` or the TUI is writing and is documented as such. `--force` also allows
+replacing a non-empty existing `--out`, but never leaves a partial final tree.
+
+The backup is layout-aware: it handles both flat
+(`<name>.jsonl`, `<stem>.meta.json`, `runtime/<name>.events.jsonl`) and dir
+(`<project>/<stem>/{session.jsonl,meta.json,events.jsonl}` plus `.layout.json`)
+stores. It includes `.layout.json`, `settings.json`, `workspaces.json`, and the
+reserved `undo/`, `spill/`, and `subagents/` areas when present, and records
+what was included and excluded in the manifest. `.writer.json` is never copied
+as a live lock. The output directory must not be inside the source; that case is
+refused. Windows junctions/symlinks that escape the sessions root are not
+followed; they are skipped and reported in the manifest/diagnostics.
+
+The source is read-only. Files are copied into a staging directory on the same
+parent as `--out`, fsynced, `backup-manifest.json` is written **last**, and the
+staging directory is atomically renamed into place. On any failure the staging
+or incomplete output is removed and the source is left untouched.
+
+`backup-manifest.json` is machine-readable for a later restore tool (restore is
+out of scope). It includes at least `format_version`, `created_at`, `source`
+(absolute sessions dir), `layout` (`flat`/`dirs`/unknown), `package_version`,
+`included_roots`, `excluded`, per-file relative path + bytes + sha256, and
+`totals`. There is no compression and no remote upload.
+
+```powershell
+node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup
+node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --dry-run
+node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --json
+node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup --force
+```
+
+`--dry-run` reports what would be copied and a best-effort lock status without
+writing. The dry-run lock check uses pid liveness; a real backup applies
+`SessionLayout` acquire/reclaim semantics, including malformed-lock grace.
+`--json` emits one machine-readable summary object on success and a clear error
+object on refusal. Usage errors (missing dirs, unknown flags) exit 2 with a
+one-line message.
+
+Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent
+source mutation during a backup is not fully atomic on all platforms. A
+detected source change, escape, or symlink/reparse replacement fails the backup
+and removes staging/incomplete output.
+
 ### `spill`
 
 Inspect and prune the tool-output spill store at `<sessions-dir>/spill` (the

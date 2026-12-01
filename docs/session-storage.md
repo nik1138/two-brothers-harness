@@ -116,6 +116,54 @@ is the same newline-delimited envelope log a flat `<name>.jsonl` contained.
 An **older release cannot read a migrated store** (it only knows flat files);
 keep the backup or move the sessions back before downgrading.
 
+## Backup
+
+`sessions backup` takes a quiescent local snapshot of a sessions store. There
+is no restore command, no compression, and no remote upload.
+
+```powershell
+two-brothers sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force]
+```
+
+- **Quiescent:** the command takes the store's single-writer lock through the
+  existing `SessionLayout` API, the same lock `sessions migrate` and `spill gc`
+  use. It refuses with a clear error when a live writer holds the lock.
+  `--force` bypasses the lock; this is unsafe while `serve` or the TUI is
+  writing.
+- **Included:** layout-aware session data for both layouts — flat
+  (`<name>.jsonl`, `<stem>.meta.json`, `runtime/<name>.events.jsonl`) and dir
+  (`<project>/<stem>/{session.jsonl,meta.json,events.jsonl}` plus
+  `.layout.json`) — plus `.layout.json`, `settings.json`, `workspaces.json`, and
+  the reserved `undo/`, `spill/`, and `subagents/` areas when present. The
+  manifest records what was included and excluded.
+- **Excluded / refused:** `.writer.json` is never copied as a live lock. The
+  output directory must not be inside the source; that case is refused. Windows
+  junctions/symlinks that escape the sessions root are not followed; they are
+  skipped and reported in the manifest/diagnostics.
+- **Safety:** the source is read-only. Files are copied into a staging
+  directory on the same parent as `--out`, fsynced, `backup-manifest.json` is
+  written last, and the staging directory is atomically renamed into place. On
+  any failure the staging/incomplete output is removed and the source is left
+  untouched. A non-empty existing `--out` is refused unless `--force`, and
+  `--force` never leaves a partial final tree.
+- **Manifest:** `backup-manifest.json` includes at least `format_version`,
+  `created_at`, `source` (absolute sessions dir), `layout`
+  (`flat`/`dirs`/unknown), `package_version`, `included_roots`, `excluded`,
+  per-file relative path + bytes + sha256, and `totals`. It is machine-readable
+  by a later restore tool.
+
+`--dry-run` reports what would be copied and a best-effort lock status without
+writing. The dry-run lock check uses pid liveness; a real backup applies
+`SessionLayout` acquire/reclaim semantics, including malformed-lock grace.
+`--json` emits one machine-readable summary object on success and a clear error
+object on refusal. Usage errors (missing dirs, unknown flags) exit 2 with a
+one-line message.
+
+Post-copy source identity/containment checks reduce TOCTOU risk, but concurrent
+source mutation during a backup is not fully atomic on all platforms. A
+detected source change, escape, or symlink/reparse replacement fails the backup
+and removes staging/incomplete output.
+
 ## Operational checks
 
 - `two-brothers doctor --sessions-dir <dir>` still checks writability.
@@ -139,5 +187,6 @@ keep the backup or move the sessions back before downgrading.
 See also: [`docs/cli-reference.md`](cli-reference.md#sessions) and the
 `sessionlayout` module (`packages/harness/src/sessionlayout.ts`). Hermetic
 coverage: `tests/sessionlayout.test.ts` (layout, migration, sidecars, fork),
-`tests/serverlayout.test.ts` (server create/run/list/fork/delete/restart) and
-`tests/sessionsmigrate.test.ts` (CLI migrate).
+`tests/serverlayout.test.ts` (server create/run/list/fork/delete/restart),
+`tests/sessionsmigrate.test.ts` (CLI migrate), and
+`tests/sessionbackup.test.ts` (CLI backup snapshot).

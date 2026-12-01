@@ -17,6 +17,7 @@ import "./session.test.ts";
 import "./sessionlayout.test.ts";
 import "./serverlayout.test.ts";
 import "./sessionsmigrate.test.ts";
+import "./sessionbackup.test.ts";
 import "./prompts.test.ts";
 import "./promptsections.test.ts";
 import "./instructions.test.ts";
