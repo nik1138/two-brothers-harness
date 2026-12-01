@@ -19,7 +19,11 @@ import {
   isCompactionSummary,
   selectCutPoint,
 } from "../src/compaction.ts";
-import { TwoBrothersHarness, type HarnessOptions } from "../src/harness.ts";
+import {
+  TwoBrothersHarness,
+  WORK_MODE_NO_WORKSPACE_WARNING,
+  type HarnessOptions,
+} from "../src/harness.ts";
 import {
   MockProvider,
   ProviderContextOverflowError,
@@ -284,7 +288,7 @@ test("overflow recovery: a tool-loop overflow compacts and retries with rebuilt 
   const result = await harness.run("tool overflow task");
 
   assert.ok(result.decision.decision);
-  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.warnings, [WORK_MODE_NO_WORKSPACE_WARNING]);
   assert.equal(provider.overflowThrown, 1);
   assert.equal(provider.compactionCalls, 1);
   assert.equal(result.context.events.filter(isCompactionSummary).length, 1);
