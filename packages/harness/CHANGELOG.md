@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issue or leftover warns (never fails), with scanned/skipped counts, per-class
   counts, up to three example names and leftover count. No files are written or
   deleted. Docs: `docs/cli-reference.md`, `docs/troubleshooting.md`, `docs/session-storage.md`.
+- **`doctor` session-store footprint check:** `two-brothers doctor` now
+  includes a read-only `storage` check (deterministic order, after
+  `sessions-integrity` and before `writer-lock`) that reports session count and
+  bytes split by layout (flat/dirs) using `SessionLayout.list()`/`stat` (no file
+  reads), plus bytes under each existing `spill`, `undo`, `subagents`, and
+  `runtime` subdirectory via a bounded walk (capped entries/depth/total scan,
+  skipped entries counted, symlinks/reparse points never followed). Missing
+  subdirectories count as `0`. A missing/non-directory sessions dir is skipped
+  (the `sessions-dir` check owns it); a partial/unreadable scan warns and names
+  the skipped part. No files are written or deleted and no size-threshold
+  warnings are invented. Docs: `docs/cli-reference.md`,
+  `docs/troubleshooting.md`, `docs/session-storage.md`.
 - **Explicit work mode without a workspace warns:** when requested/effective
   mode is `work` and no workspace is bound, the harness adds one stable
   `result.warnings` entry (`WORK_MODE_NO_WORKSPACE_WARNING`) stating the junior

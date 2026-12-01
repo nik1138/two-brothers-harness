@@ -222,7 +222,7 @@ two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [-
 
 ## Operational checks
 
-- `two-brothers doctor --sessions-dir <dir>` checks writability and session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic).
+- `two-brothers doctor --sessions-dir <dir>` checks writability, session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic), and session-store footprint (`storage`: read-only session count/bytes split by layout and bounded `spill`/`undo`/`subagents`/`runtime` bytes; useful for disk-usage inspection).
 - `two-brothers sessions --sessions-dir <dir>` lists both layouts.
 - `serve`/TUI hold `<sessions-dir>/.writer.json` while running; migration and
   `spill gc` briefly take the same lock and refuse while it names a live pid.
