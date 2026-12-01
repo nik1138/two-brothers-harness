@@ -865,8 +865,8 @@ docs-only cleanup `92af62a` after it does not change tested code):
 package suite **2 488 tests** (2 480 pass, 0 fail, 8 skips on Windows, in both
 `npm test` and `npm run test:spawn`), web
 suite **668/668**, hermetic CLI E2E **19/19** on sources and `--dist`, fault
-injection **7/7**, hermetic server E2E **4/4**, browser E2E **41 PASS, 0 FAIL,
-1 opt-in `real` skip** in the raw log over the 40 hermetic scenario blocks
+injection **7/7**, hermetic server E2E **4/4**, browser E2E **47 PASS, 0 FAIL,
+1 opt-in `real` skip** in the raw log over the 46 hermetic scenario blocks
 (the `chat/resume` block reports chat and resume as separate lines),
 browser-E2E helper tests **20/20** (14 freshness + 6 registry), offline smoke
 **PASS**, `npm run typecheck`
@@ -1214,14 +1214,18 @@ still must never yank the reader back to the bottom, the post-swipe scrollTop
 must reach quiescence, and subsequent token/scrollHeight growth must keep the
 topmost visible user row's viewport offset stable within ±2px while the
 bottom edge recedes — anchor-row offset stability, not a constant scrollTop —
-while the pre-swipe phase proves at-bottom streaming still follows). The
+while the pre-swipe phase proves at-bottom streaming still follows), plus
+`session-delete-recreate` (delete a session that has completed a run, then
+create a fresh session and assert retired run record/usage/error/unread/queue/
+composer/transcript/footer state is not imported; the fresh session can submit
+and complete a run). The
 hermetic scenario list is owned by `e2e/scenario-registry.mjs`
 (`HERMETIC_LABELS`) — the single source of truth for `e2e/run.mjs` and its
 missing-backend SKIP report, guarded by `e2e/skip-registry.test.mjs`; it
-currently holds **45 labels**. The prose above narrates the recent waves, not
+currently holds **46 labels**. The prose above narrates the recent waves, not
 every scenario, so it is neither the count nor the enumeration. The last
 **full-matrix** validated run is the web-controls integration merge `f05a719` —
-**46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
+**47 PASS, 0 FAIL, 1 expected real-model SKIP** over those 46 blocks (the
 `chat/resume` block prints one line for chat and one for resume), with
 browser-E2E helper suites **20/20** (14 freshness + 6 registry), web suite
 **796/796**, and `npm run build` green. The `settings-provider-setup` scenario

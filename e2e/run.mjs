@@ -7867,6 +7867,116 @@ async function scenarioCooperationSurfaces(runner) {
   }
 }
 
+// -- scenario: session delete/recreate (run-state isolation) ---------------------
+//
+// Deleting a session must retire its run-state projections (usage, error, unread,
+// queue, undo target, live/terminal records). Creating a new session afterwards —
+// even when the backend reuses a name, which the UI cannot force but the ledger
+// must tolerate — must start clean: no imported run record, no stale footer,
+// no error, no queue, no unread dot. The new session must still be runnable.
+
+async function scenarioSessionDeleteRecreate(runner) {
+  const SESSION_TITLE = 'E2E delete recreate'
+  const be = await startBackend({ kind: 'mock' })
+  const wsDir = tmpDir('tb-e2e-ws-del-recreate')
+  const wsName = path.basename(wsDir)
+  const { context, page, consoleGuard } = await newScenarioPage()
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await ensureWorkspace(page, wsDir, wsName)
+    await selectWorkspaceFilter(page, wsName)
+    await createSession(page, SESSION_TITLE)
+
+    // Complete a run so the session has terminal run state (decision, usage).
+    await sendTask(page, TASK_TEXT)
+    await waitForRunEnd(page)
+    await page.locator('.chat-group.side-senior .bubble.bubble-highlight').waitFor({ timeout: 15000 })
+    await waitFor(
+      async () => (await page.locator('.usage-footer').count()) > 0,
+      { timeout: 15000, desc: 'usage footer after the completed run' },
+    )
+    const groupsBeforeDelete = await page.locator('.chat-group').count()
+    assert.ok(groupsBeforeDelete >= 3, `expected transcript groups before delete, got ${groupsBeforeDelete}`)
+
+    // Delete the selected session through the row menu's two-step confirm.
+    const row = page.locator('.session-row', { hasText: SESSION_TITLE }).first()
+    await row.locator('.row-menu-trigger').click()
+    const rowMenu = page.locator('.row-menu')
+    await rowMenu.waitFor({ state: 'visible' })
+    await rowMenu.locator('button[data-menu-action="delete"]').click()
+    await rowMenu.locator('button[aria-label="Confirm delete session"]').click()
+    await waitFor(async () => (await page.locator('.session-row', { hasText: SESSION_TITLE }).count()) === 0, {
+      timeout: 15000,
+      desc: 'deleted session removed from sidebar',
+    })
+
+    // Deleting the open session clears selection: the shell falls back cleanly.
+    await waitFor(
+      async () => (await page.locator('.chat-title').innerText()).trim() === 'Two Brothers',
+      { timeout: 15000, desc: 'shell header reset after deleting selected session' },
+    )
+    await page.locator('.welcome-hero, .hero, [data-testid="welcome-hero"]').first().waitFor({
+      timeout: 15000,
+    }).catch(() => {})
+    assert.equal(await page.locator('.queue-dock').count(), 0, 'queue dock must be absent after delete')
+    assert.equal(await page.locator('.usage-footer').count(), 0, 'usage footer must be absent after delete')
+
+    // Create a fresh session. The UI cannot force the same backend name; the
+    // ledger must still isolate any recreated name, so a clean new session is the
+    // observable contract here.
+    await createSession(page, 'E2E delete recreate fresh')
+    await waitFor(
+      async () =>
+        (await page.locator('.chat-title').innerText()).trim() === 'E2E delete recreate fresh',
+      { timeout: 15000, desc: 'fresh session selected' },
+    )
+
+    // The fresh session must not inherit the retired session's run state.
+    assert.equal(await page.locator('.chat-group').count(), 0, 'fresh session transcript must be empty')
+    assert.equal(await page.locator('.usage-footer').count(), 0, 'fresh session must not inherit usage')
+    assert.equal(await page.locator('.queue-dock').count(), 0, 'fresh session must not inherit queue')
+    assert.equal(
+      await page.locator('.session-status[aria-label="Unread run result in this session"]').count(),
+      0,
+      'fresh session must not be unread',
+    )
+    assert.equal(
+      await page.locator('.approval-dock article.approval').count(),
+      0,
+      'fresh session must not inherit approvals',
+    )
+    const composerValue = await page.locator('textarea.composer-input').inputValue()
+    assert.equal(composerValue, '', 'fresh session composer must be empty')
+    const transcriptText = await page.locator('.chat-scroll').innerText()
+    assert.ok(
+      !transcriptText.includes('Last run failed') && !transcriptText.includes('provider exploded'),
+      'fresh session must not inherit an error state',
+    )
+
+    // The fresh session must still be able to run.
+    await sendTask(page, 'A clean follow-up task after delete/recreate')
+    await waitForRunEnd(page)
+    await page
+      .locator('.chat-group.side-senior .bubble.bubble-highlight')
+      .first()
+      .waitFor({ timeout: 15000 })
+    assert.ok(
+      (await page.locator('.chat-group').count()) >= 3,
+      'fresh session should complete a full run after delete/recreate',
+    )
+
+    consoleGuard.assertClean()
+    runner.pass('session-delete-recreate')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: session-aware tab title (wave 25) ----------------------------------
 //
 // `web/src/tabTitle.ts` formats `document.title` from the selected session's
@@ -10022,6 +10132,13 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('tab-title')),
           scenarioTabTitle(currentRunner)
+        ),
+      },
+      {
+        label: 'session-delete-recreate',
+        run: () => (
+          (currentRunner = makeRunner('session-delete-recreate')),
+          scenarioSessionDeleteRecreate(currentRunner)
         ),
       },
       {

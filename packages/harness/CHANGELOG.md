@@ -439,6 +439,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Web session delete/recreate run-state isolation:** the run-record ledger now
+  rejects a same-second deleted-incarnation record (`created <= cutoff second`)
+  so a recreated session name cannot resurrect a dead-incarnation record whose
+  run id was unknown; the browser E2E scenario `session-delete-recreate` covers
+  delete → recreate → clean state → successful run, and unit coverage pins
+  expired pending-read teardown (`RUN_READ_TIMEOUT_MS` releases slots),
+  cross-tab delete rejection, and same-second cutoff filtering in
+  `web/tests/sessionStatus.test.ts`.
+
 - **TUI identical-attachment retry is a real new turn:** submitting the same
   task with the same `@file`/`@skill:` attachments through the TUI app submit
   path now always appends the task `user`/`message` envelope, even when

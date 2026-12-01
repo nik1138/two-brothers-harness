@@ -753,7 +753,15 @@ export class RunRecordLedger {
     }
     if (cutoff && cutoff.incarnation === incarnation) {
       const createdSec = typeof created === 'number' && Number.isFinite(created) ? created : 0
-      if (cutoff.staleRunIds.has(runId) || createdSec < cutoff.createdFloorSec) {
+      // Same-second is ambiguous (backend timestamps are whole seconds): a
+      // dead-incarnation record created in the deletion second is
+      // indistinguishable from a new-incarnation record by timestamp alone, so
+      // the cutoff rejects it unless the run id is already known to belong to
+      // the new incarnation (it is not in staleRunIds and was never seen
+      // before this deletion — but we can't prove that here). Rejecting <= the
+      // floor is the safe choice; the staleRunIds set catches known ids, and
+      // genuine new-incarnation runs land at a later second.
+      if (cutoff.staleRunIds.has(runId) || createdSec <= cutoff.createdFloorSec) {
         if (!cutoff.staleRunIds.has(runId) && cutoff.staleRunIds.size < MAX_STALE_RUN_IDS) {
           cutoff.staleRunIds.add(runId)
         }
