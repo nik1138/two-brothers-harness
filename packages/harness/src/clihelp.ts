@@ -359,6 +359,12 @@ export const FLAGS: Record<string, FlagHelp> = {
       "poll the TUI keys file and apply valid chord edits automatically " +
       "(env TWO_BROTHERS_TUI_KEYS_WATCH; tui only; never persisted)",
   },
+  mouse: {
+    name: "mouse",
+    description:
+      "enable SGR mouse tracking and wheel scrolling of the transcript " +
+      "(env TWO_BROTHERS_TUI_MOUSE; tui only; opt-in, default off; never persisted)",
+  },
   host: {
     name: "host",
     value: "<addr>",
@@ -767,7 +773,9 @@ defineCommand({
     "globals+transcript), and --keys-watch (env TWO_BROTHERS_TUI_KEYS_WATCH) keeps " +
     "watching that file so valid edits apply without a restart (/keys reload " +
     "applies one edit on demand; the watcher is started by the flag or env and is " +
-    "captured at startup).",
+      "captured at startup). --mouse (env TWO_BROTHERS_TUI_MOUSE) enables SGR mouse " +
+      "tracking and wheel scrolling of the transcript (opt-in, default off; native " +
+      "text selection is a tradeoff while mouse reporting is on).",
   flags: [
     "provider",
     "provider-kind",
@@ -811,6 +819,7 @@ defineCommand({
     "sessions-dir",
     "keys-file",
     "keys-watch",
+    "mouse",
     "stream-tokens",
     "approval-mode",
     "help",
@@ -820,6 +829,7 @@ defineCommand({
     "workspace",
     "keys-file",
     "keys-watch",
+    "mouse",
     "thinking-budget",
     "approval-mode",
   ],
@@ -2023,6 +2033,7 @@ export const ENVIRONMENT: readonly EnvironmentHelp[] = [
   { variable: "TWO_BROTHERS_APPROVAL_MODE", flag: "--approval-mode" },
   { variable: "TWO_BROTHERS_TUI_KEYS_FILE", flag: "--keys-file", note: "tui" },
   { variable: "TWO_BROTHERS_TUI_KEYS_WATCH", flag: "--keys-watch", note: "boolean, tui" },
+  { variable: "TWO_BROTHERS_TUI_MOUSE", flag: "--mouse", note: "boolean, tui" },
   { variable: "TWO_BROTHERS_WORKERS", flag: "--workers", note: "serve" },
 ];
 

@@ -322,6 +322,7 @@ const TUI_OPTIONS = {
   workspace: { type: "string" as const },
   "keys-file": { type: "string" as const },
   "keys-watch": { type: "boolean" as const, default: false },
+  mouse: { type: "boolean" as const, default: false },
 } satisfies ParseArgsOptionsConfig;
 
 const RUN_INPUT_OPTIONS = {
@@ -1091,6 +1092,18 @@ export function tuiKeysWatchForCli(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   return values["keys-watch"] === true || envFlag(env, "TWO_BROTHERS_TUI_KEYS_WATCH");
+}
+
+/**
+ * Opt-in SGR mouse reporting + wheel scrolling for the TUI: `tui --mouse` or
+ * the pinned `TWO_BROTHERS_TUI_MOUSE` environment variable. Pinned like every
+ * other env value — never persisted; off by default.
+ */
+export function tuiMouseForCli(
+  values: Record<string, any>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return values.mouse === true || envFlag(env, "TWO_BROTHERS_TUI_MOUSE");
 }
 
 /**
@@ -2947,6 +2960,7 @@ async function doTui(
     keysDiagnostics: keyResolution.diagnostics,
     keysVersion: keyResolution.version,
     ...(tuiKeysWatchForCli(values) ? { keysWatch: true } : {}),
+    ...(tuiMouseForCli(values) ? { mouse: true } : {}),
     pluginsDir: pluginsDirForCli(values),
     skillsRoots: skillsRootsForCli(values),
     commandsRoots: commandsRootsForCli(values),

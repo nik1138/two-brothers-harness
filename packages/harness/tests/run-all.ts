@@ -99,6 +99,7 @@ import "./tuikeys.test.ts";
 import "./tuikeysv2.test.ts";
 import "./tuikeyseditor.test.ts";
 import "./tuiterminal.test.ts";
+import "./tuimouse.test.ts";
 import "./tuiwidth.test.ts";
 import "./tuivisualmodel.test.ts";
 import "./tuiviewlane.test.ts";

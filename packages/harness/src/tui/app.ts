@@ -548,6 +548,13 @@ export interface TuiAppOptions {
    */
   keysWatch?: boolean;
   /**
+   * `tui --mouse` / `TWO_BROTHERS_TUI_MOUSE=1`: enable SGR mouse reporting and
+   * wheel scrolling of the transcript. Opt-in and off by default; never
+   * persisted. When off, no mouse escape bytes are written and frames stay
+   * byte-identical to the pre-mouse build.
+   */
+  mouse?: boolean;
+  /**
    * `tui --approval-mode` / `TWO_BROTHERS_APPROVAL_MODE`: pin the workspace
    * approval policy for this TUI process. Never persisted; without a pin the
    * saved `approval_policy` setting is read per turn and `/permission` writes
@@ -1874,6 +1881,47 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     }
     throw exc;
   }
+  if (options.mouse === true) terminal.enableMouse();
+  // Safety net: raw mode usually delivers Ctrl+C as a keypress, but SIGTERM /
+  // SIGHUP and fatal errors must still restore the terminal (mouse off, paste
+  // off, alt screen off) before the process exits.
+  const restoreOnFatal = (): void => {
+    try {
+      terminal.restore();
+    } catch {
+      // never throw from a fatal-exit path
+    }
+  };
+  const onSigterm = (): void => {
+    restoreOnFatal();
+    process.exit(143);
+  };
+  const onSighup = (): void => {
+    restoreOnFatal();
+    process.exit(129);
+  };
+  const onSigint = (): void => {
+    restoreOnFatal();
+    process.exit(130);
+  };
+  const onUncaught = (err: unknown): void => {
+    restoreOnFatal();
+    // Re-throw on next tick so Node's default uncaughtException behavior applies
+    // after the terminal is restored.
+    setImmediate(() => {
+      throw err;
+    });
+  };
+  process.once("SIGTERM", onSigterm);
+  process.once("SIGINT", onSigint);
+  process.once("uncaughtException", onUncaught);
+  if (process.platform !== "win32") process.once("SIGHUP", onSighup);
+  const removeFatalHandlers = (): void => {
+    process.off("SIGTERM", onSigterm);
+    process.off("SIGINT", onSigint);
+    process.off("uncaughtException", onUncaught);
+    if (process.platform !== "win32") process.off("SIGHUP", onSighup);
+  };
   /** Attention writes go through the driver unless a test injected a sink. */
   const attention: AttentionSink = options.attention ?? {
     setTitle: (title) => {
@@ -5924,6 +5972,30 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   };
 
   const pageSize = (): number => Math.max(1, terminal.size().rows - 10);
+  /** Fixed wheel step: small enough to be precise, large enough to feel useful. */
+  const MOUSE_WHEEL_ROWS = 3;
+
+  const handleMouseEvent = (mouse: { button: number; action: "press" | "release" }): void => {
+    // Only wheel presses scroll the transcript; releases, motion and other
+    // buttons are ignored (and never reach the composer/history/paste buffer).
+    if (mouse.action !== "press") return;
+    if (mouse.button !== 64 && mouse.button !== 65) return;
+    // A modal overlay, inline picker or approval panel owns the screen: ignore
+    // wheel events so they cannot scroll the transcript behind the modal.
+    if (overlay !== null || approval !== null || mention !== null) return;
+    const delta = mouse.button === 64 ? -MOUSE_WHEEL_ROWS : MOUSE_WHEEL_ROWS;
+    scroll = scrollTranscript(model, scroll, delta, {
+      width: transcriptWidth(),
+      height: transcriptBodyHeight(),
+      theme,
+      ...(replayedReasoning.length > 0
+        ? {
+            replayedReasoning,
+            ...(hiddenReplayedReasoning > 0 ? { hiddenReplayedReasoning } : {}),
+          }
+        : {}),
+    });
+  };
 
   const handleKey = (key: Key): void => {
     if (overlay !== null) {
@@ -6057,6 +6129,10 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         quitArmed = false;
         if (activity === QUIT_ARMED_ACTIVITY) activity = "quit cancelled";
       }
+      if (event.type === "mouse") {
+        handleMouseEvent(event.mouse);
+        continue;
+      }
       if (event.type === "paste") {
         if (overlay !== null) {
           // The provider form has real text fields (Base URL / model / API
@@ -6124,6 +6200,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     if (!(exc instanceof TuiExit)) throw exc;
     return 0;
   } finally {
+    removeFatalHandlers();
     // Stop and unwatch the opt-in poll on every exit path (no leaked timer).
     stopKeysWatch();
     unsubscribeResize();
