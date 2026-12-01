@@ -60,7 +60,7 @@ From a checkout, replace `two-brothers` with `node dist/cli.js` after
 | Palette search | `в†‘` / `в†“` | move the highlight; wraps at the ends |
 | Palette search | `Enter` | open the highlighted session or workspace, or run the action |
 | Palette | `Esc` | close it from anywhere inside |
-| Sidebar search | `Esc` | clear the query, then close search |
+| Sidebar session filter (visible when sessions exist) | `Esc` | clear the filter and keep focus in the filter input |
 | Composer | `Enter` | send the task |
 | Composer | `Ctrl+Enter` / `Cmd+Enter` | send without waiting (accelerated submit) |
 | Composer | `Alt+Enter` | steer the followed run with the draft (applies at the run's next step; only while a run is working or waiting on an approval вЂ” it never queues a task) |

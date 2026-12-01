@@ -4095,7 +4095,7 @@ async function scenarioSettingsQuality(runner) {
     await createSession(page, 'Quality probe session')
 
     // -- fix 2: workspace-filter empty state gets its own copy + a working
-    //    "Show all workspaces"; the search empty state keeps "Clear search".
+    //    "Show all workspaces"; the filter no-match state keeps "Clear filter".
     await ensureWorkspace(page, wsDir, wsName)
     await selectWorkspaceFilter(page, wsName)
     const sidebarEmpty = page.locator('.sidebar .empty-state')
@@ -4107,9 +4107,9 @@ async function scenarioSettingsQuality(runner) {
       'workspace-filter empty copy must name the workspace, not the search',
     )
     assert.equal(
-      await sidebarEmpty.getByRole('button', { name: 'Clear search' }).count(),
+      await sidebarEmpty.getByRole('button', { name: 'Clear filter' }).count(),
       0,
-      'workspace-filter empty state must not offer the dead Clear search',
+      'workspace-filter empty state must not offer a filter-clear action',
     )
     await sidebarEmpty.getByRole('button', { name: 'Show all workspaces' }).click()
     await waitFor(
@@ -4118,18 +4118,16 @@ async function scenarioSettingsQuality(runner) {
       { desc: 'the workspace filter back to all' },
     )
 
-    // search with no matches keeps the search copy and a working Clear search
-    await page.click('button[aria-label="Search sessions"]')
-    const searchInput = page.locator('input.session-search-input')
-    await searchInput.fill('zzz-no-such-session')
+    // filter with no matches keeps the empty copy and a working Clear filter
+    const filterInput = page.locator('input.session-filter-input')
+    await filterInput.fill('zzz-no-such-session')
     await waitFor(
       async () =>
         (await sidebarEmpty.locator('.empty-state-title').innerText()).includes('No sessions match'),
-      { desc: 'the search empty copy' },
+      { desc: 'the filter empty copy' },
     )
-    await sidebarEmpty.getByRole('button', { name: 'Clear search' }).click()
-    assert.equal(await searchInput.inputValue(), '', 'Clear search must empty the query')
-    await page.click('button[aria-label="Close search"]')
+    await sidebarEmpty.getByRole('button', { name: 'Clear filter' }).click()
+    assert.equal(await filterInput.inputValue(), '', 'Clear filter must empty the query')
 
     // -- fix 6 (preserved): opening Settings on Models & roles focuses the
     //    first role-card field after the load.
@@ -4328,8 +4326,6 @@ async function scenarioSettingsQuality(runner) {
         ),
       { desc: 'the emptied session list after re-expanding' },
     )
-    assert.ok(await domClick('button[aria-label="Search sessions"]'), 'the Search action')
-    await flushUi()
     await page.evaluate(() => {
       document.querySelector('select.workspace-select')?.focus()
     })

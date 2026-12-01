@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { NScrollbar } from 'naive-ui'
 import { sessionTitle } from '../chat'
+import { filterSessions } from '../sessionFilter'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
 import type { SessionInfo, Workspace } from '../types'
@@ -50,11 +51,9 @@ const emit = defineEmits<{
 /** Sessions rendered per group before "Show N more". */
 const PREVIEW_LIMIT = 5
 
-/** Client-side title filter (case-insensitive substring; empty shows everything). */
+/** Session filter (case-insensitive substring over title, workspace name, stem). */
 const query = ref('')
-const searchOpen = ref(false)
-const searchInput = ref<HTMLInputElement | null>(null)
-const searchButton = ref<HTMLButtonElement | null>(null)
+const filterInput = ref<HTMLInputElement | null>(null)
 
 /** Collapsed workspace groups, keyed by workspace id ('' = Unassigned). */
 const collapsedGroups = ref<Record<string, boolean>>({})
@@ -77,22 +76,23 @@ const STATUS_LEGEND = [
   { label: 'new', tone: 'accent', title: 'A run finished since you last opened the session.' },
 ] as const
 
-const searching = computed(() => query.value.trim() !== '')
+const filterResult = computed(() =>
+  filterSessions(props.sessions, props.workspaces, query.value),
+)
 
-const filteredSessions = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  if (!q) return props.sessions
-  return props.sessions.filter((s) => titleOf(s).toLowerCase().includes(q))
-})
+const filtering = computed(() => filterResult.value.active)
+const filteredSessions = computed(() => filterResult.value.sessions)
+const filterTotal = computed(() => filterResult.value.total)
 
 const filteredWorkspaceName = computed(() => {
   if (props.workspaceFilter === 'all') return null
   return props.workspaces.find((w) => w.id === props.workspaceFilter)?.name ?? 'this workspace'
 })
 
-const emptyTitle = computed(() =>
-  filteredWorkspaceName.value ? `No sessions in ${filteredWorkspaceName.value}` : 'Start your first run',
-)
+const emptyTitle = computed(() => {
+  if (filtering.value) return 'No sessions match'
+  return filteredWorkspaceName.value ? `No sessions in ${filteredWorkspaceName.value}` : 'Start your first run'
+})
 
 interface DisplayGroup {
   key: string
@@ -149,7 +149,7 @@ const displayGroups = computed<DisplayGroup[]>(() => {
 })
 
 /** Folder headers only make sense in the unfiltered, non-search list. */
-const showGroupHeaders = computed(() => props.workspaceFilter === 'all' && !searching.value)
+const showGroupHeaders = computed(() => props.workspaceFilter === 'all' && !filtering.value)
 
 interface GroupView extends DisplayGroup {
   listId: string
@@ -166,17 +166,17 @@ interface GroupView extends DisplayGroup {
   canMoveDown: boolean
 }
 
-/** Search results stay flat: one unlabelled group with every match. */
+/** Filter results stay flat: one unlabelled group with every match. */
 const groupViews = computed<GroupView[]>(() => {
-  if (searching.value) {
+  if (filtering.value) {
     const items = filteredSessions.value
     return [
       {
-        key: 'search',
+        key: 'filter',
         label: '',
         unassigned: false,
         items,
-        listId: 'session-search-results',
+        listId: 'session-filter-results',
         collapsible: false,
         collapsed: false,
         expanded: false,
@@ -213,28 +213,18 @@ const groupViews = computed<GroupView[]>(() => {
   })
 })
 
-// -- search --------------------------------------------------------------------
+// -- filter --------------------------------------------------------------------
 
-function openSearch() {
-  searchOpen.value = true
-  nextTick(() => searchInput.value?.focus())
-}
-
-/** Leave the search panel and put focus back on the Search action. */
-function closeSearch() {
+/** Clear the active filter and restore focus to the filter input. */
+function clearFilter() {
   query.value = ''
-  searchOpen.value = false
-  nextTick(() => searchButton.value?.focus())
+  nextTick(() => filterInput.value?.focus())
 }
 
-function onSearchEscape() {
-  if (query.value) query.value = ''
-  else closeSearch()
-}
-
-function clearSearch() {
-  query.value = ''
-  searchInput.value?.focus()
+function onFilterKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  clearFilter()
 }
 
 // -- groups --------------------------------------------------------------------
@@ -284,7 +274,7 @@ function focusListFallback() {
     if (current !== owner && !unclaimed) return
     const target =
       document.querySelector<HTMLElement>('.session-item') ??
-      document.querySelector<HTMLElement>('.session-search-input')
+      document.querySelector<HTMLElement>('.session-filter-input')
     if (target) {
       target.focus()
       return
@@ -437,7 +427,7 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <div v-if="!searchOpen" class="primary-actions">
+      <div class="primary-actions">
         <button
           type="button"
           class="new-session"
@@ -447,42 +437,38 @@ onUnmounted(() => {
           <AppIcon name="plus" class="icon" />
           <span>New session</span>
         </button>
-        <button
-          ref="searchButton"
-          type="button"
-          class="action-secondary"
-          title="Search sessions"
-          aria-label="Search sessions"
-          @click="openSearch"
-        >
-          <AppIcon name="search" class="icon" />
-          <span>Search</span>
-        </button>
       </div>
 
-      <form v-else class="session-search" role="search" @submit.prevent>
+      <div v-if="sessions.length > 0" class="session-filter" role="search">
         <AppIcon name="search" class="icon search-icon" />
         <input
-          ref="searchInput"
+          ref="filterInput"
           v-model="query"
           type="search"
-          class="session-search-input"
-          aria-label="Search sessions"
-          placeholder="Search sessions…"
-          @keydown.esc.prevent="onSearchEscape"
+          class="session-filter-input"
+          aria-label="Filter sessions"
+          placeholder="Filter sessions"
+          @keydown="onFilterKeydown"
         />
         <button
           type="button"
-          class="icon-btn search-close"
-          title="Close search"
-          aria-label="Close search"
-          @click="closeSearch"
+          class="icon-btn filter-clear"
+          :class="{ 'is-hidden': query.length === 0 }"
+          :tabindex="query.length === 0 ? -1 : undefined"
+          :aria-hidden="query.length === 0 ? 'true' : undefined"
+          title="Clear filter"
+          aria-label="Clear filter"
+          @click="clearFilter"
         >
           <AppIcon name="x" class="icon" />
         </button>
-      </form>
-      <p v-if="searching && filteredSessions.length" class="session-search-count" aria-live="polite">
-        {{ filteredSessions.length }} of {{ sessions.length }} sessions
+      </div>
+      <p
+        v-if="filtering"
+        class="session-filter-count"
+        aria-live="polite"
+      >
+        {{ filteredSessions.length }} of {{ filterTotal }} sessions
       </p>
     </div>
 
@@ -518,11 +504,11 @@ onUnmounted(() => {
         </div>
 
         <div v-else-if="filteredSessions.length === 0" class="empty-state">
-          <template v-if="searching">
-            <p class="empty-state-title">No sessions match “{{ query.trim() }}”</p>
+          <template v-if="filtering">
+            <p class="empty-state-title">No sessions match</p>
             <div class="empty-state-actions">
-              <button type="button" class="empty-secondary" @click="clearSearch">
-                Clear search
+              <button type="button" class="empty-secondary" @click="clearFilter">
+                Clear filter
               </button>
             </div>
           </template>
@@ -808,7 +794,7 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-.session-search {
+.session-filter {
   display: flex;
   align-items: center;
   gap: 0.3rem;
@@ -819,15 +805,15 @@ onUnmounted(() => {
   border-radius: 7px;
 }
 
-/* The search input has no border of its own, so the wrapper shows focus. The
+/* The filter input has no border of its own, so the wrapper shows focus. The
    focus-within rule is the fallback for engines without :has(); the second rule
    upgrades a keyboard focus to the shared focus token ring. */
-.session-search:focus-within {
+.session-filter:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-.session-search:has(.session-search-input:focus-visible) {
+.session-filter:has(.session-filter-input:focus-visible) {
   border-color: var(--focus-ring);
   box-shadow: 0 0 0 2px var(--focus-ring);
 }
@@ -838,7 +824,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.session-search-input {
+.session-filter-input {
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -850,29 +836,34 @@ onUnmounted(() => {
   border: none;
 }
 
-.session-search-input:focus,
-.session-search-input:focus-visible {
-  /* the bordered .session-search wrapper draws the focus ring (see above) */
+.session-filter-input:focus,
+.session-filter-input:focus-visible {
+  /* the bordered .session-filter wrapper draws the focus ring (see above) */
   outline: none;
 }
 
-.session-search-input::placeholder {
+.session-filter-input::placeholder {
   color: var(--text-secondary);
 }
 
-/* The wrapper's own close button replaces the native search affordance. */
-.session-search-input::-webkit-search-cancel-button {
+/* The wrapper's own clear button replaces the native search affordance. */
+.session-filter-input::-webkit-search-cancel-button {
   -webkit-appearance: none;
   appearance: none;
 }
 
-.search-close {
+.filter-clear {
   width: 22px;
   height: 22px;
   border-radius: 5px;
 }
 
-.session-search-count {
+.filter-clear.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.session-filter-count {
   margin: 0 0 0 0.1rem;
   font-size: 0.7rem;
   color: var(--text-secondary);
