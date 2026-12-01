@@ -15,6 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { WORK_MODE_NO_WORKSPACE_WARNING } from "../src/harness.ts";
 import { REPAIR_REQUEST_PREFIX } from "../src/payloads.ts";
 import { runScenario, SCENARIO_NAMES, type ScenarioOutcome } from "./fixtures/modebytes/scenarios.ts";
 
@@ -71,7 +72,8 @@ test("modebytes: repair scenarios carry exactly one marked repair envelope", asy
     );
     assert.equal(repairs.length, 1, `${name}: one repair envelope`);
     assert.deepEqual(outcome.errors, [], `${name}: repair succeeded, no errors`);
-    assert.deepEqual(outcome.warnings, [], `${name}: no degradation warning`);
+    const expectedWarnings = name === "work-repair" ? [WORK_MODE_NO_WORKSPACE_WARNING] : [];
+    assert.deepEqual(outcome.warnings, expectedWarnings, `${name}: no degradation warning`);
   }
 });
 

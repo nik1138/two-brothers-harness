@@ -5514,11 +5514,20 @@ export async function main(
     return reportUnknownCommand(command, io, cliStyle);
   } catch (err) {
     const warnings = runFailureWarnings(err) ?? [];
-    for (const warning of warnings) {
-      io.error(paintWarningPrefix(cliStyle, `[warn] ${warning}`));
+    if (warnings.length > 0) {
+      for (const warning of warnings) {
+        io.error(paintWarningPrefix(cliStyle, `[warn] ${warning}`));
+      }
+      try {
+        Object.defineProperty(err, "__tbWarningsPrinted", {
+          value: true,
+          configurable: true,
+        });
+      } catch {
+        // ignore: best-effort guard against double-print in script entry
+      }
     }
-    io.error(err instanceof Error ? err.message : String(err));
-    return 1;
+    throw err;
   }
 }
 
@@ -5548,8 +5557,13 @@ if (invokedAsScript) {
       process.exitCode = code;
     })
     .catch((err) => {
-      for (const warning of runFailureWarnings(err) ?? []) {
-        console.error(`[warn] ${warning}`);
+      const alreadyPrinted = Boolean(
+        err && typeof err === "object" && (err as { __tbWarningsPrinted?: unknown }).__tbWarningsPrinted,
+      );
+      if (!alreadyPrinted) {
+        for (const warning of runFailureWarnings(err) ?? []) {
+          console.error(`[warn] ${warning}`);
+        }
       }
       console.error(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;

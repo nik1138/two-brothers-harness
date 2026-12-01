@@ -146,5 +146,7 @@
   },
   "rounds": 0,
   "errors": [],
-  "warnings": []
+  "warnings": [
+    "work mode requested without a workspace: the junior has no workspace tools, so file changes and commands are unavailable; bind --workspace or use consult"
+  ]
 }

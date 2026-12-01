@@ -235,9 +235,7 @@ test("run: missing task is an error, not a crash", async () => {
 
 test("run: unknown --provider value surfaces a config error", async () => {
   const io = makeIO();
-  const code = await main(["run", "task", "--provider", "bogus"], io);
-  assert.equal(code, 1);
-  assert.match(io.err.join("\n"), /invalid provider/);
+  await assert.rejects(main(["run", "task", "--provider", "bogus"], io), /invalid provider/);
 });
 
 test("unknown command prints help and exits 2", async () => {
@@ -267,9 +265,7 @@ test("help aliases print help and exit 0 (no Unknown command)", async () => {
 
 test("sessions: rejects unexpected positional arguments", async () => {
   const io = makeIO();
-  const code = await main(["sessions", "extra"], io);
-  assert.equal(code, 1);
-  assert.match(io.err.join("\n"), /unexpected argument/i);
+  await assert.rejects(main(["sessions", "extra"], io), /unexpected argument/i);
 });
 
 // ---------------------------------------------------------------------------
@@ -732,31 +728,32 @@ test("run: the work-no-workspace warning is stderr-only in machine output modes"
 
 test("run: failed work run without workspace still prints the warning once", async () => {
   const io = makeIO();
-  const code = await main(
-    [
-      "run",
-      "smoke",
-      "--provider",
-      "openai",
-      "--base-url",
-      "http://127.0.0.1:1",
-      "--api-key",
-      "test",
-      "--senior-model",
-      "gpt-test",
-      "--junior-model",
-      "gpt-test",
-      "--retries",
-      "0",
-      "--timeout",
-      "1",
-      "--mode",
-      "work",
-      "--no-live",
-    ],
-    io,
+  await assert.rejects(
+    main(
+      [
+        "run",
+        "smoke",
+        "--provider",
+        "openai",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "--api-key",
+        "test",
+        "--senior-model",
+        "gpt-test",
+        "--junior-model",
+        "gpt-test",
+        "--retries",
+        "0",
+        "--timeout",
+        "1",
+        "--mode",
+        "work",
+        "--no-live",
+      ],
+      io,
+    ),
   );
-  assert.equal(code, 1, io.err.join("\n"));
   const warnings = io.err.filter((line) => WORK_WARNING_ROW.test(line));
   assert.equal(warnings.length, 1, io.err.join("\n"));
   assert.doesNotMatch(io.out.join("\n"), /work mode requested without a workspace/);
