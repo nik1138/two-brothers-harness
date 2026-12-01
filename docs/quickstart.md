@@ -367,7 +367,7 @@ node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup
 node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions-restored
 ```
 
-`restore` verifies the backup manifest before writing anything. It refuses a live writer lock in the target unconditionally; use `--force` only for a stale lock or a non-empty target. Verify a restore plan without writing with `--dry-run`. `doctor` reports the store writer lock (`writer-lock`; `sessions-integrity` when available). See [Session storage](session-storage.md) and [CLI reference](cli-reference.md).
+`restore` verifies the backup manifest before writing anything. It refuses a live writer lock in the target unconditionally; use `--force` only for a stale lock or a non-empty target. Verify a restore plan without writing with `--dry-run`. `doctor` reports the sessions directory and the store writer lock (`sessions-dir`, `writer-lock`). See [Session storage](session-storage.md) and [CLI reference](cli-reference.md).
 
 ## The web workspace
 
