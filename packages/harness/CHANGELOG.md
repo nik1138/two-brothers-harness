@@ -9,7 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Served web app security headers and caching:** the `serve` backend now sets security and caching headers on served static app files (`GET`/`HEAD` identical). All served app files include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cross-Origin-Opener-Policy: same-origin`. HTML responses (`/`, SPA fallback, any `.html`) set `Cache-Control: no-cache` and a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`) because naive-ui injects inline styles; `connect-src 'self'` covers same-origin API/SSE. Vite-hashed `/assets/*` responses (basename with a content hash, e.g. `name-<hash>.<ext>`) set `Cache-Control: public, max-age=31536000, immutable`; non-hashed `/assets/*` responses set `Cache-Control: no-cache`. `/assets/*` 404s and other non-hashed static files use conservative `Cache-Control: no-cache` and do not claim immutability. API and SSE responses are unchanged. Docs: `docs/troubleshooting.md`.
+- **Served web app security headers and caching:** the `serve` backend now sets security and caching headers on served static app files (`GET`/`HEAD` identical). All served app files include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cross-Origin-Opener-Policy: same-origin`. HTML responses (`/`, SPA fallback, any `.html`) set `Cache-Control: no-cache` and a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`) because naive-ui injects inline styles; `connect-src 'self'` covers same-origin API/SSE, and the app's pre-paint theme/density script is now an external same-origin file (`web/public/prepaint.js`) so `script-src 'self'` holds. Vite-hashed `/assets/*` responses (basename with a content hash, e.g. `name-<hash>.<ext>`) set `Cache-Control: public, max-age=31536000, immutable`; non-hashed `/assets/*` responses set `Cache-Control: no-cache`. `/assets/*` 404s and other non-hashed static files use conservative `Cache-Control: no-cache` and do not claim immutability. API and SSE responses are unchanged. Docs: `docs/troubleshooting.md`.
+- **`sessions import`:** `two-brothers sessions import <file>` brings one
+  exported session into a store. Accepts the JSON export object produced by
+  `sessions export --format json` (top-level `envelopes` array) or raw JSONL
+  (one envelope per line, blank lines skipped). Every envelope is strictly
+  validated (object, positive integer `seq`, protocol `from`/`to`/`kind`,
+  object `payload`, bounded string fields, prototype-pollution keys refused);
+  the whole import is rejected with up to 5 bounded issues and no payload echo
+  on validation failure. Accepted envelopes are renumbered densely `1..N` in
+  input order and written atomically; the target name follows the server's
+  flattened session-name rules, existing targets require `--force`, a live
+  writer lock is refused, and the store layout (`.layout.json` dirs or flat
+  default) is honored. `--dry-run` is observation-only (no directories
+  materialized); `--json` emits
+  `{ok,name,path,layout,envelopes,renumbered,dry_run,replaced}`. No
+  metadata/title sidecars are created. Docs: `docs/cli-reference.md`,
+  `docs/session-storage.md`.
 
 - **`GET /api/health` liveness/readiness probe:** the `serve` backend now exposes
   an additive, read-only `GET /api/health` endpoint returning bounded JSON with

@@ -723,6 +723,50 @@ case-insensitive. `--output <path>` writes the body to that file and prints
 an unwritable output path exits 1; an unknown format or a missing name is a
 usage error (exit 2).
 
+#### `sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]`
+
+Import one exported session into a sessions store. The input is either the JSON
+export object produced by [`sessions export --format json`](#sessions-export-name---format-markdownjsonhtml---output-path)
+(a top-level object with an `envelopes` array) or raw JSONL (one envelope per
+line; blank lines are skipped). The format is detected from the parsed
+top-level object; any other top-level shape is a refusal/usage error.
+
+Every envelope is strictly validated before anything is written: it must be a
+JSON object with a positive integer `seq`, `from`/`to` in the protocol roles,
+`kind` in the protocol kinds, `payload` as an object, bounded string fields,
+and no prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
+anywhere in the envelope. The whole import is rejected (nothing written, exit 1)
+with up to 5 bounded issues (no payload echo) when any envelope is invalid or
+cannot be accepted. Accepted
+envelopes are renumbered densely `1..N` in input order and serialized one JSON
+object per line with `\n`; every other field/value is preserved verbatim.
+
+The target name is `--name`, else the export's `name` (a trailing `.jsonl` is
+stripped), else the input file stem. It is validated with the same flattened
+session-name rules the server uses (a safe basename ending in `.jsonl`, no path
+separators). An existing target is refused unless `--force`; `--force` replaces
+it atomically (temp file + rename, so the previous file is preserved on
+failure).
+
+The import refuses while the store writer lock is live (pid alive; `EPERM`
+counts as alive). It writes into the layout the store uses: flat by default, or
+`<project>/<stem>/session.jsonl` when `.layout.json` selects the directory
+layout (a missing layout marker means flat). A fresh empty store may be
+created. No metadata/title sidecars are created; the session title derives from
+the first operator message on read.
+
+`--dry-run` validates and reports without writing. `--json` emits
+`{ok,name,path,layout,envelopes,renumbered,dry_run,replaced}` on success; on
+failure it emits `{ok:false,error,kind,...}` with `kind` `usage` or `refusal`.
+Exit codes follow the sessions commands: 0 success, 1 refusal/write/validation
+failure, 2 usage.
+
+```powershell
+node dist/cli.js sessions import session.json --sessions-dir sessions
+node dist/cli.js sessions import session.jsonl --name imported --dry-run --json
+node dist/cli.js sessions import session.json --force --sessions-dir sessions
+```
+
 #### `sessions fork <name> [--at <seq>] [--name <new>]`
 
 Copy a session (or its first `--at` envelopes) into a new session file, for
@@ -2695,9 +2739,12 @@ them):
   `run --task-file <path>` feed the task without shell quoting, and
   `run`/`chat --dry-run` print the resolved plan (config, tools, session,
   compaction, limits) with no model call and no session write.
-- **Session search, export, fork and rewind** — `sessions search <query>`
+- **Session search, export, import, fork and rewind** — `sessions search <query>`
   (human or `--json`, bounded snippets, newest sessions first),
   `sessions export <name> [--format markdown|json|html] [--output <path>]`,
+  `sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]`
+  (strict validation, dense `seq` renumbering, atomic write, no metadata
+  sidecar; refuses a live writer lock),
   `sessions fork <name> [--at <seq>] [--name <new>]` (a verbatim prefix copy
   with an additive `parent` lineage link; the source is never modified) and
   `sessions rewind <name> --turns <n>` (drop the last operator turns; the

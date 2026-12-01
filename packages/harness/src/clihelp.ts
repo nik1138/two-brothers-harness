@@ -944,7 +944,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, undo, migrate, back up and restore stored sessions",
+  summary: "list, read, search, export, fork, rewind, undo, migrate, import, back up and restore stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -955,6 +955,7 @@ defineCommand({
     "sessions rewind <name> --turns <n> [--json]",
     "sessions undo <name> [--run <id>] [--apply] [--discard] [--json]",
     "sessions migrate [--sessions-dir <dir>] [--dry-run] [--force] [--json]",
+    "sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]",
     "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]",
     "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
   ],
@@ -963,24 +964,28 @@ defineCommand({
     "(derived from the first operator message), envelope counts and the " +
     "last-modified time. Mostly read-only: listing, show, search and export " +
     "never change a file; `sessions fork` creates a new session file (the " +
-    "source is never modified) and `sessions rewind` rewrites one, dropping the " +
+    "source is never modified), `sessions rewind` rewrites one, dropping the " +
     "removed runs' tool/approval history sidecar while keeping the transcript " +
-    "that remains. Subcommands: `sessions show <name>` prints one session's " +
-    "summary and its protocol envelopes, `sessions search <query>` full-text " +
-    "searches every session (title and envelope text), `sessions export " +
-    "<name>` renders one session as a Markdown, JSON or self-contained HTML " +
-    "document, `sessions fork <name>` copies a session (or a prefix) into a " +
-    "new session file with a local lineage link, and `sessions rewind <name> " +
-    "--turns <n>` drops the last n operator turns from a session. " +
-    "`sessions undo <name>` previews/apply/discards a workspace-bound run's " +
-    "captured file mutations through the session's linked workspace. " +
-    "`sessions migrate` moves flat `<sessions-dir>/<name>.jsonl` files into the " +
-    "project/session directory layout (`<project>/<name>/session.jsonl` plus " +
-    "`meta.json` and `events.jsonl`), preserving bytes and sidecars; `--dry-run` " +
-    "`sessions backup` takes a quiescent local snapshot of the " +
-    "sessions store into `--out`, writing `backup-manifest.json` last (no " +
-    "remote upload). `--compress` gzips each file and writes a v2 manifest " +
-    "(plain backups stay v1). `--dry-run` reports what would be copied. " +
+    "that remains, and `sessions import` validates and writes one exported " +
+    "session into the store. Subcommands: `sessions show <name>` prints one " +
+    "session's summary and its protocol envelopes, `sessions search <query>` " +
+    "full-text searches every session (title and envelope text), `sessions " +
+    "export <name>` renders one session as a Markdown, JSON or self-contained " +
+    "HTML document, `sessions fork <name>` copies a session (or a prefix) into " +
+    "a new session file with a local lineage link, `sessions rewind <name> " +
+    "--turns <n>` drops the last n operator turns from a session, and " +
+    "`sessions import <file>` brings one exported session into the store " +
+    "(strict validation, dense seq renumbering, atomic write; no metadata " +
+    "sidecar). `sessions undo <name>` previews/apply/discards a " +
+    "workspace-bound run's captured file mutations through the session's " +
+    "linked workspace. `sessions migrate` moves flat " +
+    "`<sessions-dir>/<name>.jsonl` files into the project/session directory " +
+    "layout (`<project>/<name>/session.jsonl` plus `meta.json` and " +
+    "`events.jsonl`), preserving bytes and sidecars; `--dry-run` reports the " +
+    "plan. `sessions backup` takes a quiescent local snapshot of the sessions " +
+    "store into `--out`, writing `backup-manifest.json` last (no remote " +
+    "upload). `--compress` gzips each file and writes a v2 manifest (plain " +
+    "backups stay v1). `--dry-run` reports what would be copied. " +
     "`sessions restore` verifies a backup manifest and restores it atomically " +
     "into `--sessions-dir`; stored hashes/sizes are verified first, compressed " +
     "entries are decompressed with a bounded output, and uncompressed hashes " +
@@ -1008,7 +1013,7 @@ defineCommand({
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo/backup/restore/migrate result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/undo/migrate/import/backup/restore result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",
@@ -1017,14 +1022,14 @@ defineCommand({
     out: "backup: destination directory for the snapshot (required)",
     from: "restore: backup directory containing backup-manifest.json (required)",
     at: "fork: last envelope seq to copy (1..last; default the whole session)",
-    name: "fork: explicit new session name (default <source>-fork-<k>; never overwrites)",
+    name: "fork/import: explicit session name (fork default <source>-fork-<k>; import default export name or input file stem; never overwrites without --force on import)",
     turns: "rewind: number of operator turns to remove (strict integer 1-100)",
     run: "undo: run id (default: the session's newest undo record)",
     apply: "undo: restore/delete the reversible files instead of previewing",
     discard: "undo: drop the record and collect unreferenced blobs (cannot combine with --apply)",
-    "dry-run": "migrate/backup/restore: report the plan without writing",
+    "dry-run": "migrate/import/backup/restore: report the plan without writing",
     force:
-      "migrate/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure",
+      "migrate/import/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); import may replace an existing session atomically; backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure",
   },
   details: [
     "Subcommands:",
@@ -1036,6 +1041,7 @@ defineCommand({
     "  rewind <name>   drop the last operator turns from a session",
     "  undo <name>     preview/apply/discard a run's captured file changes",
     "  migrate         move flat sessions into the directory layout",
+    "  import <file>   validate and import one exported session into the store",
     "  backup          snapshot the sessions store into --out (quiescent, local)",
     "  restore         verify and atomically restore a backup into --sessions-dir",
   ],
@@ -1057,6 +1063,9 @@ defineCommand({
     "two-brothers sessions undo s --run run-1 --discard",
     "two-brothers sessions migrate --dry-run",
     "two-brothers sessions migrate --json",
+    "two-brothers sessions import session.json --sessions-dir sessions",
+    "two-brothers sessions import session.jsonl --name imported --dry-run --json",
+    "two-brothers sessions import session.json --force --sessions-dir sessions",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --compress",
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --dry-run --json",

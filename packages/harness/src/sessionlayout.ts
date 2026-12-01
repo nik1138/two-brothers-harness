@@ -458,6 +458,21 @@ export class SessionLayout {
   }
 
   /**
+   * Read-only path plan for a new session: like `materialize()` but never
+   * creates directories or files. Used by dry-run flows that must report the
+   * target path/layout without mutating the store.
+   */
+  plan(rawName: unknown, projectPath?: string | null): SessionLocation {
+    const existing = this.resolve(rawName);
+    if (existing !== null) return existing;
+    const name = canonicalSessionName(rawName);
+    if (name === null) throw new Error(`invalid session name: ${String(rawName)}`);
+    if (this.mode() === "flat") return flatLocation(this.root, name);
+    const project = projectPath ?? this.defaultProject;
+    return dirLocation(this.root, projectKeyFor(project), name);
+  }
+
+  /**
    * Materialize a new session under an already-computed project key (used by
    * fork/migration, which preserve the source's project). Falls back to the
    * flat layout while the store is still unmigrated. The key must be a single
