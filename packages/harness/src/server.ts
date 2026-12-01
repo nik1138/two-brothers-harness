@@ -5095,7 +5095,13 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       headers["Content-Security-Policy"] =
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
     } else if (opts.isAsset) {
-      headers["Cache-Control"] = "public, max-age=31536000, immutable";
+      const base = path.basename(filePath);
+      // Vite-style content hash: -<8+ chars>.<ext> (e.g. main-abc12345.js)
+      if (/-[A-Za-z0-9_-]{8,}\.[^.]+$/.test(base)) {
+        headers["Cache-Control"] = "public, max-age=31536000, immutable";
+      } else {
+        headers["Cache-Control"] = "no-cache";
+      }
     } else {
       headers["Cache-Control"] = "no-cache";
     }

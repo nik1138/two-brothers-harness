@@ -6415,7 +6415,8 @@ test("static web responses include security headers and caching rules", async ()
   try {
     fs.mkdirSync(path.join(webTmp.root, "assets"), { recursive: true });
     fs.writeFileSync(path.join(webTmp.root, "index.html"), "<!doctype html><html><head></head><body>hi</body></html>", "utf-8");
-    fs.writeFileSync(path.join(webTmp.root, "assets", "main.js"), "console.log('ok');", "utf-8");
+    fs.writeFileSync(path.join(webTmp.root, "assets", "main-abc12345.js"), "console.log('ok');", "utf-8");
+    fs.writeFileSync(path.join(webTmp.root, "assets", "main.js"), "console.log('nohash');", "utf-8");
     const srv = await startServer({ webDist: webTmp.root, configFactory: mockConfig() });
     try {
       const rRoot = await getRaw(srv.base, "/");
@@ -6440,14 +6441,20 @@ test("static web responses include security headers and caching rules", async ()
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       );
 
-      const rAsset = await getRaw(srv.base, "/assets/main.js");
-      assert.equal(rAsset.status, 200);
-      assert.equal(rAsset.headers["x-content-type-options"], "nosniff");
-      assert.equal(rAsset.headers["cache-control"], "public, max-age=31536000, immutable");
+      // Vite-hashed asset: immutable
+      const rAssetHashed = await getRaw(srv.base, "/assets/main-abc12345.js");
+      assert.equal(rAssetHashed.status, 200);
+      assert.equal(rAssetHashed.headers["x-content-type-options"], "nosniff");
+      assert.equal(rAssetHashed.headers["cache-control"], "public, max-age=31536000, immutable");
 
-      const hAsset = await headRaw(srv.base, "/assets/main.js");
-      assert.equal(hAsset.status, 200);
-      assert.equal(hAsset.headers["cache-control"], "public, max-age=31536000, immutable");
+      const hAssetHashed = await headRaw(srv.base, "/assets/main-abc12345.js");
+      assert.equal(hAssetHashed.status, 200);
+      assert.equal(hAssetHashed.headers["cache-control"], "public, max-age=31536000, immutable");
+
+      // Non-hashed asset under /assets/: must NOT be immutable
+      const rAssetPlain = await getRaw(srv.base, "/assets/main.js");
+      assert.equal(rAssetPlain.status, 200);
+      assert.equal(rAssetPlain.headers["cache-control"], "no-cache");
 
       const rSpa = await getRaw(srv.base, "/some/deep/path");
       assert.equal(rSpa.status, 200);

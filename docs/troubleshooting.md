@@ -315,7 +315,7 @@ All served app files include: `X-Content-Type-Options: nosniff`, `Referrer-Polic
 HTML responses (`/`, SPA fallback, and any `.html`): `Cache-Control: no-cache` (must revalidate) plus a strict `Content-Security-Policy`:
 `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`. `style-src 'unsafe-inline'` is required because the web UI (naive-ui) injects inline styles at runtime; we do not allow `unsafe-eval` or inline scripts. The app uses same-origin `fetch`/SSE to `/api/*`, so `connect-src 'self'` is sufficient (no extra connect sources needed).
 
-Hashed `/assets/*` files (200): `Cache-Control: public, max-age=31536000, immutable`. The `/assets/*` 404 and other non-hashed static files use a conservative `Cache-Control: no-cache` and must not claim immutability. HEAD responses use the same headers as GET with no body.
+Vite-hashed `/assets/*` files (200, basename matching Vite content hash, e.g. `name-<hash>.<ext>`): `Cache-Control: public, max-age=31536000, immutable`. Non-hashed files under `/assets/*` (200) use conservative `Cache-Control: no-cache`. The `/assets/*` 404 and other non-hashed static files use conservative `Cache-Control: no-cache` and must not claim immutability. HEAD responses use the same headers as GET with no body.
 
 Notes: this is enforced by the backend that serves the built `web/dist`; a browser-gate verification in a merged tree is the practical proof that CSP does not break the built app.
 
