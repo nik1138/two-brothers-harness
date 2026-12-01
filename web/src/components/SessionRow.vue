@@ -35,6 +35,8 @@ const emit = defineEmits<{
   deleted: [name: string]
   /** A fork was created under this name; the parent refreshes and opens it. */
   forked: [name: string]
+  /** Pin or unpin this session (optimistic update handled by the parent). */
+  setPinned: [name: string, pinned: boolean]
 }>()
 
 const message = useMessage()
@@ -76,10 +78,10 @@ const menuId = `session-menu-${useId()}`
 
 const MENU_WIDTH = 196
 /**
- * Enough for the growing action list (rename, three export rows, fork with its
- * hint line, delete) plus gaps/padding; used only to pick above/below placement.
+ * Enough for the growing action list (rename, pin, three export rows, fork with
+ * its hint line, delete) plus gaps/padding; used only to pick above/below placement.
  */
-const MENU_HEIGHT = 268
+const MENU_HEIGHT = 304
 
 /**
  * Whether forking is available for this row (never while a run is active or
@@ -216,6 +218,11 @@ function startRename() {
     renameInput.value?.focus()
     renameInput.value?.select()
   })
+}
+
+function togglePin() {
+  closeMenu(false)
+  emit('setPinned', props.session.name, !props.session.pinned)
 }
 
 /** Leave the inline editor and put focus back on the row's menu trigger. */
@@ -373,6 +380,14 @@ onUnmounted(() => {
       >
         <span class="session-title">{{ title }}</span>
         <span
+          v-if="session.pinned"
+          class="pin-indicator"
+          aria-hidden="true"
+          title="Pinned"
+        >
+          <AppIcon name="pin" :size="11" />
+        </span>
+        <span
           v-if="showStatus"
           class="session-status"
           :class="`tone-${statusView.tone}`"
@@ -422,11 +437,24 @@ onUnmounted(() => {
             role="menuitem"
             class="row-menu-item"
             aria-label="Rename session"
+            data-menu-action="rename"
             :disabled="busy"
             @click="startRename"
           >
             <AppIcon name="pencil" class="icon" />
             <span>Rename</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="row-menu-item"
+            :aria-label="session.pinned ? 'Unpin session' : 'Pin session'"
+            data-menu-action="pin"
+            :disabled="busy || exporting || forking"
+            @click="togglePin"
+          >
+            <AppIcon name="pin" class="icon" />
+            <span>{{ session.pinned ? 'Unpin' : 'Pin' }}</span>
           </button>
           <button
             type="button"
@@ -579,6 +607,14 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.pin-indicator {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  opacity: 0.9;
 }
 
 .session-status {

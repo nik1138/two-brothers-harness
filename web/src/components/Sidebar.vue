@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { NScrollbar } from 'naive-ui'
 import { filterSessions } from '../sessionFilter'
+import { sortSessionsPinnedFirst } from '../sessionSort'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
 import type { SessionInfo, Workspace } from '../types'
@@ -37,6 +38,8 @@ const emit = defineEmits<{
   deleted: [name: string]
   /** A session was forked; the parent refreshes the list and opens the new one. */
   forked: [name: string]
+  /** Pin or unpin a session (optimistic update handled by the shell). */
+  setPinned: [name: string, pinned: boolean]
   /** Footer: open the settings dialog. */
   openSettings: []
   /** Footer: the user picked a theme preference. */
@@ -128,17 +131,17 @@ const displayGroups = computed<DisplayGroup[]>(() => {
       key: workspace.id,
       label: workspace.name,
       unassigned: false,
-      items: sessionsByKey.get(workspace.id) ?? [],
+      items: sortSessionsPinnedFirst(sessionsByKey.get(workspace.id) ?? []),
     })
     sessionsByKey.delete(workspace.id)
   }
   for (const [key, items] of sessionsByKey) {
     if (!key) continue
-    out.push({ key, label: 'Unknown workspace', unassigned: false, items })
+    out.push({ key, label: 'Unknown workspace', unassigned: false, items: sortSessionsPinnedFirst(items) })
   }
   const unassigned = sessionsByKey.get('')
   if (unassigned?.length) {
-    out.push({ key: '', label: 'Unassigned', unassigned: true, items: unassigned })
+    out.push({ key: '', label: 'Unassigned', unassigned: true, items: sortSessionsPinnedFirst(unassigned) })
   }
   return out
 })
@@ -164,7 +167,7 @@ interface GroupView extends DisplayGroup {
 /** Filter results stay flat: one unlabelled group with every match. */
 const groupViews = computed<GroupView[]>(() => {
   if (filtering.value) {
-    const items = filteredSessions.value
+    const items = sortSessionsPinnedFirst(filteredSessions.value)
     return [
       {
         key: 'filter',
@@ -553,6 +556,7 @@ onUnmounted(() => {
             @refresh="emit('refresh')"
             @deleted="onRowDeleted"
             @forked="emit('forked', $event)"
+            @set-pinned="(name: string, pinned: boolean) => emit('setPinned', name, pinned)"
             @rename-workspace="onGroupRename"
             @move-workspace="onGroupMove"
             @drag-start="startWorkspaceDrag"
