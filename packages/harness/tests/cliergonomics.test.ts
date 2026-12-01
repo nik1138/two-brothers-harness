@@ -1022,6 +1022,7 @@ test("sessions --json: a stable array of session summaries", async () => {
       "envelopes",
       "updated",
       "error",
+      "pinned",
     ]);
     assert.equal(parsed[0].title, "Alpha task");
     assert.equal(parsed[0].envelopes, 3);
