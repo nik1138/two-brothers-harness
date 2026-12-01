@@ -20,6 +20,12 @@
  *                JSON.parse error message can quote them (API keys included).
  *   sessions-dir writability probe; a missing directory is a warn ("will be
  *                created on first run") because doctor must not create it
+ *   sessions-integrity read-only session JSONL integrity scan across both layouts:
+ *                enumerates flat and directory session files (bounded to 500 files,
+ *                4 MiB per file, 16 MiB total), classifies ok/torn-trailing/
+ *                interior-corrupt/unreadable, and detects leftover backup/restore
+ *                staging entries at the store root. Missing dir skips (sessions-dir's
+ *                business); any issue or leftover warns, never fails.
  *   writer-lock  sessions store writer lock (.writer.json): absent = pass, a
  *                live lock = warn naming owner/pid/created, a stale lock = warn
  *                with host-qualified safe-removal guidance, unreadable/malformed/
@@ -80,7 +86,7 @@ import {
 } from "./credential_origin.ts";
 import { plainCliStyle, type CliStyle } from "./clistyle.ts";
 import type { ThemeToken } from "./tui/theme.ts";
-import { SESSION_LOCK_FILE } from "./sessionlayout.ts";
+import { SESSION_LOCK_FILE, SessionLayout } from "./sessionlayout.ts";
 import {
   defaultTuiHistoryPath,
   loadHistory,
@@ -158,6 +164,11 @@ export interface DoctorOptions {
    * `"unknown"`. Injected so tests stay hermetic and never signal real pids.
    */
   isProcessAlive?: (pid: number) => boolean | "unknown";
+  /**
+   * Injectable file reader for the sessions-integrity check (returns UTF-8
+   * text, or throws). Additive seam for hermetic unreadable-file tests.
+   */
+  readSessionFileForIntegrity?: (filePath: string) => string;
 }
 
 /** Endpoint probe timeout used when `timeoutMs` is unset or non-positive. */
@@ -340,6 +351,157 @@ function checkSessionsDir(dir: string): DoctorCheck {
     );
   }
   return makeCheck(id, label, "pass", `writable: ${dir}`);
+}
+
+// ---------------------------------------------------------------------------
+// sessions integrity
+// ---------------------------------------------------------------------------
+
+const SESSIONS_INTEGRITY_MAX_FILES = 500;
+const SESSIONS_INTEGRITY_MAX_FILE_BYTES = 4 * 1024 * 1024;
+const SESSIONS_INTEGRITY_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const SESSIONS_INTEGRITY_EXAMPLE_LIMIT = 3;
+
+function isSessionBackupRestoreLeftover(name: string): boolean {
+  return /^\.tmp-.+-(?:backup|restore)-\d+-[0-9a-f]+$/i.test(name) ||
+    /^\.old-.+-(?:restore-)?\d+-[0-9a-f]+$/i.test(name);
+}
+
+function countSessionStoreLeftovers(dir: string): number {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let count = 0;
+  for (const entry of entries) {
+    if (isSessionBackupRestoreLeftover(entry.name)) count += 1;
+  }
+  return count;
+}
+
+type SessionIntegrityKind = "ok" | "torn-trailing" | "interior-corrupt" | "unreadable";
+
+function classifySessionFile(filePath: string, readFile?: (filePath: string) => string): SessionIntegrityKind {
+  let text: string;
+  try {
+    text = readFile ? readFile(filePath) : fs.readFileSync(filePath, "utf-8");
+  } catch {
+    return "unreadable";
+  }
+  const lines = text.split(/\r?\n/);
+  // Drop a single trailing empty line produced by a final newline.
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length === 0) return "ok";
+  let lastNonEmpty = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i].trim() !== "") { lastNonEmpty = i; break; }
+  }
+  if (lastNonEmpty < 0) return "ok";
+  const bad: number[] = [];
+  for (let i = 0; i <= lastNonEmpty; i += 1) {
+    const line = lines[i];
+    if (line.trim() === "") continue;
+    try {
+      JSON.parse(line);
+    } catch {
+      bad.push(i);
+    }
+  }
+  if (bad.length === 0) return "ok";
+  if (bad.length === 1 && bad[0] === lastNonEmpty) return "torn-trailing";
+  return "interior-corrupt";
+}
+
+function checkSessionsIntegrity(dir: string, readFile?: (filePath: string) => string): DoctorCheck {
+  const id = "sessions-integrity";
+  const label = "Session store integrity";
+  try {
+    if (!fs.statSync(dir).isDirectory()) {
+      return makeCheck(id, label, "skip", `${dir} is not a directory — see Sessions directory check`);
+    }
+  } catch (exc) {
+    if (isMissingPath(exc)) {
+      return makeCheck(id, label, "skip", `${dir} not found — see Sessions directory check`);
+    }
+    return makeCheck(id, label, "skip", `cannot inspect ${dir} — see Sessions directory check`);
+  }
+
+  let locations;
+  try {
+    locations = new SessionLayout(dir).list();
+  } catch (exc) {
+    return makeCheck(id, label, "warn", `could not enumerate sessions: ${shortError(exc)}`);
+  }
+
+  let scanned = 0;
+  let skippedSize = 0;
+  let skippedLimit = 0;
+  let totalBytes = 0;
+  let ok = 0;
+  let tornTrailing = 0;
+  let interiorCorrupt = 0;
+  let unreadable = 0;
+  const examples: string[] = [];
+
+  for (let i = 0; i < locations.length; i += 1) {
+    if (i >= SESSIONS_INTEGRITY_MAX_FILES) {
+      skippedLimit += locations.length - i;
+      break;
+    }
+    const loc = locations[i];
+    const filePath = loc.sessionPath;
+    let size: number;
+    try {
+      size = fs.statSync(filePath).size;
+    } catch {
+      unreadable += 1;
+      scanned += 1;
+      if (examples.length < SESSIONS_INTEGRITY_EXAMPLE_LIMIT) examples.push(loc.name);
+      continue;
+    }
+    if (size > SESSIONS_INTEGRITY_MAX_FILE_BYTES) {
+      skippedSize += 1;
+      continue;
+    }
+    if (totalBytes + size > SESSIONS_INTEGRITY_MAX_TOTAL_BYTES) {
+      skippedLimit += 1;
+      continue;
+    }
+    totalBytes += size;
+    scanned += 1;
+    const kind = classifySessionFile(filePath, readFile);
+    if (kind === "ok") { ok += 1; continue; }
+    if (kind === "torn-trailing") tornTrailing += 1;
+    else if (kind === "interior-corrupt") interiorCorrupt += 1;
+    else unreadable += 1;
+    if (examples.length < SESSIONS_INTEGRITY_EXAMPLE_LIMIT) examples.push(loc.name);
+  }
+
+  let leftovers = 0;
+  try {
+    leftovers = countSessionStoreLeftovers(dir);
+  } catch {
+    leftovers = 0;
+  }
+
+  const bad = tornTrailing + interiorCorrupt + unreadable;
+  const skipped = skippedSize + skippedLimit;
+  const parts: string[] = [
+    `scanned ${scanned}` + (skipped > 0 ? `, skipped ${skipped} (${skippedSize} over size, ${skippedLimit} over limit)` : ""),
+    `ok ${ok}`,
+    `torn-trailing ${tornTrailing}`,
+    `interior-corrupt ${interiorCorrupt}`,
+    `unreadable ${unreadable}`,
+    `leftovers ${leftovers}`,
+  ];
+  if (examples.length > 0) parts.push(`examples: ${examples.join(", ")}`);
+  const detail = parts.join("; ");
+  if (bad === 0 && leftovers === 0) {
+    return makeCheck(id, label, "pass", detail);
+  }
+  return makeCheck(id, label, "warn", detail);
 }
 
 // ---------------------------------------------------------------------------
@@ -1150,6 +1312,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     await runCheck("engine", "Node engine", () => checkEngine());
     await runCheck("settings", "Settings file", () => checkSettings(settingsPath));
     await runCheck("sessions-dir", "Sessions directory", () => checkSessionsDir(sessionsDir));
+    await runCheck("sessions-integrity", "Session store integrity", () => checkSessionsIntegrity(sessionsDir, raw.readSessionFileForIntegrity));
     await runCheck("writer-lock", "Writer lock", () => checkWriterLock(sessionsDir, isProcessAlive));
     await runCheck("roles", "Role configuration", () => checkRoles(config));
     await runCheck("endpoint", "Provider endpoint", () => checkEndpoint(config, raw));

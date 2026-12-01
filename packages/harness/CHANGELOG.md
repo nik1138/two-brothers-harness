@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`doctor` session-store integrity check:** `two-brothers doctor` now
+  includes a read-only `sessions-integrity` check (deterministic order, after
+  `sessions-dir`) that scans session JSONL files in both layouts (flat and
+  `<project>/<stem>/session.jsonl`), bounded to 500 files, 4 MiB per file and
+  16 MiB total. It classifies `ok`, `torn-trailing` (only the final non-empty
+  line fails to parse), `interior-corrupt`, and `unreadable`, and detects
+  leftover interrupted `sessions backup`/`restore` staging entries at the store
+  root. Missing sessions dir is skipped (the `sessions-dir` check owns it). Any
+  issue or leftover warns (never fails), with scanned/skipped counts, per-class
+  counts, up to three example names and leftover count. No files are written or
+  deleted. Docs: `docs/cli-reference.md`, `docs/troubleshooting.md`, `docs/session-storage.md`.
+
 - **`doctor` reports the sessions-store writer lock:** `two-brothers doctor`
   now includes a read-only `writer-lock` check (deterministic order, after
   `sessions-dir`) for `<sessions-dir>/.writer.json`. An absent lock passes; a

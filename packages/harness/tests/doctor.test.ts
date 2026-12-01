@@ -188,6 +188,7 @@ test("report lists every check in deterministic order and is stable across runs"
         "engine",
         "settings",
         "sessions-dir",
+        "sessions-integrity",
         "writer-lock",
         "roles",
         "endpoint",
@@ -797,7 +798,7 @@ test("web assets default to the packaged/repo candidates without throwing", asyn
     });
     const web = requireCheck(report, "web-assets");
     assert.ok(["pass", "warn"].includes(web.status));
-    assert.equal(report.checks.length, 11);
+    assert.equal(report.checks.length, 12);
   });
 });
 
@@ -1227,6 +1228,155 @@ test("mcp-config: --json carries the check additively and stays warn-tolerant", 
 });
 
 // ---------------------------------------------------------------------------
+// sessions-integrity
+// ---------------------------------------------------------------------------
+
+test("sessions-integrity: clean store (both layouts) passes", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    // flat layout
+    writeFileAt(path.join(sessionsDir, "alpha.jsonl"), '{"type":"message"}\n{"type":"message"}\n');
+    // directory layout
+    writeFileAt(
+      path.join(sessionsDir, "proj", "beta", "session.jsonl"),
+      '{"type":"message"}\n',
+    );
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "pass");
+    assert.match(check.detail ?? "", /scanned 2/);
+    assert.match(check.detail ?? "", /ok 2/);
+    assert.match(check.detail ?? "", /torn-trailing 0/);
+    assert.match(check.detail ?? "", /interior-corrupt 0/);
+    assert.match(check.detail ?? "", /unreadable 0/);
+    assert.match(check.detail ?? "", /leftovers 0/);
+  });
+});
+
+test("sessions-integrity: torn trailing line warns", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    writeFileAt(
+      path.join(sessionsDir, "torn.jsonl"),
+      '{"type":"message"}\n{"broken"\n',
+    );
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "warn");
+    assert.match(check.detail ?? "", /torn-trailing 1/);
+    assert.match(check.detail ?? "", /interior-corrupt 0/);
+    assert.match(check.detail ?? "", /examples: torn\.jsonl/);
+  });
+});
+
+test("sessions-integrity: interior corrupt line warns", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    writeFileAt(
+      path.join(sessionsDir, "bad.jsonl"),
+      '{"ok":1}\n{broken\n{"ok":2}\n',
+    );
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "warn");
+    assert.match(check.detail ?? "", /interior-corrupt 1/);
+    assert.match(check.detail ?? "", /torn-trailing 0/);
+    assert.match(check.detail ?? "", /examples: bad\.jsonl/);
+  });
+});
+
+test("sessions-integrity: leftover backup/restore staging entry warns", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.mkdirSync(path.join(sessionsDir, ".tmp-sessions-backup-1234-abcd"), { recursive: true });
+    fs.mkdirSync(path.join(sessionsDir, ".tmp-sessions-restore-5678-ef01"), { recursive: true });
+    fs.mkdirSync(path.join(sessionsDir, ".old-sessions-restore-9999-aa00"), { recursive: true });
+    writeFileAt(path.join(sessionsDir, "ok.jsonl"), '{"type":"message"}\n');
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "warn");
+    assert.match(check.detail ?? "", /leftovers 3/);
+    assert.match(check.detail ?? "", /torn-trailing 0/);
+    assert.match(check.detail ?? "", /interior-corrupt 0/);
+  });
+});
+
+test("sessions-integrity: size and limit skips are counted", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    // over per-file cap (4 MiB)
+    fs.writeFileSync(path.join(sessionsDir, "big.jsonl"), Buffer.alloc(4 * 1024 * 1024 + 1, 0x20));
+    // over file-count limit: create 501 small files (total 502 including big)
+    for (let i = 0; i < 501; i += 1) {
+      writeFileAt(path.join(sessionsDir, `s${String(i).padStart(3, "0")}.jsonl`), '{"ok":1}\n');
+    }
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "pass");
+    assert.match(check.detail ?? "", /skipped \d+/);
+    assert.match(check.detail ?? "", /over size, \d+ over limit/);
+    // big file counted as size skip; 501+ files cause limit skips
+    const detail = check.detail ?? "";
+    const sizeMatch = /skipped \d+ \((\d+) over size, (\d+) over limit\)/.exec(detail);
+    assert.ok(sizeMatch, detail);
+    assert.ok(Number(sizeMatch[1]) >= 1, detail);
+    assert.ok(Number(sizeMatch[2]) >= 1, detail);
+  });
+});
+
+test("sessions-integrity: missing sessions dir skips", async () => {
+  await withTempDir(async (dir) => {
+    const report = await runDoctor(baseOptions(dir));
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "skip");
+    assert.match(check.detail ?? "", /see Sessions directory check/);
+  });
+});
+
+test("sessions-integrity: JSON report contains the check and order/count update", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const report = await runDoctor(baseOptions(dir));
+    const body = JSON.parse(JSON.stringify(report)) as DoctorReport;
+    const check = body.checks.find((entry) => entry.id === "sessions-integrity");
+    assert.ok(check, "machine report contains sessions-integrity");
+    assert.equal(check.label, "Session store integrity");
+    assert.equal(check.status, "pass");
+    assert.deepEqual(Object.keys(check).sort(), ["detail", "id", "label", "status"]);
+    const ids = body.checks.map((entry) => entry.id);
+    assert.equal(ids.indexOf("sessions-integrity"), ids.indexOf("sessions-dir") + 1);
+    assert.equal(ids.indexOf("writer-lock"), ids.indexOf("sessions-integrity") + 1);
+    assert.equal(body.checks.length, 12);
+  });
+});
+
+test("sessions-integrity: unreadable file warns via injectable read seam", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    const target = path.join(sessionsDir, "locked.jsonl");
+    writeFileAt(target, '{"ok":1}\n');
+    writeFileAt(path.join(sessionsDir, "fine.jsonl"), '{"ok":2}\n');
+    const report = await runDoctor(
+      baseOptions(dir, {
+        readSessionFileForIntegrity: (filePath) => {
+          if (path.resolve(filePath) === path.resolve(target)) {
+            throw new Error("EACCES: permission denied");
+          }
+          return fs.readFileSync(filePath, "utf-8");
+        },
+      }),
+    );
+    const check = requireCheck(report, "sessions-integrity");
+    assert.equal(check.status, "warn");
+    assert.match(check.detail ?? "", /unreadable 1/);
+    assert.match(check.detail ?? "", /examples: locked\.jsonl/);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // writer lock
 // ---------------------------------------------------------------------------
 
@@ -1411,13 +1561,13 @@ test("runDoctor never throws on partial or hostile input and still reports every
       settingsPath: path.join(dir, "settings.json"),
       webRoots: [],
     } as DoctorOptions);
-    assert.equal(partial.checks.length, 11);
+    assert.equal(partial.checks.length, 12);
     assert.equal(partial.ok, false, "openai roles without a base URL fail");
     assert.match(requireCheck(partial, "roles").detail ?? "", /no senior base URL/);
 
     const noOptions = await runDoctor({ cwd: dir } as unknown as DoctorOptions);
     assert.equal(typeof noOptions.ok, "boolean");
-    assert.equal(noOptions.checks.length, 11);
+    assert.equal(noOptions.checks.length, 12);
 
     const hostile = await runDoctor({
       config: makeConfig({ provider: "mock" }),
@@ -1427,7 +1577,7 @@ test("runDoctor never throws on partial or hostile input and still reports every
       webRoots: ["", 42 as unknown as string, path.join(dir, "web")],
       timeoutMs: Number.NaN,
     } as unknown as DoctorOptions);
-    assert.equal(hostile.checks.length, 11);
+    assert.equal(hostile.checks.length, 12);
     assert.ok(hostile.checks.every((check) => typeof check.label === "string"));
   });
 });

@@ -174,6 +174,7 @@ target sessions directory.
 two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]
 ```
 
+- **Pre-restore diagnostic:** run `two-brothers doctor --sessions-dir <dir>` and check `sessions-integrity` (read-only, warn-only) for torn/corrupt/unreadable session JSONL or interrupted backup/restore staging leftovers before restoring.
 - **Verify first:** restore validates `backup-manifest.json` (`format_version`,
   safe relative file paths with no absolute/`..`/drive/empty components, hex
   sha256, integer bytes) and verifies every manifest entry exists as a regular
@@ -202,7 +203,7 @@ two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [-
 
 ## Operational checks
 
-- `two-brothers doctor --sessions-dir <dir>` still checks writability.
+- `two-brothers doctor --sessions-dir <dir>` checks writability and session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic).
 - `two-brothers sessions --sessions-dir <dir>` lists both layouts.
 - `serve`/TUI hold `<sessions-dir>/.writer.json` while running; migration and
   `spill gc` briefly take the same lock and refuse while it names a live pid.
