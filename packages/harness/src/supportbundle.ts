@@ -171,7 +171,27 @@ function defaultSupportFileName(date: Date): string {
   return `two-brothers-support-${formatUtcTimestamp(date)}.json`;
 }
 
-function resolveOutputPath(cwd: string, out: string | undefined, date: Date, force: boolean): string {
+function reserveDefaultOutputPath(cwd: string, date: Date): string {
+  const base = formatUtcTimestamp(date);
+  for (let i = 0; i < 10_000; i += 1) {
+    const name = i === 0
+      ? `two-brothers-support-${base}.json`
+      : `two-brothers-support-${base}-${i}.json`;
+    const candidate = path.resolve(cwd, name);
+    try {
+      const fd = fs.openSync(candidate, "wx");
+      fs.closeSync(fd);
+      return candidate;
+    } catch (exc) {
+      const code = (exc as NodeJS.ErrnoException | null | undefined)?.code;
+      if (code === "EEXIST") continue;
+      throw exc;
+    }
+  }
+  throw new Error("could not allocate a default support bundle filename");
+}
+
+function resolveOutputPath(cwd: string, out: string | undefined, date: Date, force: boolean): { path: string; reserved: boolean } {
   if (out !== undefined) {
     const trimmed = out.trim();
     if (!trimmed) throw new Error("invalid --out: empty path");
@@ -179,20 +199,12 @@ function resolveOutputPath(cwd: string, out: string | undefined, date: Date, for
     if (fs.existsSync(resolved) && !force) {
       throw new Error(`output already exists: ${resolved} (use --force to overwrite)`);
     }
-    return resolved;
+    return { path: resolved, reserved: false };
   }
-
-  const baseName = defaultSupportFileName(date);
-  let candidate = path.resolve(cwd, baseName);
-  if (!fs.existsSync(candidate)) return candidate;
-  for (let i = 1; i < 10_000; i += 1) {
-    candidate = path.resolve(cwd, `two-brothers-support-${formatUtcTimestamp(date)}-${i}.json`);
-    if (!fs.existsSync(candidate)) return candidate;
-  }
-  throw new Error("could not allocate a default support bundle filename");
+  return { path: reserveDefaultOutputPath(cwd, date), reserved: true };
 }
 
-function atomicWriteJson(targetPath: string, value: unknown): number {
+function atomicWriteJson(targetPath: string, value: unknown, replaceExisting: boolean): number {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
   const payload = JSON.stringify(value, null, 2) + "\n";
@@ -200,18 +212,20 @@ function atomicWriteJson(targetPath: string, value: unknown): number {
   const tmp = path.join(dir, `.tmp-support-${process.pid}-${randomBytes(6).toString("hex")}.json`);
   try {
     fs.writeFileSync(tmp, payload, "utf-8");
-    fs.renameSync(tmp, targetPath);
+    try {
+      fs.renameSync(tmp, targetPath);
+    } catch (exc) {
+      const code = (exc as NodeJS.ErrnoException | null | undefined)?.code;
+      if (replaceExisting && (code === "EEXIST" || code === "EPERM" || code === "EACCES")) {
+        fs.rmSync(targetPath, { force: true });
+        fs.renameSync(tmp, targetPath);
+      } else {
+        throw exc;
+      }
+    }
   } catch (exc) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
-    // Windows rename over existing can fail; force path should have been checked,
-    // but handle defensively for explicit --out --force.
-    try {
-      if (fs.existsSync(targetPath)) fs.rmSync(targetPath, { force: true });
-      fs.renameSync(tmp, targetPath);
-    } catch (exc2) {
-      try { fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
-      throw exc2;
-    }
+    throw exc;
   }
   return bytes;
 }
@@ -459,14 +473,22 @@ export async function writeSupportBundle(options: SupportBundleOptions = {}): Pr
   const cwd = path.resolve(asNonEmptyString(options.cwd) ?? process.cwd());
   const now = options.now ? options.now() : new Date();
   const force = options.force === true;
-  const outPath = resolveOutputPath(cwd, options.out, now, force);
-  const bundle = await buildSupportBundle({ ...options, cwd, now: () => now });
-  // Re-check overwrite for --out before write (defensive; resolveOutputPath already checked).
-  if (options.out !== undefined && fs.existsSync(outPath) && !force) {
-    throw new Error(`output already exists: ${outPath} (use --force to overwrite)`);
+  const target = resolveOutputPath(cwd, options.out, now, force);
+  try {
+    const bundle = await buildSupportBundle({ ...options, cwd, now: () => now });
+    // Re-check overwrite for --out before write (defensive; resolveOutputPath already checked).
+    if (options.out !== undefined && fs.existsSync(target.path) && !force) {
+      throw new Error(`output already exists: ${target.path} (use --force to overwrite)`);
+    }
+    const replaceExisting = force || target.reserved;
+    const bytes = atomicWriteJson(target.path, bundle, replaceExisting);
+    return { path: target.path, bytes };
+  } catch (exc) {
+    if (target.reserved) {
+      try { fs.rmSync(target.path, { force: true }); } catch { /* best effort */ }
+    }
+    throw exc;
   }
-  const bytes = atomicWriteJson(outPath, bundle);
-  return { path: outPath, bytes };
 }
 
 export function formatSupportBundleResult(

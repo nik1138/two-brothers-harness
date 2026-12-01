@@ -177,6 +177,37 @@ describe("support bundle", () => {
     assert.equal(fs.existsSync(sessionsDir), false, "support bundle must not create sessions dir");
   });
 
+  it("does not overwrite a pre-existing same-second default name and produces distinct sequential files", async () => {
+    const root = mkTempDir("supportbundle-race-");
+    const sessionsDir = path.join(root, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const fixedNow = new Date("2026-06-01T12:34:56.000Z");
+    const defaultPath = path.join(root, "two-brothers-support-20260601-123456.json");
+    fs.writeFileSync(defaultPath, "PREEXISTING\n", "utf-8");
+
+    const first = await writeSupportBundle({
+      cwd: root,
+      sessionsDir,
+      env: {},
+      home: root,
+      now: () => fixedNow,
+    });
+    assert.equal(first.path, path.join(root, "two-brothers-support-20260601-123456-1.json"));
+    assert.equal(fs.readFileSync(defaultPath, "utf-8"), "PREEXISTING\n");
+
+    const second = await writeSupportBundle({
+      cwd: root,
+      sessionsDir,
+      env: {},
+      home: root,
+      now: () => fixedNow,
+    });
+    assert.equal(second.path, path.join(root, "two-brothers-support-20260601-123456-2.json"));
+    assert.notEqual(first.path, second.path);
+    assert.equal(fs.existsSync(first.path), true);
+    assert.equal(fs.existsSync(second.path), true);
+  });
+
   it("writes bundles atomically, respects --out/--force, and defaults naming with -1 collisions", async () => {
     const root = mkTempDir("supportbundle-write-");
     const sessionsDir = path.join(root, "sessions");
