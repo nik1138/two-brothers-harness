@@ -667,6 +667,14 @@ watch(
 // -- session rewind (wave 23) -------------------------------------------------
 /** Frozen session/revision/preview snapshot for the open confirmation. */
 const rewindTarget = ref<RewindConfirmationTarget | null>(null)
+// The dialog is bound to the session it was opened for: a sidebar switch,
+// delete, or new-session selection must drop it instead of acting on the wrong
+// session. close/rewound clear the target through their own handlers.
+watch(selected, (name) => {
+  if (rewindTarget.value && rewindTarget.value.session !== name) {
+    rewindTarget.value = null
+  }
+})
 /**
  * What rewind is blocked by right now (the transcript action disables while a
  * run is live or a manual compaction is in flight; the backend also 409s).
@@ -719,6 +727,8 @@ function requestRewind(seq: number): void {
 /**
  * The rewind dialog applied a cut: report the applied counts (and any clamp
  * reason) and reload the rewritten session so the transcript matches the file.
+ * If the operator switched away before the response arrived, keep the current
+ * selection and only refresh the session list — the dialog is already closed.
  */
 async function onSessionRewound(result: SessionRewindResult): Promise<void> {
   rewindTarget.value = null
@@ -726,7 +736,9 @@ async function onSessionRewound(result: SessionRewindResult): Promise<void> {
   if (!name) return
   showNotice(rewindOutcomeNotice(result))
   await refreshSessions(false)
-  await loadSession(name)
+  if (selected.value === name) {
+    await loadSession(name)
+  }
 }
 /**
  * A session row forked its conversation: refresh the list, then open the new
@@ -3066,6 +3078,7 @@ function onStopShortcut(e: KeyboardEvent): void {
 
 /** Sidebar deleted a session: drop the selection/view state if it was open, then re-list. */
 function onSessionDeleted(name: string) {
+  if (rewindTarget.value?.session === name) rewindTarget.value = null
   if (selected.value === name) {
     selected.value = null
     replaceSessionEvents([])
