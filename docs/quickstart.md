@@ -358,6 +358,17 @@ Completion scripts are generated from the same catalog; for an installed
 | fish | `two-brothers completions fish \| source` |
 | PowerShell 7+ | `two-brothers completions powershell \| Out-String \| Invoke-Expression` |
 
+## 8. Back up and restore the session store
+
+The sessions directory is a single-writer store (see [Session storage](session-storage.md)) and is typically gitignored, so take a local snapshot before moving machines or retiring a workspace.
+
+```powershell
+node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup
+node dist/cli.js sessions restore --from sessions-backup --sessions-dir sessions-restored
+```
+
+`restore` verifies the backup manifest before writing anything. It refuses a live writer lock in the target unconditionally; use `--force` only for a stale lock or a non-empty target. Verify a restore plan without writing with `--dry-run`. `doctor` reports the store writer lock (`writer-lock`; `sessions-integrity` when available). See [Session storage](session-storage.md) and [CLI reference](cli-reference.md).
+
 ## The web workspace
 
 The browser app is a **local, single-user coding workspace**. The only
