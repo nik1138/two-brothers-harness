@@ -640,26 +640,43 @@ node dist/cli.js sessions show <name> [--limit N] [--json]
 ```
 
 `sessions --json` prints one JSON array with one flat object per session, keys
-in this order: `{name, title, envelopes, updated, error}` — `name` keeps the
-`.jsonl` suffix, `updated` is local `YYYY-MM-DD HH:MM`, and `error` is `null`
-or a message such as `corrupt line 3`. An empty or missing directory prints
-`[]` and exits 0.
+in this order: `{name, title, envelopes, updated, error, pinned}` — `name` keeps
+the `.jsonl` suffix, `updated` is local `YYYY-MM-DD HH:MM`, `error` is `null`
+or a message such as `corrupt line 3`, and `pinned` is an additive boolean
+field (default `false`); existing consumers that ignore unknown fields are
+unaffected, and list order remains unchanged (mtime descending). Human output
+marks pinned rows with a leading `*` in the session column. An empty or missing
+directory prints `[]` and exits 0.
 
 `sessions show <name>` prints the session summary (`session:`, `title:`,
-`envelopes:`, `updated:`, an `error:` line only when the file has corrupt
-lines) and one render line per protocol envelope
+`envelopes:`, `updated:`, `pinned:`, an `error:` line only when the file has
+corrupt lines) and one render line per protocol envelope
 (`seq from -> to kind — preview`). The name resolves with or without the
 `.jsonl` suffix. `sessions show <name> --json` prints one JSON object with the
 same summary fields plus `events` (the envelope array):
 
 ```
-{name, title, envelopes, updated, error, events}
+{name, title, envelopes, updated, error, pinned, events}
 ```
 
 `--limit N` caps the listed rows (`sessions`) or the envelopes printed/shown
 (`show`, in both human and JSON output; `envelopes` stays the total). An
 unknown session or a missing name is a usage error (exit 2); an unreadable
 session file exits 1.
+
+#### `sessions pin <name>` / `sessions unpin <name>`
+
+Set or clear a session's pinned metadata flag. Both commands are idempotent,
+accept `--json`, and resolve session names with or without the `.jsonl` suffix.
+An unknown session returns a typed error (exit 1).
+
+```powershell
+node dist/cli.js sessions pin session --sessions-dir sessions
+node dist/cli.js sessions unpin session --json --sessions-dir sessions
+```
+
+Human output prints `pinned <name>` or `unpinned <name>`. `--json` prints
+`{"name":"<name>.jsonl","pinned":true|false}`.
 
 #### `sessions search <query>`
 

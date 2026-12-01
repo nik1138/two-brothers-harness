@@ -178,6 +178,7 @@ export class SessionMetadataStore {
       workspaceId?: string | undefined;
       events?: Array<Record<string, unknown>> | undefined;
       parent?: SessionParentLink | undefined;
+      pinned?: boolean | undefined;
     } = {},
   ): Record<string, unknown> {
     const now = Math.floor(Date.now() / 1000);
@@ -190,6 +191,7 @@ export class SessionMetadataStore {
       meta.title = deriveTitle(options.events, path.basename(sessionName).replace(/\.jsonl$/, ""));
     }
     if (options.workspaceId !== undefined) meta.workspace_id = options.workspaceId;
+    if (options.pinned !== undefined) meta.pinned = options.pinned;
     if (options.parent !== undefined) {
       const parent = normalizeParent(options.parent);
       if (parent !== null) meta.parent = parent;
@@ -235,8 +237,10 @@ export class SessionMetadataStore {
     if (meta === null) {
       // legacy session without a sidecar: derive a title without writing
       item.title = deriveTitle(events, stem);
+      item.pinned = false;
     } else {
       item.title = typeof meta.title === "string" ? meta.title : stem;
+      item.pinned = meta.pinned === true;
       if (typeof meta.workspace_id === "string" && meta.workspace_id) {
         item.workspace_id = meta.workspace_id;
       }
