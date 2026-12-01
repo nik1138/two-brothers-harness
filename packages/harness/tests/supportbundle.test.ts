@@ -269,4 +269,90 @@ describe("support bundle", () => {
     assert.deepEqual({ path: forced.path, bytes: forced.bytes }, { path: forced.path, bytes: forced.bytes });
     assert.equal(formatSupportBundleResult(forced).join("\n").includes(`(${forced.bytes} bytes)`), true);
   });
+
+  it("reports absent writer lock as unlocked with state none", async () => {
+    const root = mkTempDir("supportbundle-lock-none-");
+    const sessionsDir = path.join(root, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+
+    const bundle = await buildSupportBundle({
+      cwd: root,
+      sessionsDir,
+      env: {},
+      home: root,
+      isProcessAlive: () => {
+        throw new Error("isProcessAlive must not be called when no lock is present");
+      },
+    });
+
+    assert.deepEqual(bundle.writer_lock, { locked: false, state: "none" });
+  });
+
+  it("reports live, stale, and unknown writer locks without acquiring or mutating the lock", async () => {
+    const root = mkTempDir("supportbundle-lock-state-");
+    const sessionsDir = path.join(root, "sessions");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const lockPath = path.join(sessionsDir, ".writer.json");
+    const lock = { owner: "serve", pid: 4242, created: "2026-01-01T00:00:00.000Z" };
+    writeJson(lockPath, lock);
+    const before = fs.readFileSync(lockPath, "utf-8");
+
+    const live = await buildSupportBundle({
+      cwd: root,
+      sessionsDir,
+      env: {},
+      home: root,
+      isProcessAlive: (pid) => {
+        assert.equal(pid, 4242);
+        return true;
+      },
+    });
+    assert.deepEqual(live.writer_lock, {
+      locked: true,
+      state: "live",
+      owner: "serve",
+      pid: 4242,
+      created: "2026-01-01T00:00:00.000Z",
+    });
+
+    const stale = await buildSupportBundle({
+      cwd: root,
+      sessionsDir,
+      env: {},
+      home: root,
+      isProcessAlive: (pid) => {
+        assert.equal(pid, 4242);
+        return false;
+      },
+    });
+    assert.deepEqual(stale.writer_lock, {
+      locked: true,
+      state: "stale",
+      owner: "serve",
+      pid: 4242,
+      created: "2026-01-01T00:00:00.000Z",
+    });
+
+    const unknown = await buildSupportBundle({
+      cwd: root,
+      sessionsDir,
+      env: {},
+      home: root,
+      isProcessAlive: (pid) => {
+        assert.equal(pid, 4242);
+        return "unknown";
+      },
+    });
+    assert.deepEqual(unknown.writer_lock, {
+      locked: true,
+      state: "unknown",
+      owner: "serve",
+      pid: 4242,
+      created: "2026-01-01T00:00:00.000Z",
+    });
+
+    const after = fs.readFileSync(lockPath, "utf-8");
+    assert.equal(after, before, "support bundle must not mutate the writer lock");
+    assert.deepEqual(fs.readdirSync(sessionsDir).sort(), [".writer.json"]);
+  });
 });
