@@ -1021,6 +1021,42 @@ Restore preserves `.layout.json` and every top-level entry included in the backu
 so both flat and directory session layouts round-trip through backup/restore,
 including compressed v2 backups.
 
+### `runs`
+
+Read-only run history over session runtime sidecars
+(`<sessions-dir>/runtime/<session>.events.jsonl` and the directory-layout
+equivalent `<sessions-dir>/<project>/<stem>/events.jsonl`). After a
+`serve`/TUI restart the in-memory `RunManager` is gone; the sidecars still hold
+`run_status`, tool, approval and result events.
+
+```powershell
+node dist/cli.js runs list [--sessions-dir <dir>] [--session <name>] [--status <status>] [--limit <n>] [--json]
+node dist/cli.js runs show <run_id> [--sessions-dir <dir>] [--limit <n>] [--json]
+```
+
+| Option | Description |
+|---|---|
+| `--sessions-dir <dir>` | Sessions directory to read (default `sessions`). |
+| `--session <name>` | `runs list`: only runs from this session name (with or without `.jsonl`). |
+| `--status <status>` | `runs list`: only runs whose derived status matches this value. |
+| `--limit <n>` | `runs list`: cap rows (default 50, max 500). `runs show`: cap timeline events (default 200, max 500). |
+| `--json` | Print JSON instead of human text: `runs list` emits an array with stable keys; `runs show` emits `{run, events}`. |
+| `--help` | Print command help. |
+
+`runs list` groups sidecar events by `run_id`, newest first. The human table
+shows `run_id`, `session`, `status`, `age`, `tools`, and `approvals`. Status is
+derived from the latest `run_status`; a started run with no terminal event is
+reported as `running`. Only fields the sidecar actually supports are emitted
+(mode only when an event carries it, tokens only when a terminal event carries
+usage). A missing store is an honest empty list and exits 0.
+
+`runs show <run_id>` prints one run's bounded event timeline. The human timeline
+sanitizes control bytes; the JSON form is pure. An unknown run id exits 1 with
+`run <id> not found`.
+
+Neither subcommand acquires the store writer lock, and both work while a live
+server owns the store.
+
 ### `spill`
 
 Inspect and prune the tool-output spill store at `<sessions-dir>/spill` (the

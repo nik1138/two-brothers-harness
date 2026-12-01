@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`runs` history CLI:** Added read-only `two-brothers runs list` and `runs show <run_id>` commands that project run history from session runtime sidecars across both store layouts, with tolerant JSONL parsing, bounded limits, `--json` output, and no writer-lock acquisition.
+
 - **Served web app security headers and caching:** the `serve` backend now sets security and caching headers on served static app files (`GET`/`HEAD` identical). All served app files include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and `Cross-Origin-Opener-Policy: same-origin`. HTML responses (`/`, SPA fallback, any `.html`) set `Cache-Control: no-cache` and a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`) because naive-ui injects inline styles; `connect-src 'self'` covers same-origin API/SSE, and the app's pre-paint theme/density script is now an external same-origin file (`web/public/prepaint.js`) so `script-src 'self'` holds. Vite-hashed `/assets/*` responses (basename with a content hash, e.g. `name-<hash>.<ext>`) set `Cache-Control: public, max-age=31536000, immutable`; non-hashed `/assets/*` responses set `Cache-Control: no-cache`. `/assets/*` 404s and other non-hashed static files use conservative `Cache-Control: no-cache` and do not claim immutability. API and SSE responses are unchanged. Docs: `docs/troubleshooting.md`.
 - **`sessions import`:** `two-brothers sessions import <file>` brings one
   exported session into a store. Accepts the JSON export object produced by

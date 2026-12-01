@@ -52,6 +52,7 @@ import "./settingsschema.test.ts";
 import "./secretbox.test.ts";
 import "./runtime.test.ts";
 import "./runhistorybound.test.ts";
+import "./runhistory.test.ts";
 import "./runevents.test.ts";
 import "./server.test.ts";
 import "./cli.test.ts";

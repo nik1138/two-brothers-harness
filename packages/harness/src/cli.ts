@@ -129,6 +129,16 @@ import {
   SessionLayout,
   SessionLayoutLockedError,
 } from "./sessionlayout.ts";
+import {
+  RUNS_LIST_DEFAULT_LIMIT,
+  RUNS_LIST_MAX_LIMIT,
+  RUNS_SHOW_DEFAULT_LIMIT,
+  RUNS_SHOW_MAX_LIMIT,
+  formatRunListHuman,
+  formatRunShowHuman,
+  listRuns,
+  showRun,
+} from "./runhistory.ts";
 import { backupSessionsStore } from "./sessionbackup.ts";
 import { restoreSessionsStore } from "./sessionrestore.ts";
 import { importSession } from "./sessionimport.ts";
@@ -4344,6 +4354,93 @@ async function doSessions(
   );
 }
 
+const RUNS_OPTIONS = {
+  "sessions-dir": { type: "string" as const },
+  session: { type: "string" as const },
+  status: { type: "string" as const },
+  limit: { type: "string" as const },
+  json: { type: "boolean" as const, default: false },
+  ...HELP_OPTIONS,
+} satisfies ParseArgsOptionsConfig;
+
+function runsUsageError(message: string, io: CliIO): number {
+  io.error(`[error] ${message}`);
+  io.error(`Usage: ${commandUsage("runs")}`);
+  io.error("Run 'two-brothers runs --help'.");
+  return 2;
+}
+
+async function doRuns(
+  argv: string[],
+  io: CliIO,
+  style: CliStyle = plainCliStyle,
+): Promise<number> {
+  const parsed = parseCommandArgs(argv, RUNS_OPTIONS, "runs", io, true);
+  if (parsed === null) return 2;
+  const { values, positionals } = parsed;
+  if (isHelpRequested(values)) {
+    io.log(renderCommandHelp("runs", style));
+    return 0;
+  }
+  const sessionsDir =
+    typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+      ? values["sessions-dir"].trim()
+      : "sessions";
+  const jsonMode = values.json === true;
+  const limitResult = parseLimit(values.limit, io);
+  if (!limitResult.ok) return 2;
+  const subcommand = positionals[0];
+  if (subcommand === undefined) {
+    return runsUsageError("no subcommand: runs <list|show> [flags]", io);
+  }
+  if (subcommand === "list") {
+    if (positionals.length > 1) {
+      return runsUsageError(`unexpected argument: ${positionals.slice(1).join(" ")}`, io);
+    }
+    const sessionFilter = typeof values.session === "string" ? values.session.trim() : "";
+    const statusFilter = typeof values.status === "string" ? values.status.trim() : "";
+    const limit = limitResult.limit === undefined
+      ? RUNS_LIST_DEFAULT_LIMIT
+      : Math.min(Math.max(0, limitResult.limit), RUNS_LIST_MAX_LIMIT);
+    const runs = listRuns({
+      sessionsDir,
+      session: sessionFilter || undefined,
+      status: statusFilter || undefined,
+      limit,
+    });
+    if (jsonMode) {
+      io.log(JSON.stringify(runs));
+      return 0;
+    }
+    io.log(formatRunListHuman(runs));
+    return 0;
+  }
+  if (subcommand === "show") {
+    const runId = positionals[1];
+    if (!runId) {
+      return runsUsageError("no run id: runs show <run_id> [flags]", io);
+    }
+    if (positionals.length > 2) {
+      return runsUsageError(`unexpected argument: ${positionals.slice(2).join(" ")}`, io);
+    }
+    const limit = limitResult.limit === undefined
+      ? RUNS_SHOW_DEFAULT_LIMIT
+      : Math.min(Math.max(0, limitResult.limit), RUNS_SHOW_MAX_LIMIT);
+    const detail = showRun({ sessionsDir, runId, limit });
+    if (detail === null) {
+      io.error(`run ${runId} not found`);
+      return 1;
+    }
+    if (jsonMode) {
+      io.log(JSON.stringify({ run: detail.run, events: detail.events }));
+      return 0;
+    }
+    io.log(formatRunShowHuman(detail));
+    return 0;
+  }
+  return runsUsageError(`unknown subcommand: ${subcommand} (runs takes 'list' or 'show')`, io);
+}
+
 // --------------------------------------------------------------------------- //
 // spill: inspect and prune spilled tool-output files
 // --------------------------------------------------------------------------- //
@@ -5676,6 +5773,7 @@ export async function main(
   try {
     if (command === "selftest") return await doSelftest(argv.slice(1), io, cliStyle);
     if (command === "sessions") return await doSessions(argv.slice(1), io, cliStyle);
+    if (command === "runs") return await doRuns(argv.slice(1), io, cliStyle);
     if (command === "spill") return await doSpill(argv.slice(1), io, cliStyle);
     if (command === "mcp") return await doMcp(argv.slice(1), io, cliStyle);
     if (command === "run") return await doRun(argv.slice(1), io, cliStyle);
