@@ -481,19 +481,30 @@ the same hero appears inside a selected session that has no transcript yet.
    backends and non-streaming runs simply show none). Submitting while the
    brothers work is allowed: the send control reads **Queue**, the task joins
    the server's per-session FIFO and a queue dock above the composer lists the
-   waiting tasks with their `#N` position, a snippet, the queued-at time and a
-   per-row **Stop** (a queued task is cancelled immediately; the dock shows up
-   to five rows plus a `+N more` tail). That queue is not steering: a queued
-   task starts only after the current run finishes, in order, and the next one
-   is followed automatically. Steering is the explicit neighbour of the queue —
-   while the run is working (or parked on an approval) the composer shows
-   **Steer run** (also `Alt+Enter`), which sends the draft to the **current**
-   run and applies it at its next step: it never starts or queues a task, the
-   draft clears only when the server accepts the steer, the confirmation says
-   "Steer queued — it is applied at the run's next step", and the steer appears
-   in the transcript (a `You` message marked as an operator steer) once the run
-   reaches that step. Stop the active run, or reload the page (progress is
-   recovered from the runtime sidecar), at any time.
+   waiting tasks with their `#N` position, a snippet, the queued-at time, a
+   per-row **Send now** and a per-row **Stop** (the dock shows up to five rows
+   plus a `+N more` tail). **Stop** cancels a queued task immediately. **Send
+   now** is available while the current run is running or approval-parked: it
+   sends that queued task's text to the current run as ordinary operator
+   steering, applied at the run's next step, and the queued run is cancelled
+   only when that text is actually applied. If the current run ends before the
+   text is applied, the queued task stays queued and runs normally. Only the
+   task text is transferred — the queued task's mode, workspace and other
+   request fields are not. The backend refuses a Send now request with an honest
+   409 when the task is not queued, there is no running or approval-parked run
+   to receive it, the task text is empty or too long, the steering queue is
+   full, or the task was already sent. That queue is not steering: a queued
+   task normally starts only after the current run finishes, in order, and the
+   next one is followed automatically. Steering is the explicit neighbour of the
+   queue — while the run is working (or parked on an approval) the composer
+   shows **Steer run** (also `Alt+Enter`), which sends the draft to the
+   **current** run and applies it at its next step: it never starts or queues a
+   task, the draft clears only when the server accepts the steer, the
+   confirmation says "Steer queued — it is applied at the run's next step", and
+   the steer appears in the transcript as a `You` message with a **steer** chip
+   (the raw `[[OPERATOR STEER]]` marker is stripped) once the run reaches that
+   step. Stop the active run, or reload the page (progress is recovered from the
+   runtime sidecar), at any time.
    **Subagents.** While a run has a linked workspace, the Senior can hand a
    focused side task to a helper through the `subagent` tool. The helper gets a
    fresh context and the workspace tool belt (reads plus write/edit/delete/
