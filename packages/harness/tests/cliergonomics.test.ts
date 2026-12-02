@@ -15,8 +15,10 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { costLine, estimateRunCost, main, mcpConfigFromValues, OPTIONS, type CliIO } from "../src/cli.ts";
+import { addPickedWorkspace, costLine, estimateRunCost, main, mcpConfigFromValues, OPTIONS, type CliIO } from "../src/cli.ts";
 import { commandHelp, COMMAND_ORDER, FLAGS } from "../src/clihelp.ts";
+import { PickDirectoryError } from "../src/fspick.ts";
+import { WorkspaceRegistry } from "../src/workspace.ts";
 import { maxTokensForRole, resolveConfig, type Config } from "../src/config.ts";
 import {
   buildConfigView,
@@ -768,6 +770,7 @@ const HELP_COMMANDS = [
   "tui",
   "serve",
   "sessions",
+  "workspaces",
   "models",
   "onboard",
   "doctor",
@@ -1754,4 +1757,380 @@ test("run -: reads the task from piped stdin; blank and oversized input exit 2",
   });
   assert.equal(oversized.status, 2, oversized.stderr);
   assert.match(oversized.stderr, /1 MiB limit/);
+});
+
+// ---------------------------------------------------------------------------
+// workspaces: the registry CLI (top-level, separate from `sessions`)
+// ---------------------------------------------------------------------------
+
+test("workspaces: help advertises the subcommands, flags and registry file", async () => {
+  const io = makeIO();
+  assert.equal(await main(["workspaces", "--help"], io), 0);
+  assert.deepEqual(io.err, []);
+  const text = io.out.join("\n");
+  assert.match(text, /Usage: two-brothers workspaces <list\|add\|remove\|rename>/);
+  for (const subcommand of ["list", "add", "remove", "rename", "add --pick"]) {
+    assert.ok(text.includes(subcommand), `help lists ${subcommand}`);
+  }
+  for (const flag of ["--sessions-dir", "--json", "--name", "--pick", "--dry-run"]) {
+    assert.ok(text.includes(flag), `help lists ${flag}`);
+  }
+  assert.match(text, /workspaces\.json/);
+  assert.match(text, /registry entry only/);
+
+  // The catalogue entry exists even though COMMAND_ORDER (the docs-guarded
+  // grouped list) deliberately excludes it in this lane.
+  const spec = commandHelp("workspaces");
+  assert.ok(spec, "clihelp has a workspaces spec");
+  for (const flag of ["sessions-dir", "json", "name", "pick", "dry-run"]) {
+    assert.ok((spec?.flags ?? []).includes(flag), `workspaces help spec lacks --${flag}`);
+    assert.ok(flag in FLAGS, `clihelp FLAGS is missing --${flag}`);
+  }
+});
+
+test("workspaces list/add/remove/rename: registry order, JSON shapes and exit codes", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    const alpha = path.join(dir, "alpha");
+    const beta = path.join(dir, "beta");
+    fs.mkdirSync(alpha);
+    fs.mkdirSync(beta);
+    const registryFile = path.join(sessionsDir, "workspaces.json");
+
+    const empty = makeIO();
+    assert.equal(await main(["workspaces", "list", "--sessions-dir", sessionsDir], empty), 0);
+    assert.match(empty.out.join("\n"), /no registered workspaces/);
+    assert.match(empty.out.join("\n"), /two-brothers workspaces add <dir>/);
+    assert.deepEqual(empty.err, []);
+
+    const emptyJson = makeIO();
+    assert.equal(
+      await main(["workspaces", "list", "--sessions-dir", sessionsDir, "--json"], emptyJson),
+      0,
+    );
+    assert.deepEqual(JSON.parse(emptyJson.out.join("\n")), { workspaces: [] });
+
+    const addAlpha = makeIO();
+    assert.equal(
+      await main(["workspaces", "add", alpha, "--sessions-dir", sessionsDir], addAlpha),
+      0,
+      addAlpha.err.join("\n"),
+    );
+    assert.match(
+      addAlpha.out.join("\n"),
+      /^registered workspace alpha \(alpha-[0-9a-f]{8}\): /,
+    );
+
+    const addBeta = makeIO();
+    assert.equal(
+      await main(
+        [
+          "workspaces",
+          "add",
+          beta,
+          "--name",
+          "Beta Project",
+          "--sessions-dir",
+          sessionsDir,
+          "--json",
+        ],
+        addBeta,
+      ),
+      0,
+      addBeta.err.join("\n"),
+    );
+    const betaEntry = JSON.parse(addBeta.out.join("\n")) as {
+      id: string;
+      name: string;
+      path: string;
+    };
+    assert.equal(betaEntry.name, "Beta Project");
+    assert.equal(betaEntry.path, path.resolve(beta));
+    assert.match(betaEntry.id, /^beta-project-[0-9a-f]{8}$/);
+
+    // Registration (insertion) order is the list order; JSON matches add's.
+    const listed = makeIO();
+    assert.equal(
+      await main(["workspaces", "list", "--sessions-dir", sessionsDir, "--json"], listed),
+      0,
+    );
+    const parsed = JSON.parse(listed.out.join("\n")) as {
+      workspaces: Array<{ id: string; name: string; path: string }>;
+    };
+    assert.deepEqual(
+      parsed.workspaces.map((ws) => ws.name),
+      ["alpha", "Beta Project"],
+    );
+    assert.deepEqual(parsed.workspaces[1], betaEntry);
+
+    const human = makeIO();
+    assert.equal(await main(["workspaces", "list", "--sessions-dir", sessionsDir], human), 0);
+    assert.match(human.out[0] ?? "", /^id\s+name\s+path$/);
+    assert.ok(human.out.join("\n").includes(path.resolve(alpha)));
+    assert.ok(human.out.join("\n").includes(path.resolve(beta)));
+
+    // A not-directory path, an already-registered path and a blank --name are
+    // register errors: exit 1 with `[error]`, stdout untouched.
+    const missing = makeIO();
+    assert.equal(
+      await main(
+        ["workspaces", "add", path.join(dir, "missing"), "--sessions-dir", sessionsDir],
+        missing,
+      ),
+      1,
+    );
+    assert.match(missing.err.join("\n"), /\[error\] not a directory/);
+    assert.deepEqual(missing.out, []);
+
+    const duplicate = makeIO();
+    assert.equal(
+      await main(["workspaces", "add", alpha, "--sessions-dir", sessionsDir], duplicate),
+      1,
+    );
+    assert.match(duplicate.err.join("\n"), /\[error\] already registered/);
+    assert.deepEqual(duplicate.out, []);
+
+    const blankName = makeIO();
+    assert.equal(
+      await main(
+        ["workspaces", "add", alpha, "--name", "   ", "--sessions-dir", sessionsDir],
+        blankName,
+      ),
+      1,
+    );
+    assert.match(blankName.err.join("\n"), /\[error\] name must not be empty/);
+
+    // rename keeps id/path/order and only changes the name.
+    const rename = makeIO();
+    assert.equal(
+      await main(
+        [
+          "workspaces",
+          "rename",
+          betaEntry.id,
+          "Client",
+          "--sessions-dir",
+          sessionsDir,
+          "--json",
+        ],
+        rename,
+      ),
+      0,
+    );
+    assert.deepEqual(JSON.parse(rename.out.join("\n")), {
+      id: betaEntry.id,
+      name: "Client",
+      path: betaEntry.path,
+    });
+    const afterRename = makeIO();
+    assert.equal(
+      await main(["workspaces", "list", "--sessions-dir", sessionsDir, "--json"], afterRename),
+      0,
+    );
+    assert.deepEqual(
+      (JSON.parse(afterRename.out.join("\n")) as { workspaces: Array<{ name: string }> })
+        .workspaces.map((ws) => ws.name),
+      ["alpha", "Client"],
+    );
+
+    const renameUnknown = makeIO();
+    assert.equal(
+      await main(["workspaces", "rename", "nope", "X", "--sessions-dir", sessionsDir], renameUnknown),
+      1,
+    );
+    assert.match(renameUnknown.err.join("\n"), /\[error\] unknown workspace: nope/);
+
+    const renameBlank = makeIO();
+    assert.equal(
+      await main(
+        ["workspaces", "rename", betaEntry.id, "  ", "--sessions-dir", sessionsDir],
+        renameBlank,
+      ),
+      1,
+    );
+    assert.match(renameBlank.err.join("\n"), /\[error\] name must not be empty/);
+
+    // --dry-run prints the plan and writes nothing.
+    const before = fs.readFileSync(registryFile, "utf8");
+    const dry = makeIO();
+    assert.equal(
+      await main(
+        ["workspaces", "remove", betaEntry.id, "--dry-run", "--sessions-dir", sessionsDir],
+        dry,
+      ),
+      0,
+    );
+    assert.match(dry.out.join("\n"), /dry run — would remove workspace Client/);
+    assert.match(dry.out.join("\n"), /no files are touched/);
+    assert.equal(fs.readFileSync(registryFile, "utf8"), before, "dry-run leaves the registry byte-identical");
+
+    // A real remove drops only the registry entry; the directory survives.
+    const removed = makeIO();
+    assert.equal(
+      await main(
+        ["workspaces", "remove", betaEntry.id, "--sessions-dir", sessionsDir, "--json"],
+        removed,
+      ),
+      0,
+    );
+    assert.deepEqual(JSON.parse(removed.out.join("\n")), {
+      id: betaEntry.id,
+      name: "Client",
+      path: betaEntry.path,
+    });
+    assert.ok(fs.statSync(beta).isDirectory(), "remove never deletes files");
+    const afterRemove = makeIO();
+    assert.equal(
+      await main(["workspaces", "list", "--sessions-dir", sessionsDir, "--json"], afterRemove),
+      0,
+    );
+    assert.deepEqual(
+      (JSON.parse(afterRemove.out.join("\n")) as { workspaces: Array<{ name: string }> })
+        .workspaces.map((ws) => ws.name),
+      ["alpha"],
+    );
+
+    const removeUnknown = makeIO();
+    assert.equal(
+      await main(["workspaces", "remove", "nope", "--sessions-dir", sessionsDir], removeUnknown),
+      1,
+    );
+    assert.match(removeUnknown.err.join("\n"), /\[error\] unknown workspace: nope/);
+
+    // Usage errors (exit 2): no id, unknown subcommand, flags on the wrong verb.
+    const noId = makeIO();
+    assert.equal(await main(["workspaces", "remove", "--sessions-dir", sessionsDir], noId), 2);
+    assert.match(noId.err.join("\n"), /no workspace id/);
+
+    const unknownSub = makeIO();
+    assert.equal(await main(["workspaces", "frobnicate"], unknownSub), 2);
+    assert.match(unknownSub.err.join("\n"), /unknown subcommand: frobnicate/);
+
+    const wrongFlag = makeIO();
+    assert.equal(
+      await main(["workspaces", "list", "--dry-run", "--sessions-dir", sessionsDir], wrongFlag),
+      2,
+    );
+    assert.match(wrongFlag.err.join("\n"), /--dry-run is only valid with workspaces remove/);
+  });
+});
+
+test("workspaces add --pick: cancelled and failed dialogs are honest, a picked folder registers", async () => {
+  await withTempDir(async (dir) => {
+    const sessionsDir = path.join(dir, "sessions");
+    const registryFile = path.join(sessionsDir, "workspaces.json");
+
+    // A cancelled dialog is a clean no-op: exit 0, `cancelled`, nothing written.
+    const cancelled = makeIO();
+    assert.equal(
+      await addPickedWorkspace(sessionsDir, undefined, cancelled, false, async () => ({
+        cancelled: true,
+      })),
+      0,
+    );
+    assert.deepEqual(cancelled.out, ["cancelled"]);
+    assert.deepEqual(cancelled.err, []);
+    assert.ok(!fs.existsSync(registryFile), "a cancelled dialog writes nothing");
+
+    const cancelledJson = makeIO();
+    assert.equal(
+      await addPickedWorkspace(sessionsDir, undefined, cancelledJson, true, async () => ({
+        cancelled: true,
+      })),
+      0,
+    );
+    assert.deepEqual(JSON.parse(cancelledJson.out.join("\n")), { cancelled: true });
+
+    // An unavailable/failed dialog surfaces the real message and exit 1.
+    const failed = makeIO();
+    assert.equal(
+      await addPickedWorkspace(sessionsDir, undefined, failed, false, async () => {
+        throw new PickDirectoryError(
+          "unsupported",
+          "the system folder dialog is not available on this platform",
+        );
+      }),
+      1,
+    );
+    assert.match(
+      failed.err.join("\n"),
+      /\[error\] the system folder dialog is not available on this platform/,
+    );
+    assert.ok(!fs.existsSync(registryFile), "a failed dialog writes nothing");
+
+    // A successful pick registers the chosen directory.
+    const picked = path.join(dir, "picked");
+    fs.mkdirSync(picked);
+    const ok = makeIO();
+    assert.equal(
+      await addPickedWorkspace(sessionsDir, "Chosen", ok, false, async () => ({ path: picked })),
+      0,
+      ok.err.join("\n"),
+    );
+    assert.match(ok.out.join("\n"), /^registered workspace Chosen \(chosen-[0-9a-f]{8}\): /);
+    const persisted = JSON.parse(fs.readFileSync(registryFile, "utf8")) as {
+      workspaces: Array<{ name: string; path: string }>;
+    };
+    assert.equal(persisted.workspaces[0]?.path, path.resolve(picked));
+
+    // A blank --name is refused before the dialog/registration.
+    const blank = makeIO();
+    assert.equal(
+      await addPickedWorkspace(sessionsDir, "  ", blank, false, async () => ({ path: picked })),
+      1,
+    );
+    assert.match(blank.err.join("\n"), /\[error\] name must not be empty/);
+
+    // `--pick` with a positional path is a usage error (exit 2).
+    const usage = makeIO();
+    assert.equal(
+      await main(["workspaces", "add", "--pick", picked, "--sessions-dir", sessionsDir], usage),
+      2,
+    );
+    assert.match(usage.err.join("\n"), /--pick chooses the directory itself/);
+  });
+});
+
+test("WorkspaceRegistry helpers persist; a malformed registry reads as empty", async () => {
+  await withTempDir(async (dir) => {
+    const sessions = path.join(dir, "sessions");
+    const file = path.join(sessions, "workspaces.json");
+    const a = path.join(dir, "a");
+    const b = path.join(dir, "b");
+    fs.mkdirSync(a);
+    fs.mkdirSync(b);
+
+    const registry = new WorkspaceRegistry(file);
+    const first = registry.add(a, "A");
+    const second = registry.add(b); // no explicit name: the basename
+    assert.equal(second.name, "b");
+    assert.deepEqual(
+      registry.list().map((ws) => ws.id),
+      [first.id, second.id],
+    );
+    // The persisted document is exactly the registry shape the server reads.
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), {
+      workspaces: [first, second],
+    });
+    assert.equal(registry.remove(first.id), true);
+    assert.equal(registry.remove(first.id), false);
+    assert.deepEqual(new WorkspaceRegistry(file).list(), [second]);
+    assert.throws(
+      () => registry.add(path.join(dir, "missing")),
+      /not a directory/,
+    );
+
+    // The CLI tolerates a malformed registry file honestly (never crashes).
+    fs.writeFileSync(file, "{not json", "utf8");
+    const io = makeIO();
+    assert.equal(
+      await main(["workspaces", "list", "--sessions-dir", sessions, "--json"], io),
+      0,
+      io.err.join("\n"),
+    );
+    assert.deepEqual(JSON.parse(io.out.join("\n")), { workspaces: [] });
+    const human = makeIO();
+    assert.equal(await main(["workspaces", "list", "--sessions-dir", sessions], human), 0);
+    assert.match(human.out.join("\n"), /no registered workspaces/);
+  });
 });

@@ -271,6 +271,11 @@ export const FLAGS: Record<string, FlagHelp> = {
     description:
       "resolve the run (config, tools, session) and print the plan; no model calls, no session written",
   },
+  pick: {
+    name: "pick",
+    description:
+      "workspaces add: open the native OS folder dialog and register the chosen directory (no path argument)",
+  },
   force: {
     name: "force",
     description:
@@ -1171,6 +1176,70 @@ defineCommand({
     "two-brothers sessions lock --json --sessions-dir sessions",
     "two-brothers sessions unlock --sessions-dir sessions",
     "two-brothers sessions unlock --force --json --sessions-dir sessions",
+  ],
+});
+
+defineCommand({
+  name: "workspaces",
+  summary: "list, register, rename or remove workspace directories",
+  commandLine: "two-brothers workspaces <list|add|remove|rename> [flags]",
+  usage: [
+    "workspaces <list|add|remove|rename> [flags]",
+    "workspaces list [--sessions-dir <dir>] [--json]",
+    "workspaces add <path> [--name <name>] [--sessions-dir <dir>] [--json]",
+    "workspaces add --pick [--name <name>] [--sessions-dir <dir>] [--json]",
+    "workspaces remove <id> [--sessions-dir <dir>] [--dry-run] [--json]",
+    "workspaces rename <id> <name> [--sessions-dir <dir>] [--json]",
+  ],
+  description:
+    "Manage the workspace registry at `<sessions-dir>/workspaces.json` — the " +
+    "same file `serve` and the TUI read, so a directory registered here is " +
+    "immediately pickable in the web workspace and in the TUI `/workspace` " +
+    "picker. `--sessions-dir` defaults to `<cwd>/sessions`. `workspaces list` " +
+    "prints the registered workspaces in registry (operator) order: id, name " +
+    "and path, or JSON {workspaces: [{id, name, path}]}. `workspaces add " +
+    "<path>` registers an existing directory (the path is resolved and the " +
+    "name defaults to its basename); a missing/non-directory path, an " +
+    "already-registered path and a blank `--name` are errors (exit 1). " +
+    "`workspaces add --pick` opens the native OS folder dialog on this host " +
+    "(the same dialog the web's Choose folder uses) and registers the chosen " +
+    "directory; a cancelled dialog is a clean no-op (exit 0, `cancelled` " +
+    "line) and an unavailable/failed dialog reports its real message (exit 1). " +
+    "`workspaces remove <id>` deletes only the registry entry — every file in " +
+    "the directory is untouched; `--dry-run` prints the plan and writes " +
+    "nothing. `workspaces rename <id> <name>` changes only the display name " +
+    "(trimmed, capped at 120 characters) and keeps the registration order. " +
+    "This command is separate from `sessions`: it manages workspace " +
+    "directories, not session files.",
+  flags: ["sessions-dir", "json", "name", "pick", "dry-run", "help"],
+  acceptedFlags: ["sessions-dir", "json", "name", "pick", "dry-run"],
+  flagNotes: {
+    "sessions-dir":
+      "directory whose workspaces.json is read/written (default `<cwd>/sessions`)",
+    json:
+      "print one JSON object instead of human text (list: {workspaces: [...]}; add/remove/rename: the entry; remove --dry-run: {dry_run, remove})",
+    name: "add: display name for the registered directory (default: its basename)",
+    pick:
+      "add: open the native OS folder dialog instead of taking a <path> argument",
+    "dry-run": "remove: print the plan; the registry file is not written",
+  },
+  details: [
+    "Subcommands:",
+    "  list            registered workspaces in registry order (default action)",
+    "  add <path>      register an existing directory (--name <name> optional)",
+    "  add --pick      register the directory chosen in the native folder dialog",
+    "  remove <id>     remove the registry entry only; never touches files",
+    "  rename <id> <name>  rename one registered workspace",
+    "Never deleted: files inside a workspace directory; only workspaces.json changes.",
+  ],
+  examples: [
+    "two-brothers workspaces list",
+    "two-brothers workspaces list --sessions-dir sessions --json",
+    "two-brothers workspaces add C:/code/project",
+    "two-brothers workspaces add ./project --name Project --json",
+    "two-brothers workspaces add --pick",
+    "two-brothers workspaces remove project-1a2b3c4d --dry-run",
+    "two-brothers workspaces rename project-1a2b3c4d Client",
   ],
 });
 

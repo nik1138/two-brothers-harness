@@ -4,8 +4,9 @@
  * the T0–T3 wiring that the per-lane suites cannot see: the welcome screen,
  * the real editor and bracketed paste, the non-blocking turn loop with
  * cancellation precedence, immediate resize repaint, the Ctrl+P palette,
- * the `?` help overlay, slash commands (mode/theme/settings/models/sessions),
- * status-bar honesty (unset models, unknown cost) and terminal restoration.
+ * the `?` help overlay, slash commands (mode/theme/settings/models/sessions/
+ * workspace), status-bar honesty (unset models, unknown cost) and terminal
+ * restoration.
  *
  * Run with: node --test tests/tuiintegration.test.ts
  */
@@ -23,6 +24,7 @@ import { resolveConfig } from "../src/config.ts";
 import { RuntimeSettings } from "../src/runtime.ts";
 import { SettingsStore } from "../src/settings_store.ts";
 import { PluginManager } from "../src/plugins.ts";
+import { renderPluginsView } from "../src/tui/view/plugins.ts";
 import { MockProvider, ProviderAbortError, type Provider, type Tool, type ToolChatOptions, type ToolChatResponse } from "../src/provider.ts";
 import { toNdjsonLine, type ToolCallStreamEvent } from "../src/runstream.ts";
 import { CANCELLED_TURN_HINT, awaitTurnDrain, runTuiApp, type TuiIO } from "../src/tui/app.ts";
@@ -34,7 +36,6 @@ import {
 import {
   HELPERS_MEMORY_COPY,
 } from "../src/tui/view/helpers.ts";
-import { renderPluginsView } from "../src/tui/view/plugins.ts";
 import {
   loadTuiKeyCommands,
   resolveTuiCommands,
@@ -178,6 +179,15 @@ class RecordingMock extends MockProvider {
 /** The newest fully rendered frame (rows joined with newlines). */
 const lastFrameText = (output: FakeOutput): string =>
   stripAnsi(output.data.split(ANSI.cursorHome).at(-1) ?? "");
+
+/**
+ * Accumulated output with box borders removed and every line wrap flattened,
+ * so an assertion can name a notice phrase that the 80-column frame (or a
+ * toast box) split across rows. Long single tokens (absolute paths) may still
+ * be hard-split, so assertions here use phrases made of short words.
+ */
+const flatText = (text: string): string =>
+  stripAnsi(text).replace(/[│]/g, " ").replace(/\s+/g, " ");
 
 /** Non-empty JSONL lines of a session file ([] when the file is missing). */
 function sessionLines(file: string): string[] {
@@ -2985,6 +2995,9 @@ test("identical @file/@skill retry appends a new task turn and keeps attachment 
   }
 });
 
+// --------------------------------------------------------------------------- //
+
+// --------------------------------------------------------------------------- //
 test("plugins view renders discovery-failed and loaded-plugin states", async () => {
   const failed = renderPluginsView(
     {
@@ -3101,3 +3114,310 @@ test("/plugins shows effective plugin state in the TUI transcript", async () => 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+// --------------------------------------------------------------------------- //
+// /workspace: report the fixed binding, registry picker, bind/unbind
+// --------------------------------------------------------------------------- //
+
+test("/workspace with --workspace reports the fixed binding and the registered workspaces", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-workspace-report-"));
+  try {
+    const bound = path.join(root, "bound");
+    const registeredDir = path.join(root, "registered-dir");
+    const sessionsDir = path.join(root, "sessions");
+    fs.mkdirSync(bound);
+    fs.mkdirSync(registeredDir);
+    fs.mkdirSync(sessionsDir);
+    fs.writeFileSync(
+      path.join(sessionsDir, "workspaces.json"),
+      JSON.stringify({
+        workspaces: [
+          { id: "registered-1a2b3c4d", name: "Registered Alpha", path: registeredDir },
+        ],
+      }),
+      "utf8",
+    );
+    const { app, input, output } = startApp({ sessionsDir, workspaceRoot: bound });
+    try {
+      assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+      input.type("/workspace");
+      input.key("escape"); // dismiss the inline slash picker, keep the draft
+      input.enter();
+      assert.ok(
+        await waitFor(() => flatText(textOf(output)).includes("workspace: ")),
+        "the bound root is reported",
+      );
+      const text = flatText(textOf(output));
+      assert.match(text, /binding fixed by --workspace for this run/);
+      assert.match(text, /restart without --workspace to choose another/);
+      assert.match(text, /registered workspaces \(1\):/);
+      assert.ok(text.includes("Registered Alpha"), "the registered name is listed");
+      assert.ok(
+        !flatText(lastFrameText(output)).includes("No workspace (unbind)"),
+        "a fixed binding never offers the rebinding picker",
+      );
+      assert.equal(await quit(input, app), 0);
+    } finally {
+      // no-op: the outer finally removes the temp root
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("/workspace picker binds a registered workspace (@path follows), then unbinds", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-workspace-pick-"));
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const alpha = path.join(root, "alpha");
+    const beta = path.join(root, "beta");
+    fs.mkdirSync(sessionsDir);
+    fs.mkdirSync(alpha);
+    fs.mkdirSync(path.join(beta, "docs"), { recursive: true });
+    // The file exists only under beta: it resolves after the bind, proving the
+    // @path index walks the new root rather than any startup state.
+    fs.writeFileSync(path.join(beta, "docs", "note.md"), "# Beta note\n", "utf8");
+    fs.writeFileSync(
+      path.join(sessionsDir, "workspaces.json"),
+      JSON.stringify({
+        workspaces: [
+          { id: "alpha-11112222", name: "Alpha Project", path: alpha },
+          { id: "beta-33334444", name: "Beta Project", path: beta },
+        ],
+      }),
+      "utf8",
+    );
+    const sessionFile = path.join(sessionsDir, "picker.jsonl");
+    const { app, input, output } = startApp({
+      cfg: resolveConfig({ provider: "mock", sessionFile }),
+      sessionsDir,
+    });
+    try {
+      assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+
+      // No --workspace: /workspace opens the registry picker (in registry order)
+      // plus the explicit unbind row.
+      input.type("/workspace");
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("COMMANDS (")),
+        "the inline slash picker opened",
+      );
+      input.key("escape");
+      assert.ok(
+        await waitFor(() => !lastFrameText(output).includes("COMMANDS (")),
+        "the inline slash picker was dismissed",
+      );
+      input.enter();
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("No workspace (unbind)")),
+        "the workspace picker opened",
+      );
+      const frame = lastFrameText(output);
+      assert.ok(frame.includes("Alpha Project"));
+      assert.ok(frame.includes("Beta Project"));
+
+      // Accept beta (second row).
+      input.key("down");
+      input.enter();
+      assert.ok(
+        await waitFor(() => flatText(textOf(output)).includes("workspace bound:")),
+        "the bind notice is appended",
+      );
+      assert.match(
+        flatText(textOf(output)),
+        /workspace_\* tools and @path apply from the next/,
+      );
+
+      // @path now indexes the newly bound root: beta's docs/note.md attaches.
+      const task = "review @docs/note.md";
+      input.paste(task);
+      assert.ok(await waitFor(() => lastFrameText(output).includes(task)), "the task is typed");
+      if (/(SKILLS|FILES|COMMANDS) \(/.test(lastFrameText(output))) {
+        input.key("escape");
+        assert.ok(
+          await waitFor(() => !/(SKILLS|FILES|COMMANDS) \(/.test(lastFrameText(output))),
+          "mention picker dismissed",
+        );
+      }
+      input.enter();
+      assert.ok(
+        await waitFor(() => textOf(output).includes("attached file: docs/note.md"), 30_000),
+        "the newly bound root supplied the @path file",
+      );
+      const fileBlocks = sessionLines(sessionFile)
+        .map((line) => JSON.parse(line) as {
+          from?: string;
+          kind?: string;
+          payload?: { text?: unknown };
+        })
+        .filter(
+          (event) =>
+            event.from === "user" &&
+            event.kind === "message" &&
+            String(event.payload?.text ?? "").includes('<file path="docs/note.md">'),
+        );
+      assert.equal(fileBlocks.length, 1, "the <file> block was appended from the new root");
+      assert.match(String(fileBlocks[0]?.payload?.text ?? ""), /# Beta note/);
+      assert.ok(
+        await waitFor(() => textOf(output).includes("decision:"), 30_000),
+        "the turn finished before the next picker opens",
+      );
+
+      // Reopen and pick the unbind row (the last row; Up wraps to it). The
+      // reopened picker marks the bound root as current, proving the swap.
+      input.type("/workspace");
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("COMMANDS (")),
+        "the inline slash picker opened",
+      );
+      input.key("escape");
+      assert.ok(
+        await waitFor(() => !lastFrameText(output).includes("COMMANDS (")),
+        "the inline slash picker was dismissed",
+      );
+      input.enter();
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("Beta Project (current)")),
+        "the picker marks the newly bound root as current",
+      );
+      assert.ok(lastFrameText(output).includes("No workspace (unbind)"));
+      input.key("up");
+      input.enter();
+      assert.ok(
+        await waitFor(() => flatText(textOf(output)).includes("workspace unbound")),
+        "the unbind notice is appended",
+      );
+      assert.match(
+        flatText(textOf(output)),
+        /workspace_\* tools and @path are unavailable/,
+      );
+      assert.equal(await quit(input, app), 0);
+    } finally {
+      // no-op: the outer finally removes the temp root
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("/workspace with no registry entries reports the honest empty state", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-workspace-empty-"));
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    fs.mkdirSync(sessionsDir);
+    const { app, input, output } = startApp({ sessionsDir });
+    try {
+      assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+      input.type("/workspace");
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("COMMANDS (")),
+        "the inline slash picker opened",
+      );
+      input.key("escape");
+      assert.ok(
+        await waitFor(() => !lastFrameText(output).includes("COMMANDS (")),
+        "the inline slash picker was dismissed",
+      );
+      input.enter();
+      assert.ok(
+        await waitFor(() => textOf(output).includes("no registered workspaces")),
+        "the empty state is reported",
+      );
+      assert.ok(
+        flatText(textOf(output)).includes("two-brothers workspaces add <dir>"),
+        "the empty state names the exact add command",
+      );
+      assert.ok(
+        !flatText(lastFrameText(output)).includes("No workspace (unbind)"),
+        "an empty registry opens no picker",
+      );
+      assert.equal(await quit(input, app), 0);
+    } finally {
+      // no-op: the outer finally removes the temp root
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("/workspace is refused while a turn runs and binds nothing", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-workspace-running-"));
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const target = path.join(root, "target");
+    fs.mkdirSync(sessionsDir);
+    fs.mkdirSync(target);
+    fs.writeFileSync(
+      path.join(sessionsDir, "workspaces.json"),
+      JSON.stringify({
+        workspaces: [{ id: "target-aaaa1111", name: "Target", path: target }],
+      }),
+      "utf8",
+    );
+    let held = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const mock = new MockProvider();
+    const gatedSenior: Provider = {
+      async chat(messages, responseKind, signal, options) {
+        if (!held) {
+          held = true;
+          await gate;
+        }
+        return mock.chat(messages, responseKind, signal, options);
+      },
+    };
+    const { app, input, output } = startApp({
+      sessionsDir,
+      providerOverrides: { senior: gatedSenior, junior: mock },
+    });
+    try {
+      assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+      input.type("first task");
+      input.enter();
+      assert.ok(await waitFor(() => held), "the senior call is held (the turn is running)");
+
+      // The palette is the reachable path while a turn runs (the composer
+      // refuses a typed submission); the idle-only row is disabled and its
+      // press is refused with the existing reason.
+      input.key("p", { ctrl: true });
+      assert.ok(await waitFor(() => lastFrameText(output).includes("COMMANDS")));
+      input.type("workspace");
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("› Workspace")),
+        "the palette selects the Workspace row",
+      );
+      input.enter();
+      assert.ok(
+        await waitFor(() => lastFrameText(output).includes("COMMANDS")),
+        "a disabled row keeps the palette open",
+      );
+      input.key("escape");
+      assert.ok(
+        await waitFor(() =>
+          /unavailable while a turn is running/.test(flatText(textOf(output))),
+        ),
+        "the idle-only row refuses with the existing reason",
+      );
+      assert.ok(
+        !flatText(textOf(output)).includes("workspace bound:"),
+        "no workspace was bound mid-turn",
+      );
+
+      release();
+      assert.ok(
+        await waitFor(() => textOf(output).includes("decision:"), 30_000),
+        "the held turn completes after the refusal",
+      );
+      assert.equal(await quit(input, app), 0);
+    } finally {
+      release();
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
