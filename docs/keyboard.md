@@ -295,6 +295,7 @@ from the registry at runtime. The TUI is Ctrl-based: terminals do not deliver
 | `Ctrl+P` | Command palette: search every command, key binding and slash template. |
 | `?` or `F1` | Keyboard help: a filterable list of every command and key. `?` opens it only while the composer is empty вЂ” with text there it types a literal question mark; `F1` always opens it. |
 | `Ctrl+Y` / `/agents` | Helpers: the Senior's helper subagents for this session (status, live activity, elapsed time, tokens), with the selected child's transcript one `Enter` away. Opens (and closes) while a turn runs; `Esc` closes it. The same list is the **Helpers** row in the `Ctrl+P` palette. |
+| `/runs` | Run history: read-only overlay of the current session's persisted runs, newest first. `↑`/`↓` move, `Enter` opens detail, `Esc` closes detail then the overlay, `r` refreshes. No global chord. |
 
 ### Rebinding global and transcript chords
 
@@ -623,7 +624,7 @@ before it can cancel a turn.
 
 Every registry command also has a typed slash form вЂ” even when it has no
 chord вЂ” and all are searchable in `Ctrl+P`: `/palette`, `/help` (`/h`),
-`/commands`, `/find [query]`, `/agents`, `/retry`, `/stash`, `/exit` (`/quit`,
+`/commands`, `/find [query]`, `/agents`, `/runs`, `/retry`, `/stash`, `/exit` (`/quit`,
 `/q`),
 `/mode consult|work`, `/models`, `/sessions`,
 `/fork [--at <seq>] [new-name]`, `/rewind [--turns <n>]`,

@@ -120,6 +120,7 @@ import "./tuimcpstatus.test.ts";
 import "./tuiintegration.test.ts";
 import "./tuisteering.test.ts";
 import "./tuihistory.test.ts";
+import "./tuiruns.test.ts";
 import "./doctor.test.ts";
 import "./supportbundle.test.ts";
 import "./completions.test.ts";

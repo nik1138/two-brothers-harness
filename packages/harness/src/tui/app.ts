@@ -369,6 +369,16 @@ import {
   searchHistoryKey,
   type HistorySearchState,
 } from "./view/historysearch.ts";
+import { renderRunsOverlay } from "./view/runshistory.ts";
+import {
+  closeRunHistoryDetail,
+  createRunHistoryState,
+  moveRunHistorySelection,
+  openRunHistoryDetail,
+  selectedRun,
+  type RunHistoryState,
+} from "./runshistory.ts";
+import { listRuns, showRun } from "../runhistory.ts";
 import {
   createPaletteState,
   handlePaletteKey,
@@ -600,6 +610,8 @@ export interface TuiAppOptions {
    * delegates never touches the network.
    */
   subagentProviderFactory?: (role: SubagentRole) => Provider;
+  /** Test/embedding seam: override run-history readers for the /runs overlay. */
+  runHistory?: { listRuns?: typeof listRuns; showRun?: typeof showRun };
   /** Injection seams for tests/embedding; default to the process streams. */
   input?: NodeJS.ReadStream;
   output?: NodeJS.WriteStream;
@@ -1619,6 +1631,7 @@ type Overlay =
   | { kind: "palette"; state: PaletteState }
   | { kind: "help"; state: HelpState }
   | { kind: "history-search"; state: HistorySearchState }
+  | { kind: "runs"; state: RunHistoryState }
   | {
       kind: "picker";
       title: string;
@@ -2208,6 +2221,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   let draftStash: DraftStash = null;
   let scroll: TranscriptScroll = latestTranscriptScroll();
   let overlay: Overlay | null = null;
+  let runsRequestSeq = 0;
   // Find (Ctrl+F) is an inline bar rather than a modal overlay: it keeps the
   // composer visible, owns the keyboard while open, and restores the exact
   // pre-find viewport and draft on close.
@@ -2881,6 +2895,15 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       }).lines;
       return renderBox(lines, { width: boxW, title: "HISTORY", theme });
     }
+    if (overlay.kind === "runs") {
+      const boxW = Math.max(40, Math.min(Math.max(columns - 4, 40), 96));
+      const boxH = Math.max(10, Math.min(Math.max(rows - 4, 10), 28));
+      return renderRunsOverlay(overlay.state, {
+        width: boxW,
+        height: boxH,
+        nowSec: Math.floor(Date.now() / 1000),
+      });
+    }
     if (overlay.kind === "picker") {
       const boxW = Math.max(30, Math.min(Math.max(columns - 8, 30), 72));
       const boxH = Math.max(8, Math.min(Math.max(rows - 6, 8), 18));
@@ -3067,6 +3090,219 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   };
 
   /** Open the HELPERS list (or toggle it closed through the same chord). */
+  const runListRuns = options.runHistory?.listRuns ?? listRuns;
+  const runShowRun = options.runHistory?.showRun ?? showRun;
+
+  const currentRunsSessionName = (): string | null => {
+    if (sessionCfg.sessionFile === "") return null;
+    return sessionSidecarKey(sessionCfg.sessionFile, sessionsDir);
+  };
+
+  const runsSidecarPaths = (sessionName: string): string[] => {
+    const paths = new Set<string>();
+    try {
+      const resolved = layout.resolve(sessionName);
+      if (resolved) paths.add(resolved.eventsPath);
+    } catch {
+      // ignore layout resolution errors
+    }
+    paths.add(path.join(sessionsDir, "runtime", sessionName + ".events.jsonl"));
+    return [...paths];
+  };
+
+  const loadRunsState = async (selected = 0): Promise<RunHistoryState> => {
+    if (sessionCfg.sessionFile === "") {
+      return createRunHistoryState({ runs: [], emptyKind: "no-session" });
+    }
+    let sessionsDirStat: fs.Stats | null = null;
+    try {
+      sessionsDirStat = fs.statSync(sessionsDir);
+    } catch {
+      sessionsDirStat = null;
+    }
+    if (!sessionsDirStat || !sessionsDirStat.isDirectory()) {
+      return createRunHistoryState({
+        runs: [],
+        emptyKind: "no-sessions-dir",
+        emptyDetail: sessionsDir,
+      });
+    }
+    const sessionName = currentRunsSessionName();
+    if (!sessionName) {
+      return createRunHistoryState({ runs: [], emptyKind: "no-session" });
+    }
+    let result;
+    try {
+      result = await runListRuns({ sessionsDir, session: sessionName });
+    } catch (err) {
+      return createRunHistoryState({
+        runs: [],
+        emptyKind: "unreadable-sidecar",
+        emptyDetail: err instanceof Error ? err.message : String(err),
+      });
+    }
+    if (result.runs.length === 0) {
+      const sidecars = runsSidecarPaths(sessionName);
+      let anyExists = false;
+      let anyUnreadable = false;
+      for (const sp of sidecars) {
+        try {
+          const st = fs.statSync(sp);
+          if (st.isFile()) {
+            anyExists = true;
+            fs.accessSync(sp, fs.constants.R_OK);
+          }
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | undefined)?.code;
+          if (code !== "ENOENT") anyUnreadable = true;
+        }
+      }
+      if (result.skipped_files > 0 || result.limited || anyUnreadable) {
+        return createRunHistoryState({
+          runs: [],
+          scan: { limited: result.limited, skipped_files: result.skipped_files },
+          emptyKind: "unreadable-sidecar",
+          emptyDetail: result.skipped_files > 0 ? `skipped ${result.skipped_files} sidecar file(s)` : undefined,
+        });
+      }
+      if (!anyExists) {
+        return createRunHistoryState({
+          runs: [],
+          scan: { limited: result.limited, skipped_files: result.skipped_files },
+          emptyKind: "missing-sidecar",
+        });
+      }
+      return createRunHistoryState({
+        runs: [],
+        scan: { limited: result.limited, skipped_files: result.skipped_files },
+        emptyKind: "no-runs",
+      });
+    }
+    return createRunHistoryState({
+      runs: result.runs,
+      scan: { limited: result.limited, skipped_files: result.skipped_files },
+      selected,
+    });
+  };
+
+  const invalidateRunsRequests = (): void => {
+    runsRequestSeq += 1;
+  };
+
+  const closeRunsOverlay = (): void => {
+    if (overlay?.kind === "runs") {
+      overlay = null;
+    }
+    invalidateRunsRequests();
+  };
+
+  const openRunsOverlay = async (): Promise<void> => {
+    const seq = ++runsRequestSeq;
+    if (approval !== null) return;
+    if (overlay !== null) return;
+    const state = await loadRunsState(0);
+    if (seq !== runsRequestSeq) return;
+    if (approval !== null) return;
+    if (overlay !== null) return;
+    overlay = { kind: "runs", state };
+    render();
+  };
+
+  const refreshRunsOverlay = async (): Promise<void> => {
+    if (overlay?.kind !== "runs") return;
+    const prev = overlay.state;
+    const prevView = prev.view;
+    const selectedId = prev.detailRunId ?? selectedRun(prev)?.run_id ?? null;
+    const seq = ++runsRequestSeq;
+    const next = await loadRunsState(prev.selected);
+    if (seq !== runsRequestSeq) return;
+    if (overlay?.kind !== "runs") return;
+    let selectedIdx = next.selected;
+    if (selectedId) {
+      const idx = next.runs.findIndex((r) => r.run_id === selectedId);
+      if (idx >= 0) selectedIdx = idx;
+    }
+    const base = createRunHistoryState({
+      runs: next.runs,
+      scan: next.scan,
+      emptyKind: next.emptyKind ?? undefined,
+      emptyDetail: next.emptyDetail,
+      selected: selectedIdx,
+    });
+    if (prevView === "detail" && selectedId) {
+      const current = overlay;
+      if (current.kind !== "runs" || current.state.view !== "detail" || current.state.detailRunId !== selectedId) {
+        overlay = { kind: "runs", state: base };
+        render();
+        return;
+      }
+      try {
+        const sessionName = currentRunsSessionName();
+        const detail = sessionName
+          ? await runShowRun({ sessionsDir, runId: selectedId, session: sessionName })
+          : await runShowRun({ sessionsDir, runId: selectedId });
+        if (seq !== runsRequestSeq) return;
+        if (overlay?.kind !== "runs") return;
+        if (overlay.state.view !== "detail" || overlay.state.detailRunId !== selectedId) {
+          overlay = { kind: "runs", state: base };
+          render();
+          return;
+        }
+        if (detail) {
+          overlay = { kind: "runs", state: openRunHistoryDetail(base, detail) };
+          render();
+          return;
+        }
+      } catch {
+        // fall back to list view below if still current
+      }
+      if (seq !== runsRequestSeq) return;
+      if (overlay?.kind !== "runs") return;
+      if (overlay.state.view !== "detail" || overlay.state.detailRunId !== selectedId) {
+        overlay = { kind: "runs", state: base };
+        render();
+        return;
+      }
+    }
+    if (seq !== runsRequestSeq) return;
+    if (overlay?.kind !== "runs") return;
+    overlay = { kind: "runs", state: base };
+    render();
+  };
+
+  const openRunsDetail = async (): Promise<void> => {
+    if (overlay?.kind !== "runs") return;
+    const run = selectedRun(overlay.state);
+    if (!run) return;
+    const requestedId = run.run_id;
+    const seq = ++runsRequestSeq;
+    try {
+      const sessionName = currentRunsSessionName();
+      const detail = sessionName
+        ? await runShowRun({ sessionsDir, runId: requestedId, session: sessionName })
+        : await runShowRun({ sessionsDir, runId: requestedId });
+      if (seq !== runsRequestSeq) return;
+      if (approval !== null) return;
+      if (overlay?.kind !== "runs") return;
+      const current = overlay.state;
+      if (current.view !== "list") return;
+      const currentSelected = selectedRun(current)?.run_id;
+      if (currentSelected !== requestedId) return;
+      if (!detail) {
+        pushToast("warn", "Run not found");
+        render();
+        return;
+      }
+      overlay = { kind: "runs", state: openRunHistoryDetail(current, detail) };
+      render();
+    } catch (err) {
+      if (seq !== runsRequestSeq) return;
+      if (overlay?.kind !== "runs") return;
+      pushToast("warn", err instanceof Error ? err.message : String(err));
+      render();
+    }
+  };
+
   const openHelpersOverlay = (): void => {
     if (overlay?.kind === "subagents") {
       overlay = null;
@@ -3516,10 +3752,11 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
               if (approval === null) approval = panel;
               else approvalQueue.push(panel);
               const pendingTotal = (approval === null ? 0 : 1) + approvalQueue.length;
-              // The panel owns the footer; the inline picker and find bar must
-              // not compete with the decision keys.
+              // The panel owns the footer; the inline picker, find bar and runs
+              // overlay must not compete with the decision keys.
               mention = null;
               if (find !== null) closeFindBar();
+              if (overlay?.kind === "runs") closeRunsOverlay();
               // Drop any leftover one-shot hint: while the approval is parked
               // the transient slot carries the quit-path copy instead.
               transientHint = null;
@@ -4943,6 +5180,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "rewind":
         dispatchRewind("");
         break;
+      case "runs":
+        openRunsOverlay();
+        break;
       case "theme":
         cycleTheme();
         break;
@@ -4979,6 +5219,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
 
   /** Safe precedence: turn cancel → composer clear → quit confirm. */
   const cancelKey = (): void => {
+    invalidateRunsRequests();
     if (running && turnAbort !== null) {
       // Resolve every parked approval as deny BEFORE the abort: a stopped run
       // must never leave a mutation waiting on an operator who already
@@ -5601,6 +5842,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "agents":
         openHelpersOverlay();
         return true;
+      case "runs":
+        openRunsOverlay();
+        return true;
       default:
         return false;
     }
@@ -5738,6 +5982,39 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       } else {
         overlay = { ...overlay, state: result.state };
       }
+      return;
+    }
+    if (overlay.kind === "runs") {
+      if (key.name === "escape") {
+        if (overlay.state.view === "detail") {
+          overlay = { ...overlay, state: closeRunHistoryDetail(overlay.state) };
+        } else {
+          closeRunsOverlay();
+        }
+        render();
+        return;
+      }
+      if (key.name === "r" && !key.ctrl && !key.alt) {
+        refreshRunsOverlay();
+        return;
+      }
+      if (overlay.state.view === "list") {
+        if (key.name === "up") {
+          overlay = { ...overlay, state: moveRunHistorySelection(overlay.state, -1) };
+          render();
+          return;
+        }
+        if (key.name === "down") {
+          overlay = { ...overlay, state: moveRunHistorySelection(overlay.state, 1) };
+          render();
+          return;
+        }
+        if (key.name === "return" || key.name === "enter") {
+          openRunsDetail();
+          return;
+        }
+      }
+      render();
       return;
     }
     if (overlay.kind === "picker") {
@@ -5941,6 +6218,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "agents":
         openHelpersOverlay();
         return true;
+      case "runs":
+        openRunsOverlay();
+        return true;
       case "copy":
         copyLastReply();
         return true;
@@ -5998,16 +6278,18 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   };
 
   const handleKey = (key: Key): void => {
-    if (overlay !== null) {
-      handleOverlayKey(key);
-      return;
-    }
     // A parked approval owns the keyboard: its panel is the only footer and
     // its `approval` key scope is authoritative (Esc = deny exactly once).
-    // Closing the optional preview overlay above is handled by the branch
-    // above and never answers the request.
     if (approval !== null) {
+      if (overlay?.kind === "runs") {
+        closeRunsOverlay();
+        render();
+      }
       handleApprovalKey(key);
+      return;
+    }
+    if (overlay !== null) {
+      handleOverlayKey(key);
       return;
     }
     // The inline find bar owns the keyboard while it is open: typing edits the
