@@ -24,6 +24,16 @@ export const SESSION_TRASH_MANIFEST = "manifest.json";
 export const SESSION_TRASH_VERSION = 1;
 export const SESSION_TRASH_LIST_LIMIT = 200;
 
+/**
+ * Default retention window for session trash, in whole days. Purge is always
+ * explicit — this is only the threshold used when `--older-than-days` is
+ * omitted, plus the window advertised by `sessions trash list`.
+ */
+export const SESSION_TRASH_RETENTION_DAYS = 30;
+
+/** One day in milliseconds (fixed-length UTC days; no DST). */
+const TRASH_DAY_MS = 24 * 60 * 60 * 1000;
+
 /** Trash entry id: sortable UTC timestamp + 8 lowercase alnum. */
 export const SESSION_TRASH_ID_RE = /^(\d{8}T\d{9}Z)-([a-z0-9]{8})$/;
 
@@ -47,6 +57,13 @@ export interface SessionTrashEntry {
 export interface SessionTrashListResult {
   entries: SessionTrashEntry[];
   limited: boolean;
+}
+
+/** Read-only summary derived from the entries a trash listing returned. */
+export interface SessionTrashSummary {
+  entries: number;
+  /** Oldest whole-day age, or null when there are no parseable timestamps. */
+  oldest_days: number | null;
 }
 
 export interface SessionTrashMoveResult {
@@ -567,6 +584,30 @@ export function listTrash(
     });
   }
   return { entries, limited };
+}
+
+/** Whole-day age of one deletion timestamp, or null when unparseable. Future timestamps clamp to 0. */
+function trashEntryAgeDays(deletedAt: string, now: Date): number | null {
+  const deleted = Date.parse(deletedAt);
+  if (!Number.isFinite(deleted)) return null;
+  return Math.max(0, Math.floor((now.getTime() - deleted) / TRASH_DAY_MS));
+}
+
+/**
+ * Bounded, read-only summary of a trash listing: entry count plus the age of
+ * the oldest entry in whole days. No filesystem access, no deletion — callers
+ * feed it the very entries they are about to display.
+ */
+export function summarizeTrash(
+  entries: readonly Pick<SessionTrashEntry, "deleted_at">[],
+  now: Date = new Date(),
+): SessionTrashSummary {
+  let oldest: number | null = null;
+  for (const entry of entries) {
+    const age = trashEntryAgeDays(entry.deleted_at, now);
+    if (age !== null && (oldest === null || age > oldest)) oldest = age;
+  }
+  return { entries: entries.length, oldest_days: oldest };
 }
 
 function ensureTrashEntrySafe(dir: string, id: string): SessionTrashManifest {

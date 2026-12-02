@@ -24,6 +24,8 @@ import {
   listTrash,
   SessionTrashError,
   SESSION_TRASH_MANIFEST,
+  SESSION_TRASH_RETENTION_DAYS,
+  summarizeTrash,
   trashRoot,
 } from "../src/sessionstrash.ts";
 import { attachTestWorkspace, withRunWorkspace } from "./serverworkspacehelper.ts";
@@ -306,6 +308,81 @@ test("trash purge by age and dry-run", async () => {
   });
 });
 
+test("trash default retention is 30 days", () => {
+  assert.equal(SESSION_TRASH_RETENTION_DAYS, 30);
+});
+
+test("trash purge with default retention removes only entries older than 30 days", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    const day = 24 * 60 * 60 * 1000;
+    const now = new Date("2026-02-01T00:00:00.000Z");
+    const ago = (days: number) => new Date(now.getTime() - days * day);
+
+    seedFlat(src, "old.jsonl");
+    const old = moveSessionToTrash(src, "old.jsonl", { now: ago(31) });
+    seedFlat(src, "boundary.jsonl");
+    const boundary = moveSessionToTrash(src, "boundary.jsonl", { now: ago(30) });
+    seedFlat(src, "fresh.jsonl");
+    const fresh = moveSessionToTrash(src, "fresh.jsonl", { now: ago(10) });
+
+    const result = purgeTrash(src, SESSION_TRASH_RETENTION_DAYS, { now });
+    assert.equal(result.purged, 1);
+    assert.ok(result.bytes > 0);
+    // Strictly older than the cutoff: exactly 30 days is kept.
+    assert.equal(fs.existsSync(path.join(trashRoot(src), old.id)), false);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), boundary.id)), true);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), fresh.id)), true);
+  });
+});
+
+test("trash purge keeps explicit smaller and larger windows", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    const day = 24 * 60 * 60 * 1000;
+    const now = new Date("2026-02-01T00:00:00.000Z");
+    const ago = (days: number) => new Date(now.getTime() - days * day);
+
+    seedFlat(src, "old.jsonl");
+    const old = moveSessionToTrash(src, "old.jsonl", { now: ago(40) });
+    seedFlat(src, "fresh.jsonl");
+    const fresh = moveSessionToTrash(src, "fresh.jsonl", { now: ago(1) });
+
+    const smallDry = purgeTrash(src, 3, { now, dryRun: true });
+    assert.equal(smallDry.purged, 1);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), old.id)), true);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), fresh.id)), true);
+
+    const large = purgeTrash(src, 36500, { now });
+    assert.equal(large.purged, 0);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), old.id)), true);
+
+    const small = purgeTrash(src, 3, { now });
+    assert.equal(small.purged, 1);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), old.id)), false);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), fresh.id)), true);
+  });
+});
+
+test("trash summary counts entries and oldest whole-day age", () => {
+  const now = new Date("2026-02-01T00:00:00.000Z");
+  const day = 24 * 60 * 60 * 1000;
+  const entries = [
+    { deleted_at: new Date(now.getTime() - 10 * day).toISOString() },
+    { deleted_at: new Date(now.getTime() - 45 * day).toISOString() },
+    { deleted_at: new Date(now.getTime() - 1.5 * day).toISOString() },
+    { deleted_at: "not-a-date" },
+  ];
+  assert.deepEqual(summarizeTrash(entries, now), { entries: 4, oldest_days: 45 });
+  assert.deepEqual(summarizeTrash([], now), { entries: 0, oldest_days: null });
+  assert.deepEqual(summarizeTrash([{ deleted_at: "nope" }], now), { entries: 1, oldest_days: null });
+  // Clock skew into the future clamps to 0, never a negative age.
+  assert.deepEqual(
+    summarizeTrash([{ deleted_at: new Date(now.getTime() + day).toISOString() }], now),
+    { entries: 1, oldest_days: 0 },
+  );
+});
+
 test("trash id validation and path traversal refusal", async () => {
   await withTempDir(async (dir) => {
     const src = path.join(dir, "sessions");
@@ -468,6 +545,9 @@ test("CLI sessions trash list/restore/purge JSON and live-lock refusal", async (
     const list = JSON.parse(listIo.out.join("\n"));
     assert.equal(list.limited, false);
     assert.equal(list.entries.length, 2);
+    assert.equal(list.retention_days, 30);
+    assert.equal(list.summary.entries, list.entries.length);
+    assert.equal(typeof list.summary.oldest_days, "number");
     assert.ok(list.entries.some((e: any) => e.id === m1.id && e.name === "alpha.jsonl"));
     assert.ok(list.entries.some((e: any) => e.id === m2.id && e.name === "beta.jsonl"));
 
@@ -514,6 +594,109 @@ test("CLI sessions trash list/restore/purge JSON and live-lock refusal", async (
     // m2 still exists; purge with large days should not remove it, small days relative to real now may. Use 36500 to purge nothing, 0 invalid.
     const purgeNone = await main(["sessions", "trash", "purge", "--sessions-dir", src, "--older-than-days", "36500", "--json"], oldIo);
     assert.equal(purgeNone, 0, oldIo.err.join("\n"));
+  });
+});
+
+test("CLI sessions trash retention: optional flag, default messaging, JSON shape and exit codes", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    const day = 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+
+    seedFlat(src, "oldish.jsonl");
+    const old = moveSessionToTrash(src, "oldish.jsonl", { now: new Date(nowMs - 60 * day) });
+    seedFlat(src, "fresh.jsonl");
+    const fresh = moveSessionToTrash(src, "fresh.jsonl", { now: new Date(nowMs - 2 * day) });
+
+    // list --json is additive: entries/limited keep their shape, new fields appear.
+    const listIo = makeIO();
+    const listCode = await main(["sessions", "trash", "list", "--sessions-dir", src, "--json"], listIo);
+    assert.equal(listCode, 0, listIo.err.join("\n"));
+    const list = JSON.parse(listIo.out.join("\n"));
+    assert.equal(list.retention_days, 30);
+    assert.deepEqual(list.summary, { entries: 2, oldest_days: 60 });
+    assert.equal(list.limited, false);
+    assert.equal(list.entries.length, 2);
+    assert.ok(list.entries.every((e: any) => typeof e.id === "string" && typeof e.bytes === "number"));
+
+    // Human list gains a bounded footer, no byte claims beyond each entry's own line.
+    const humanIo = makeIO();
+    assert.equal(await main(["sessions", "trash", "list", "--sessions-dir", src], humanIo), 0, humanIo.err.join("\n"));
+    assert.match(
+      humanIo.out.join("\n"),
+      /retention: 30 days — 2 entries, oldest 60 days, purge with: sessions trash purge --older-than-days 30/,
+    );
+
+    // Purge with the flag omitted: defaults to 30; --dry-run still writes nothing.
+    const dryIo = makeIO();
+    const dryCode = await main(
+      ["sessions", "trash", "purge", "--sessions-dir", src, "--dry-run", "--json"],
+      dryIo,
+    );
+    assert.equal(dryCode, 0, dryIo.err.join("\n"));
+    const dry = JSON.parse(dryIo.out.join("\n"));
+    assert.equal(dry.dry_run, true);
+    assert.equal(dry.defaulted, true);
+    assert.equal(dry.retention_days, 30);
+    assert.equal(dry.purged, 1);
+    assert.ok(dry.bytes > 0);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), old.id)), true);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), fresh.id)), true);
+
+    // Real default purge: human output names the default and only old entries go.
+    const defaultIo = makeIO();
+    const defaultCode = await main(["sessions", "trash", "purge", "--sessions-dir", src], defaultIo);
+    assert.equal(defaultCode, 0, defaultIo.err.join("\n"));
+    assert.match(defaultIo.out.join("\n"), /retention: 30 days \(default\)/);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), old.id)), false);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), fresh.id)), true);
+
+    // Explicit windows still work and report defaulted:false.
+    const explicitIo = makeIO();
+    const explicitCode = await main(
+      ["sessions", "trash", "purge", "--sessions-dir", src, "--older-than-days", "36500", "--json"],
+      explicitIo,
+    );
+    assert.equal(explicitCode, 0, explicitIo.err.join("\n"));
+    const explicit = JSON.parse(explicitIo.out.join("\n"));
+    assert.equal(explicit.defaulted, false);
+    assert.equal(explicit.retention_days, 36500);
+    assert.equal(explicit.purged, 0);
+    assert.equal(fs.existsSync(path.join(trashRoot(src), fresh.id)), true);
+
+    // Explicit invalid windows remain usage errors (exit 2), as before.
+    for (const bad of ["0", "-1", "abc", "1.5"]) {
+      const badIo = makeIO();
+      const code = await main(
+        ["sessions", "trash", "purge", "--sessions-dir", src, "--older-than-days", bad],
+        badIo,
+      );
+      assert.equal(code, 2, `expected usage error (exit 2) for --older-than-days ${bad}`);
+    }
+  });
+});
+
+test("CLI sessions trash list on empty trash keeps the JSON shape and shows a retention footer", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    fs.mkdirSync(src, { recursive: true });
+
+    const jsonIo = makeIO();
+    const jsonCode = await main(["sessions", "trash", "list", "--sessions-dir", src, "--json"], jsonIo);
+    assert.equal(jsonCode, 0, jsonIo.err.join("\n"));
+    const parsed = JSON.parse(jsonIo.out.join("\n"));
+    assert.deepEqual(parsed.entries, []);
+    assert.equal(parsed.limited, false);
+    assert.equal(parsed.retention_days, 30);
+    assert.deepEqual(parsed.summary, { entries: 0, oldest_days: null });
+
+    const humanIo = makeIO();
+    const humanCode = await main(["sessions", "trash", "list", "--sessions-dir", src], humanIo);
+    assert.equal(humanCode, 0, humanIo.err.join("\n"));
+    const out = humanIo.out.join("\n");
+    assert.match(out, /no trash entries/);
+    assert.match(out, /retention: 30 days — 0 entries, purge with: sessions trash purge --older-than-days 30/);
+    assert.doesNotMatch(out, /oldest/);
   });
 });
 

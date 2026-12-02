@@ -152,6 +152,8 @@ import {
   purgeTrash,
   restoreTrashEntry,
   SessionTrashError,
+  SESSION_TRASH_RETENTION_DAYS,
+  summarizeTrash,
   withTrashLock,
 } from "./sessionstrash.ts";
 import { importSession } from "./sessionimport.ts";
@@ -4462,12 +4464,31 @@ function trashSessionsCommand(
     try {
       const result = listTrash(sessionsDir);
       if (jsonMode) {
-        io.log(JSON.stringify(result));
-      } else if (result.entries.length === 0) {
-        io.log(`no trash entries in ${path.resolve(sessionsDir)}`);
+        // Additive only: the existing { entries, limited } shape is unchanged —
+        // `entries` stays the same array of the same objects.
+        io.log(
+          JSON.stringify({
+            ...result,
+            retention_days: SESSION_TRASH_RETENTION_DAYS,
+            summary: summarizeTrash(result.entries),
+          }),
+        );
       } else {
-        for (const entry of result.entries) printTrashEntryHuman(entry, io);
-        if (result.limited) io.log(`(limited to ${result.entries.length} entries)`);
+        if (result.entries.length === 0) {
+          io.log(`no trash entries in ${path.resolve(sessionsDir)}`);
+        } else {
+          for (const entry of result.entries) printTrashEntryHuman(entry, io);
+          if (result.limited) io.log(`(limited to ${result.entries.length} entries)`);
+        }
+        const summary = summarizeTrash(result.entries);
+        const details = [
+          `${summary.entries} ${summary.entries === 1 ? "entry" : "entries"}`,
+        ];
+        if (summary.oldest_days !== null) {
+          details.push(`oldest ${summary.oldest_days} ${summary.oldest_days === 1 ? "day" : "days"}`);
+        }
+        details.push(`purge with: sessions trash purge --older-than-days ${SESSION_TRASH_RETENTION_DAYS}`);
+        io.log(`retention: ${SESSION_TRASH_RETENTION_DAYS} days — ${details.join(", ")}`);
       }
       return 0;
     } catch (exc) {
@@ -4501,27 +4522,35 @@ function trashSessionsCommand(
   if (action === "purge") {
     if (args.length > 1) return sessionsUsageError(`unexpected argument: ${args.slice(1).join(" ")}`, io);
     const rawDays = values["older-than-days"];
-    if (rawDays === undefined) {
-      return sessionsUsageError(
-        "missing --older-than-days N: sessions trash purge [--sessions-dir D] [--older-than-days N] [--dry-run] [--json]",
-        io,
-      );
-    }
-    const daysText = String(rawDays).trim();
-    if (!/^\d+$/.test(daysText)) {
-      return sessionsUsageError(`invalid --older-than-days: ${String(rawDays)}`, io);
-    }
-    const days = Number.parseInt(daysText, 10);
-    if (!Number.isInteger(days) || days <= 0) {
-      return sessionsUsageError(`invalid --older-than-days: ${String(rawDays)}`, io);
+    // The flag stays explicit and preferred; omitting it applies the safe
+    // default retention window. It never deletes without an explicit purge.
+    const defaulted = rawDays === undefined;
+    let days: number;
+    if (defaulted) {
+      days = SESSION_TRASH_RETENTION_DAYS;
+    } else {
+      const daysText = String(rawDays).trim();
+      if (!/^\d+$/.test(daysText)) {
+        return sessionsUsageError(`invalid --older-than-days: ${String(rawDays)}`, io);
+      }
+      days = Number.parseInt(daysText, 10);
+      if (!Number.isInteger(days) || days <= 0) {
+        return sessionsUsageError(`invalid --older-than-days: ${String(rawDays)}`, io);
+      }
     }
     const dryRun = values["dry-run"] === true;
     try {
       const result = dryRun
         ? purgeTrash(sessionsDir, days, { dryRun: true })
         : withTrashLock(sessionsDir, () => purgeTrash(sessionsDir, days, { dryRun: false }));
-      if (jsonMode) io.log(JSON.stringify({ ...result, dry_run: dryRun }));
-      else io.log(`${dryRun ? "would purge" : "purged"} ${result.purged} entr${result.purged === 1 ? "y" : "ies"} (${formatTrashBytes(result.bytes)})`);
+      if (jsonMode) {
+        // Additive: purged/bytes/dry_run are untouched; retention_days and
+        // defaulted report which threshold was actually applied.
+        io.log(JSON.stringify({ ...result, dry_run: dryRun, retention_days: days, defaulted }));
+      } else {
+        io.log(`${dryRun ? "would purge" : "purged"} ${result.purged} entr${result.purged === 1 ? "y" : "ies"} (${formatTrashBytes(result.bytes)})`);
+        io.log(`retention: ${days} days${defaulted ? " (default)" : ""}`);
+      }
       return 0;
     } catch (exc) {
       if (exc instanceof SessionTrashError) {
