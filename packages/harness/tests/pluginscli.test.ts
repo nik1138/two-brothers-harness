@@ -10,6 +10,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { main, type CliIO } from "../src/cli.ts";
+import { PluginManager } from "../src/plugins.ts";
 
 function makeIO(): CliIO & { out: string[]; err: string[] } {
   const out: string[] = [];
@@ -335,4 +336,236 @@ test("plugins requires explicit subcommand and rejects unknown subcommand", asyn
   const io2 = makeIO();
   assert.equal(await main(["plugins", "nope"], io2), 2);
   assert.ok(io2.err.join("\n").includes("unexpected argument"));
+});
+
+test("plugins scaffold creates a valid template and loads through PluginManager", async () => {
+  await withTempDir(async (dir) => {
+    const pluginsDir = path.join(dir, "plugins");
+    const io = makeIO();
+    const code = await main(
+      ["plugins", "scaffold", "my_tool", "--plugins-dir", pluginsDir, "--json"],
+      io,
+    );
+    assert.equal(code, 0, io.err.join("\n"));
+    const report = JSON.parse(io.out.join("\n")) as { path: string; kind: string; created: boolean };
+    assert.equal(report.kind, "code");
+    assert.equal(report.created, true);
+    assert.equal(report.path, path.resolve(pluginsDir, "my_tool.mts"));
+    assert.equal(fs.existsSync(report.path), true);
+    const content = fs.readFileSync(report.path, "utf-8");
+    assert.ok(content.includes("register(ctx)"));
+    assert.ok(content.includes("add_tool"));
+    assert.ok(content.includes("loaded only when selected"));
+
+    const manager = await PluginManager.create(pluginsDir, ["my_tool"], { selectedOnly: true });
+    assert.deepEqual(manager.errors, []);
+    assert.equal(manager.plugins.has("my_tool"), true);
+    const toolNames = manager.plugins.get("my_tool")?.tools.map((t) => t.name) ?? [];
+    assert.ok(toolNames.length >= 1);
+  });
+});
+
+test("plugins scaffold human output, name validation, refusal and force", async () => {
+  await withTempDir(async (dir) => {
+    const pluginsDir = path.join(dir, "plugins");
+    const io = makeIO();
+    const code = await main(["plugins", "scaffold", "good_name", "--plugins-dir", pluginsDir], io);
+    assert.equal(code, 0, io.err.join("\n"));
+    assert.equal(io.out.length, 1);
+    assert.match(io.out[0], /^created plugin scaffold: /);
+    assert.ok(io.out[0].includes(path.resolve(pluginsDir, "good_name.mts")));
+
+    const bad = makeIO();
+    const badCode = await main(["plugins", "scaffold", "Bad-Name", "--plugins-dir", pluginsDir, "--json"], bad);
+    assert.equal(badCode, 2);
+    assert.ok(bad.err.join("\n").includes("[error]"));
+    assert.ok(bad.err.join("\n").includes("invalid plugin name"));
+
+    const exists = makeIO();
+    const existsCode = await main(["plugins", "scaffold", "good_name", "--plugins-dir", pluginsDir], exists);
+    assert.equal(existsCode, 1);
+    assert.ok(exists.err.join("\n").includes("already exists"));
+
+    const forced = makeIO();
+    const forcedCode = await main(
+      ["plugins", "scaffold", "good_name", "--plugins-dir", pluginsDir, "--force", "--json"],
+      forced,
+    );
+    assert.equal(forcedCode, 0, forced.err.join("\n"));
+    const forcedReport = JSON.parse(forced.out.join("\n")) as { created: boolean; path: string };
+    assert.equal(forcedReport.created, true);
+    assert.equal(forcedReport.path, path.resolve(pluginsDir, "good_name.mts"));
+  });
+});
+
+test("plugins install copies a single plugin file with human and json output", async () => {
+  await withTempDir(async (dir) => {
+    const pluginsDir = path.join(dir, "plugins");
+    const source = path.join(dir, "src", "my_tool.mts");
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.writeFileSync(
+      source,
+      [
+        "export function register(ctx) {",
+        '  ctx.add_tool("echo", (args) => args, { description: "echo", parameters: { type: "object", properties: {} } });',
+        "}",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    const io = makeIO();
+    const code = await main(
+      ["plugins", "install", source, "--plugins-dir", pluginsDir, "--json"],
+      io,
+    );
+    assert.equal(code, 0, io.err.join("\n"));
+    const report = JSON.parse(io.out.join("\n")) as { target: string; kind: string; copied: boolean };
+    assert.equal(report.kind, "code");
+    assert.equal(report.copied, true);
+    assert.equal(report.target, path.resolve(pluginsDir, "my_tool.mts"));
+    assert.equal(fs.existsSync(report.target), true);
+
+    const io2 = makeIO();
+    const code2 = await main(
+      ["plugins", "install", source, "--plugins-dir", path.join(dir, "plugins2"), "--name", "renamed"],
+      io2,
+    );
+    assert.equal(code2, 0, io2.err.join("\n"));
+    assert.match(io2.out[0], /^installed plugin: /);
+    assert.ok(fs.existsSync(path.join(dir, "plugins2", "renamed.mts")));
+  });
+});
+
+test("plugins install copies a bundle, supports dry-run, and refuses collisions", async () => {
+  await withTempDir(async (dir) => {
+    const pluginsDir = path.join(dir, "plugins");
+    const bundleSrc = path.join(dir, "bundle-src");
+    fs.mkdirSync(path.join(bundleSrc, "commands"), { recursive: true });
+    fs.writeFileSync(
+      path.join(bundleSrc, "plugin.json"),
+      JSON.stringify({ name: "bundle_src", version: "1.0.0", commands: "./commands" }, null, 2),
+      "utf-8",
+    );
+    fs.writeFileSync(path.join(bundleSrc, "commands", "hello.md"), "---\ndescription: hi\n---\nHello\n", "utf-8");
+
+    const dry = makeIO();
+    const dryCode = await main(
+      ["plugins", "install", bundleSrc, "--plugins-dir", pluginsDir, "--name", "my_bundle", "--dry-run", "--json"],
+      dry,
+    );
+    assert.equal(dryCode, 0, dry.err.join("\n"));
+    const dryReport = JSON.parse(dry.out.join("\n")) as { target: string; kind: string; copied: boolean };
+    assert.equal(dryReport.kind, "bundle");
+    assert.equal(dryReport.copied, false);
+    assert.equal(dryReport.target, path.resolve(pluginsDir, "my_bundle"));
+    assert.equal(fs.existsSync(dryReport.target), false);
+
+    const io = makeIO();
+    const code = await main(
+      ["plugins", "install", bundleSrc, "--plugins-dir", pluginsDir, "--name", "my_bundle", "--json"],
+      io,
+    );
+    assert.equal(code, 0, io.err.join("\n"));
+    const report = JSON.parse(io.out.join("\n")) as { target: string; kind: string; copied: boolean };
+    assert.equal(report.kind, "bundle");
+    assert.equal(report.copied, true);
+    assert.equal(fs.existsSync(path.join(report.target, "plugin.json")), true);
+    assert.equal(fs.existsSync(path.join(report.target, "commands", "hello.md")), true);
+
+    const collision = makeIO();
+    const collisionCode = await main(
+      ["plugins", "install", bundleSrc, "--plugins-dir", pluginsDir, "--name", "my_bundle"],
+      collision,
+    );
+    assert.equal(collisionCode, 1);
+    assert.ok(collision.err.join("\n").includes("already exists"));
+
+    const forced = makeIO();
+    const forcedCode = await main(
+      ["plugins", "install", bundleSrc, "--plugins-dir", pluginsDir, "--name", "my_bundle", "--force"],
+      forced,
+    );
+    assert.equal(forcedCode, 0, forced.err.join("\n"));
+    assert.match(forced.out[0], /^installed bundle: /);
+  });
+});
+
+test("plugins install refuses unsafe, missing, unsupported, and invalid name inputs", async () => {
+  await withTempDir(async (dir) => {
+    const pluginsDir = path.join(dir, "plugins");
+
+    const missing = makeIO();
+    assert.equal(await main(["plugins", "install", path.join(dir, "nope.mts"), "--plugins-dir", pluginsDir], missing), 1);
+    assert.ok(missing.err.join("\n").includes("[error]"));
+
+    const unsupported = makeIO();
+    const txt = path.join(dir, "note.txt");
+    fs.writeFileSync(txt, "nope", "utf-8");
+    assert.equal(await main(["plugins", "install", txt, "--plugins-dir", pluginsDir], unsupported), 2);
+    assert.ok(unsupported.err.join("\n").includes("unsupported"));
+
+    const badName = makeIO();
+    const okSrc = path.join(dir, "ok.mts");
+    fs.writeFileSync(okSrc, "export function register(){}\n", "utf-8");
+    assert.equal(
+      await main(["plugins", "install", okSrc, "--plugins-dir", pluginsDir, "--name", "Bad-Name"], badName),
+      2,
+    );
+    assert.ok(badName.err.join("\n").includes("invalid plugin name"));
+
+    const badBundle = path.join(dir, "bad_bundle");
+    fs.mkdirSync(badBundle, { recursive: true });
+    const missingManifest = makeIO();
+    assert.equal(await main(["plugins", "install", badBundle, "--plugins-dir", pluginsDir], missingManifest), 1);
+    assert.ok(missingManifest.err.join("\n").includes("plugin.json"));
+  });
+});
+
+test("plugins install refuses symlinked source entries", async () => {
+  await withTempDir(async (dir) => {
+    const pluginsDir = path.join(dir, "plugins");
+    const targetFile = path.join(dir, "real.mts");
+    fs.writeFileSync(targetFile, "export function register(){}\n", "utf-8");
+    const linkFile = path.join(dir, "link.mts");
+    let symlinkOk = true;
+    try {
+      fs.symlinkSync(targetFile, linkFile);
+    } catch {
+      symlinkOk = false;
+    }
+    if (symlinkOk) {
+      const io = makeIO();
+      const code = await main(["plugins", "install", linkFile, "--plugins-dir", pluginsDir], io);
+      assert.equal(code, 1);
+      assert.ok(io.err.join("\n").includes("symlink"));
+    }
+
+    const bundleSrc = path.join(dir, "bundle-src");
+    fs.mkdirSync(bundleSrc, { recursive: true });
+    fs.writeFileSync(path.join(bundleSrc, "plugin.json"), JSON.stringify({ name: "bundle_src" }), "utf-8");
+    const outside = path.join(dir, "outside.txt");
+    fs.writeFileSync(outside, "secret", "utf-8");
+    let bundleSymlinkOk = true;
+    try {
+      fs.symlinkSync(outside, path.join(bundleSrc, "leak.txt"));
+    } catch {
+      bundleSymlinkOk = false;
+    }
+    if (bundleSymlinkOk) {
+      const io = makeIO();
+      const code = await main(
+        ["plugins", "install", bundleSrc, "--plugins-dir", pluginsDir, "--name", "bundle_src"],
+        io,
+      );
+      assert.equal(code, 1);
+      assert.ok(io.err.join("\n").includes("symlink"));
+    }
+
+    if (!symlinkOk && !bundleSymlinkOk) {
+      // Symlink creation is not permitted in this environment; the refusal path
+      // is exercised on platforms where symlinks can be created.
+      assert.ok(true);
+    }
+  });
 });
