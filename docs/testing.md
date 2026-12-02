@@ -1222,7 +1222,7 @@ and complete a run). The
 hermetic scenario list is owned by `e2e/scenario-registry.mjs`
 (`HERMETIC_LABELS`) — the single source of truth for `e2e/run.mjs` and its
 missing-backend SKIP report, guarded by `e2e/skip-registry.test.mjs`; it
-currently holds **51 labels**. The prose above narrates the recent waves, not
+currently holds **52 labels** (53 hermetic result names). The prose above narrates the recent waves, not
 every scenario, so it is neither the count nor the enumeration. The last
 **full-matrix** validated run is the web-controls integration merge `f05a719` —
 **46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
@@ -1256,7 +1256,7 @@ skipped**, CLI E2E **20/20**, faults **7/7**, reference **35/35**, and
 ran the full package suite (**3 368 / 3 364 pass / 0 fail / 4 Windows-only
 skips**), CLI E2E **20/20**, reference **35/35**, and faults **7/7**; the new
 suites `sessionstrash`, `sessionsgc`, `tuiruns`, `trashView`, `archiveView`
-and `runHistoryView` are registered. Program 8 added two more hermetic scenarios (`session-pin` and
+and `runHistoryView` are registered. Program 10 added the `plugins` hermetic scenario to the current registry (52 labels, 53 hermetic result names) and re-validated the full matrix on the merged tree: **53 PASS / 0 FAIL / 1 opt-in `real` skip** in **375.4 s**, web suite **910/910**, merged-tree package suite **3 383 tests / 3 369 pass / 0 fail / 14 skipped**; WSL Ubuntu-24.04 **3 383 / 3 379 pass / 0 fail / 4 Windows-only skips**; CLI E2E **20/20**; faults **7/7**; typecheck/build green. The `plugins` scenario covers plugin discovery cards, enable + Save, per-plugin options, reload, a load error, and a declarative bundle. Program 8 added two more hermetic scenarios (`session-pin` and
 `settings-telemetry`; 48 labels, 49 hermetic result names) and re-validated
 the full matrix on the merged tree at `0e9bc3b`: **49 PASS, 0 FAIL, 1 opt-in
 `real` skip** in **354.2 s** (and **49 PASS / 0 FAIL / 1 skip** in **379.3 s**

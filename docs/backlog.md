@@ -2352,3 +2352,46 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   new `session-archive`, `run-history` and `session-trash` scenarios are
   hermetic and offline; the suite remains 52 PASS / 0 FAIL / 1 opt-in `real`
   skip.
+
+## Decisions recorded 2026-12-02 (plugin UX)
+
+- **Program 10 (2026-12-02, plugin UX) — plugin management surfaces.** Shipped
+  and documented: additive plugin discovery metadata (`directory`, per-plugin
+  `file`, code `version`, `hooks`, `mcpServers`, bundle `surfaces`) with
+  `diagnostics` still present only when non-empty; `POST /api/plugins/reload`
+  (re-imports modules/bundles, clears previous run binding notes, same payload
+  as `GET /api/plugins`, no settings write/selection change); a web Settings →
+  Plugins panel (directory, reload with status, discovery cards with staged
+  enable and immediate options validated by `configSchema`, missing-selection
+  warning, always-on bundle cards, plugin notes, load-error details); and
+  read-only `two-brothers plugins list|check` CLI diagnostics. Evidence:
+  browser matrix **53 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **375.4 s**,
+  web **910/910**, package **3 383 / 3 369 pass / 0 fail / 14 skipped**
+  (Windows), WSL Ubuntu-24.04 **3 383 / 3 379 pass / 0 fail / 4 Windows-only
+  skips**, CLI E2E **20/20**, faults **7/7**, typecheck/build green. No tag,
+  publish or version bump.
+- **Explicit reload action.** Plugin file edits are picked up by an explicit
+  **Reload plugins** action (or process restart), not by hot reload during a
+  normal run. Reload re-imports plugin modules and bundles and clears previous
+  run binding notes; it does not write settings or change the enabled selection.
+- **Discovery-first cards, staged enable, immediate options.** The web panel
+  lists every discovered code plugin as a card. Enablement is staged until
+  **Save** so settings changes remain explicit; per-plugin options apply
+  immediately through `PUT /api/plugins/{name}/options` and are validated
+  against `configSchema`.
+- **Bundles stay always on.** Declarative bundles remain read-only/always-on in
+  the panel, with version and surfaces shown; they take no options and cannot be
+  disabled.
+- **CLI is read-only diagnostics.** `plugins list|check` inspect and report;
+  there is no `enable`/`disable`/`scaffold`/install command. `check` exits `1`
+  on load errors or selected-but-missing names; `--all` is an explicit
+  code-execution diagnostic for unselected discovered code plugins.
+- **Strict opt-in preserved.** Unselected code plugins are never imported by
+  default. `--all` executes plugin code only when explicitly requested; it does
+  not change default run/chat/tui/serve loading.
+- **Flag-docs guard remains per command.** The `plugins` command flags are
+  documented in `docs/cli-reference.md` and guarded by the existing CLI-docs
+  test, scoped to the command's flag surface.
+- **Open follow-ups (not shipped).** Plugin scaffold/install flows and a TUI
+  plugin management surface remain backlog items; this program does not claim
+  them shipped.

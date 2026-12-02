@@ -463,6 +463,11 @@ the same hero appears inside a selected session that has no transcript yet.
    Senior/Junior/Operator identity colours. Settings → **Keyboard**
    rebinds the palette, find and shortcut-reference chords on this device
    (Ctrl and ⌘ count as the same modifier; every other shortcut stays fixed).
+   Settings → **Plugins** lists the plugin directory and discovered plugins. Enable code plugins
+   (changes apply with **Save**), adjust per-plugin options (**Apply options** applies immediately),
+   click **Reload plugins** after editing files on disk, and review notes or load errors in the panel.
+   Declarative bundles are always on. See [Plugins](plugins.md) for the `two-brothers plugins list|check`
+   CLI workflow.
 3. **Send a task** in `work` mode. The run uses the session's linked
    workspace (even when the sidebar filter is **All**), so the brothers get
    its confined file tools and `@` file attachments resolve there; an explicit
