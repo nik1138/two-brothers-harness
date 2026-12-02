@@ -1,7 +1,8 @@
-﻿/**
+/**
  * Hermetic tests for the Plugins settings selection model
- * (`web/src/pluginSelection.ts`): code-plugin toggles, always-on bundle rows,
- * and persisted-selection filtering. Tolerates empty/undefined descriptors.
+ * (`web/src/pluginSelection.ts`): code-plugin descriptors, missing selection
+ * reporting, always-on bundle rows, and persisted-selection filtering.
+ * Tolerates empty/undefined inputs.
  *
  * Run with: node --import ./tests/register-ts.mjs --test tests/pluginSelection.test.ts
  */
@@ -9,31 +10,42 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { PluginDescriptor } from '../src/api'
-import { bundleDescriptors, toggleOptions, withoutBundles } from '../src/pluginSelection'
+import {
+  bundleDescriptors,
+  codeDescriptors,
+  missingSelection,
+  withoutBundles,
+} from '../src/pluginSelection'
 
-function descriptor(overrides: Partial<PluginDescriptor> & Pick<PluginDescriptor, 'name' | 'kind'>): PluginDescriptor {
+function descriptor(
+  overrides: Partial<PluginDescriptor> & Pick<PluginDescriptor, 'name' | 'kind'>,
+): PluginDescriptor {
   return {
     name: overrides.name,
     description: overrides.description ?? '',
     roles: overrides.roles ?? ['shared'],
     kind: overrides.kind,
     version: overrides.version,
+    file: overrides.file,
+    surfaces: overrides.surfaces,
     configSchema: overrides.configSchema ?? null,
     options: overrides.options ?? {},
     toolsByScope: overrides.toolsByScope ?? { shared: [], senior: [], junior: [] },
+    hooks: overrides.hooks ?? [],
+    mcpServers: overrides.mcpServers ?? [],
   }
 }
 
-test('toggle options exclude bundles', () => {
+test('codeDescriptors returns code plugins in discovery order', () => {
   const descriptors = [
     descriptor({ name: 'notes', kind: 'code', description: 'Note keeping' }),
     descriptor({ name: 'standup', kind: 'bundle', description: 'Daily standup' }),
     descriptor({ name: 'calendar', kind: 'code' }),
   ]
-  assert.deepEqual(toggleOptions(descriptors), [
-    { label: 'notes — Note keeping', value: 'notes' },
-    { label: 'calendar', value: 'calendar' },
-  ])
+  assert.deepEqual(
+    codeDescriptors(descriptors).map((p) => p.name),
+    ['notes', 'calendar'],
+  )
 })
 
 test('bundle rows keep order/metadata', () => {
@@ -52,6 +64,25 @@ test('bundle rows keep order/metadata', () => {
   )
 })
 
+test('missingSelection reports selected names with no code plugin and no bundle', () => {
+  const descriptors = [
+    descriptor({ name: 'notes', kind: 'code' }),
+    descriptor({ name: 'standup', kind: 'bundle' }),
+  ]
+  assert.deepEqual(missingSelection(['notes', 'gone', 'standup', 'also-gone'], descriptors), [
+    'gone',
+    'also-gone',
+  ])
+})
+
+test('missingSelection dedups and preserves selection order', () => {
+  const descriptors = [descriptor({ name: 'notes', kind: 'code' })]
+  assert.deepEqual(missingSelection(['gone', 'notes', 'gone', 'later', 'later'], descriptors), [
+    'gone',
+    'later',
+  ])
+})
+
 test('selection filtering removes bundle names from persisted toggle state', () => {
   const descriptors = [
     descriptor({ name: 'notes', kind: 'code' }),
@@ -64,13 +95,16 @@ test('selection filtering removes bundle names from persisted toggle state', () 
   ])
 })
 
-test('empty/undefined descriptors tolerated', () => {
-  assert.deepEqual(toggleOptions(undefined), [])
-  assert.deepEqual(toggleOptions(null), [])
-  assert.deepEqual(toggleOptions([]), [])
+test('empty/undefined inputs tolerated', () => {
+  assert.deepEqual(codeDescriptors(undefined), [])
+  assert.deepEqual(codeDescriptors(null), [])
+  assert.deepEqual(codeDescriptors([]), [])
   assert.deepEqual(bundleDescriptors(undefined), [])
   assert.deepEqual(bundleDescriptors(null), [])
   assert.deepEqual(bundleDescriptors([]), [])
+  assert.deepEqual(missingSelection(undefined, undefined), [])
+  assert.deepEqual(missingSelection(null, []), [])
+  assert.deepEqual(missingSelection(['a'], undefined), ['a'])
   assert.deepEqual(withoutBundles(['notes', 'standup'], undefined), ['notes', 'standup'])
   assert.deepEqual(withoutBundles(['notes'], null), ['notes'])
   assert.deepEqual(withoutBundles(undefined, []), [])
@@ -85,7 +119,7 @@ test('mixed code/bundle ordering preserves discovery order within each kind', ()
     descriptor({ name: 'b-bundle', kind: 'bundle', description: 'B' }),
   ]
   assert.deepEqual(
-    toggleOptions(descriptors).map((o) => o.value),
+    codeDescriptors(descriptors).map((p) => p.name),
     ['z-code', 'm-code'],
   )
   assert.deepEqual(

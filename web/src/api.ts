@@ -691,6 +691,10 @@ export interface PluginDescriptor {
   kind?: PluginKind
   /** Additive: bundle manifest version. */
   version?: string
+  /** Additive: absolute path to the plugin module/bundle manifest. */
+  file?: string
+  /** Additive: surfaces a declarative bundle provides. */
+  surfaces?: { commands: boolean; skills: boolean }
   /**
    * Additive: the plugin's exported options schema (`null` when it declares
    * none or one that cannot serialize).
@@ -700,6 +704,10 @@ export interface PluginDescriptor {
   options?: Record<string, unknown>
   /** Additive: per-scope tool names; empty buckets for bundles. */
   toolsByScope?: PluginToolsByScope
+  /** Additive: hook names registered by the plugin, in registration order. */
+  hooks?: string[]
+  /** Additive: MCP server names contributed by the plugin, in registration order. */
+  mcpServers?: string[]
 }
 
 export type PluginKind = 'code' | 'bundle'
@@ -736,6 +744,10 @@ export interface PluginLoadError {
 export interface PluginsView {
   plugins: PluginDescriptor[]
   errors: PluginLoadError[]
+  /** Additive: absolute plugin directory path reported by the backend. */
+  directory?: string
+  /** Additive: top-level load-time notes. */
+  diagnostics?: string[]
 }
 
 /**
@@ -753,12 +765,22 @@ export function normalizePluginDescriptor(value: unknown): PluginDescriptor | nu
     raw.toolsByScope !== null && typeof raw.toolsByScope === 'object'
       ? (raw.toolsByScope as Record<string, unknown>)
       : {}
+  const file = typeof raw.file === 'string' && raw.file.trim() ? raw.file : undefined
+  let surfaces: { commands: boolean; skills: boolean } | undefined
+  if (raw.surfaces !== null && typeof raw.surfaces === 'object' && !Array.isArray(raw.surfaces)) {
+    const s = raw.surfaces as Record<string, unknown>
+    if (typeof s.commands === 'boolean' && typeof s.skills === 'boolean') {
+      surfaces = { commands: s.commands, skills: s.skills }
+    }
+  }
   return {
     name: raw.name,
     description: typeof raw.description === 'string' ? raw.description : '',
     roles: scopeList(raw.roles),
     kind: raw.kind === 'bundle' ? 'bundle' : 'code',
     version: typeof raw.version === 'string' ? raw.version : undefined,
+    file,
+    surfaces,
     configSchema:
       raw.configSchema !== null && typeof raw.configSchema === 'object'
         ? (raw.configSchema as PluginConfigSchema)
@@ -772,28 +794,50 @@ export function normalizePluginDescriptor(value: unknown): PluginDescriptor | nu
       senior: scopeList(rawScopes.senior),
       junior: scopeList(rawScopes.junior),
     },
+    hooks: scopeList(raw.hooks),
+    mcpServers: scopeList(raw.mcpServers),
+  }
+}
+
+function normalizePluginErrors(value: unknown): PluginLoadError[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (e): e is PluginLoadError =>
+      e !== null &&
+      typeof e === 'object' &&
+      typeof (e as PluginLoadError).plugin === 'string' &&
+      typeof (e as PluginLoadError).error === 'string',
+  )
+}
+
+/** Normalize a `GET /api/plugins` or `POST /api/plugins/reload` response. */
+export function normalizePluginsView(body: unknown): PluginsView {
+  const raw = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  const plugins = Array.isArray(raw.plugins)
+    ? raw.plugins
+        .map(normalizePluginDescriptor)
+        .filter((p): p is PluginDescriptor => p !== null)
+    : []
+  const diagnostics = Array.isArray(raw.diagnostics)
+    ? raw.diagnostics.filter((d): d is string => typeof d === 'string')
+    : []
+  return {
+    plugins,
+    errors: normalizePluginErrors(raw.errors),
+    directory: typeof raw.directory === 'string' ? raw.directory : '',
+    diagnostics,
   }
 }
 
 export async function listPlugins(): Promise<PluginsView> {
-  const body = await request<Partial<PluginsView>>('/api/plugins')
-  const plugins = Array.isArray(body.plugins)
-    ? body.plugins
-        .map(normalizePluginDescriptor)
-        .filter((p): p is PluginDescriptor => p !== null)
-    : []
-  return {
-    plugins,
-    errors: Array.isArray(body.errors)
-      ? body.errors.filter(
-          (e): e is PluginLoadError =>
-            e !== null &&
-            typeof e === 'object' &&
-            typeof (e as PluginLoadError).plugin === 'string' &&
-            typeof (e as PluginLoadError).error === 'string',
-        )
-      : [],
-  }
+  const body = await request<unknown>('/api/plugins')
+  return normalizePluginsView(body)
+}
+
+/** Re-import plugin modules; returns the same payload shape as listPlugins. */
+export async function reloadPlugins(): Promise<PluginsView> {
+  const body = await request<unknown>('/api/plugins/reload', { method: 'POST' })
+  return normalizePluginsView(body)
 }
 
 export interface PluginOptionsUpdate {

@@ -12,7 +12,7 @@ import {
   updateSettingsWithPlugins,
 } from '../api'
 import { withoutBundles } from '../pluginSelection'
-import type { PluginDescriptor, PluginLoadError, PluginSelection, RoleSettingsPatch, SettingsPatch } from '../api'
+import type { PluginDescriptor, PluginLoadError, PluginSelection, PluginsView, RoleSettingsPatch, SettingsPatch } from '../api'
 import { effortSupported } from '../modelEfforts'
 import { applyRolePatch } from '../rolePresetSync'
 import type { ProviderPreset, RoleSettingsView } from '../types'
@@ -158,6 +158,8 @@ const plugins = ref<string[]>([])
  * display in the plugins section.
  */
 const pluginDescriptors = ref<PluginDescriptor[]>([])
+const pluginDirectory = ref('')
+const pluginDiagnostics = ref<string[]>([])
 /**
  * Effective options per plugin, learned from the settings payload and from
  * successful options applies. A plain settings save re-attaches them as
@@ -185,6 +187,13 @@ function absorbPluginOptionEntries(payload: unknown): void {
 
 function onPluginOptionsUpdated(name: string, options: Record<string, unknown>): void {
   pluginOptionEntries.value = { ...pluginOptionEntries.value, [name]: options }
+}
+
+function onPluginsRefreshed(view: PluginsView): void {
+  pluginDescriptors.value = view.plugins
+  pluginErrors.value = view.errors
+  pluginDirectory.value = typeof view.directory === 'string' ? view.directory : ''
+  pluginDiagnostics.value = Array.isArray(view.diagnostics) ? view.diagnostics : []
 }
 
 /** Shared list for the settings save: names plus `{path, options}` entries.
@@ -603,6 +612,8 @@ onMounted(async () => {
     subagentSupported.value = view.subagent !== undefined && view.subagent !== null
     if (view.subagent) fill('subagent', view.subagent)
     pluginDescriptors.value = discovered.plugins
+    pluginDirectory.value = typeof discovered.directory === 'string' ? discovered.directory : ''
+    pluginDiagnostics.value = Array.isArray(discovered.diagnostics) ? discovered.diagnostics : []
     plugins.value = withoutBundles(normalizePluginSelection(view.plugins), discovered.plugins)
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
@@ -722,6 +733,16 @@ async function save() {
     subagent.api_key = ''
     notice.value = 'Settings saved.'
     emit('saved')
+    // reflects server-side reloads (plugin descriptions/errors/diagnostics)
+    try {
+      const discovered = await listPlugins()
+      pluginDescriptors.value = discovered.plugins
+      pluginErrors.value = discovered.errors
+      pluginDirectory.value = typeof discovered.directory === 'string' ? discovered.directory : ''
+      pluginDiagnostics.value = Array.isArray(discovered.diagnostics) ? discovered.diagnostics : []
+    } catch {
+      // Keep the last known plugin view; the save itself succeeded.
+    }
     // reflects preset renames/deletes made while the dialog was open
     try {
       await refreshProviders()
@@ -1001,8 +1022,11 @@ async function save() {
                 :plugins="plugins"
                 :errors="pluginErrors"
                 :descriptors="pluginDescriptors"
+                :directory="pluginDirectory"
+                :diagnostics="pluginDiagnostics"
                 @update:plugins="plugins = $event"
                 @options-updated="onPluginOptionsUpdated"
+                @plugins-refreshed="onPluginsRefreshed"
               />
             </div>
 
