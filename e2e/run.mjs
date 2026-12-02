@@ -631,11 +631,13 @@ function tsEnv(overrides = {}) {
  *   mcpConfig optional --mcp-config path forwarded to `serve` (the
  *            `settings-mcp` scenario points it at a fixture config naming a
  *            fast-failing local stub server)
+ *   pluginsDir optional --plugins-dir forwarded to `serve` (scenarios that
+ *            exercise plugin discovery/load against a temp plugins directory)
  * The returned handle may carry a `modelServer` (fixture runs) that
  * killBackend() tears down with the backend itself, plus its `modelBase`
  * (the OpenAI-compatible `/v1` URL a helper route can point at).
  */
-async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunkMs, recordFile, mcpConfig }) {
+async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunkMs, recordFile, mcpConfig, pluginsDir }) {
   const port = await freePort()
   const dir = tmpDir('tb-e2e-ts')
   // Every handle spawned below; on failure the scenario never sees a backend
@@ -683,6 +685,8 @@ async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunk
     serveArgs.push('--accept-command', JSON.stringify([process.execPath, ACCEPTANCE_FIXTURE]))
     if (typeof mcpConfig === 'string' && mcpConfig !== '')
       serveArgs.push('--mcp-config', mcpConfig)
+    if (typeof pluginsDir === 'string' && pluginsDir !== '')
+      serveArgs.push('--plugins-dir', pluginsDir)
     const server = spawnServer(serveArgs, `ts-${kind}`, { env })
     spawned.push(server)
     await waitForServer(port)
@@ -9339,6 +9343,252 @@ async function scenarioSettingsMcp(runner) {
   }
 }
 
+// -- scenario: plugins (hermetic) -----------------------------------------------------
+// Proves the plugin-management UX end to end: discovery cards, enable + save,
+// per-plugin options, explicit reload, load errors, always-on bundle.
+
+async function scenarioPlugins(runner) {
+  const beRef = { current: null }
+  const pluginsDir = tmpDir('tb-e2e-plugins')
+  fs.mkdirSync(pluginsDir, { recursive: true })
+
+  const demoPath = path.join(pluginsDir, 'demo.mts')
+  const brokenPath = path.join(pluginsDir, 'broken.mts')
+  const packDir = path.join(pluginsDir, 'pack')
+  const packCommandsDir = path.join(packDir, 'commands')
+  const packSkillDir = path.join(packDir, 'skills', 'demo')
+
+  fs.writeFileSync(
+    demoPath,
+    [
+      "export const description = 'E2E demo plugin v1';",
+      "export const configSchema = { type: 'object', properties: { greeting: { type: 'string' } }, additionalProperties: false };",
+      "export function register(ctx) { ctx.add_tool('e2e_demo', () => 'ok', { description: 'E2E demo tool', scope: 'shared' }); }",
+      '',
+    ].join('\n'),
+    'utf-8',
+  )
+  fs.writeFileSync(brokenPath, "throw new Error('e2e plugin boom');\n", 'utf-8')
+
+  fs.mkdirSync(packCommandsDir, { recursive: true })
+  fs.mkdirSync(packSkillDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(packDir, 'plugin.json'),
+    JSON.stringify(
+      {
+        name: 'pack',
+        version: '1.2.3',
+        description: 'E2E bundle',
+        commands: './commands',
+        skills: './skills',
+      },
+      null,
+      2,
+    ) + '\n',
+    'utf-8',
+  )
+  fs.writeFileSync(
+    path.join(packCommandsDir, 'hello.md'),
+    ['---', 'description: Say hello', '---', 'Hello from the pack bundle.', ''].join('\n'),
+    'utf-8',
+  )
+  fs.writeFileSync(
+    path.join(packSkillDir, 'SKILL.md'),
+    ['---', 'name: demo', 'description: Demo bundle skill', '---', 'Demo skill body.', ''].join('\n'),
+    'utf-8',
+  )
+
+  const be = await startBackend({ kind: 'mock', pluginsDir })
+  beRef.current = be
+  const { context, page, consoleGuard } = await newScenarioPage()
+
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await page.locator('button.footer-action[title="Settings"]').click()
+    let dialog = page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: 'Settings' }),
+    })
+    await dialog.waitFor({ state: 'visible' })
+    await dialog.locator('.settings-nav-item', { hasText: 'Plugins' }).click()
+    let pane = dialog.locator('.settings-pane[aria-label="Plugins"]')
+    await pane.waitFor({ state: 'visible' })
+
+    // a. Directory path + demo card state.
+    await waitFor(
+      async () => {
+        const text = await pane.locator('.plugin-directory-path').innerText().catch(() => '')
+        return text.trim().length > 0
+      },
+      { desc: 'plugin directory path is rendered' },
+    )
+    const dirText = (await pane.locator('.plugin-directory-path').innerText()).trim()
+    const norm = (s) => s.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
+    assert.equal(norm(dirText), norm(pluginsDir), 'plugin directory path names the temp plugins dir')
+
+    let demoCard = pane.locator('article.plugin-card[data-plugin="demo"]')
+    await demoCard.waitFor({ state: 'visible' })
+    assert.equal(await demoCard.getAttribute('data-enabled'), 'false', 'demo starts disabled')
+    await waitFor(
+      async () => (await demoCard.locator('.plugin-card-desc').innerText()).includes('E2E demo plugin v1'),
+      { desc: 'demo description v1 visible' },
+    )
+    assert.equal(
+      (await demoCard.locator('.plugin-kind').innerText()).trim().toLowerCase(),
+      'code',
+      'demo kind is code',
+    )
+    const sharedScope = demoCard.locator('.plugin-tool-scope[data-scope="shared"]')
+    await waitFor(
+      async () => (await sharedScope.innerText()).includes('e2e_demo'),
+      { desc: 'demo shared scope lists e2e_demo' },
+    )
+    const enableInput = demoCard.locator('.plugin-enable')
+    assert.equal(await enableInput.isChecked(), false, 'demo enable checkbox starts unchecked')
+
+    // c. Broken plugin load error.
+    const brokenError = pane.locator('.plugin-error', {
+      has: page.locator('summary', { hasText: 'broken' }),
+    })
+    await waitFor(async () => (await brokenError.count()) > 0, {
+      desc: 'broken plugin error is listed',
+    })
+    await waitFor(
+      async () => (await brokenError.first().textContent().catch(() => '') ?? '').includes('e2e plugin boom'),
+      { desc: 'broken plugin error shows e2e plugin boom' },
+    )
+
+    // d. Always-on bundle.
+    const packItem = pane.locator('.bundle-list-item', {
+      has: page.locator('.bundle-list-name', { hasText: 'pack' }),
+    })
+    await packItem.waitFor({ state: 'visible' })
+    assert.match(await packItem.innerText(), /1\.2\.3/, 'pack bundle shows version 1.2.3')
+    assert.match(
+      await packItem.innerText(),
+      /provides commands and skills/,
+      'pack bundle advertises commands and skills',
+    )
+
+    // e. Enable demo + Save.
+    await enableInput.check()
+    const saveButton = dialog.locator('.settings-footer-actions button[type="submit"]').first()
+    await saveButton.click()
+    await waitFor(
+      async () => !(await dialog.isVisible().catch(() => false)),
+      { desc: 'settings dialog closes after save', timeout: 15000 },
+    )
+    const settingsAfterEnable = await (await fetch(`${be.base}/api/settings`)).json()
+    const enabledPlugins = Array.isArray(settingsAfterEnable?.plugins) ? settingsAfterEnable.plugins : []
+    const demoEnabled = enabledPlugins.some((entry) =>
+      entry === 'demo' || (entry && typeof entry === 'object' && entry.path === 'demo'),
+    )
+    assert.equal(demoEnabled, true, 'GET /api/settings includes demo in plugins')
+
+    await page.locator('button.footer-action[title="Settings"]').click()
+    dialog = page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: 'Settings' }),
+    })
+    await dialog.waitFor({ state: 'visible' })
+    await dialog.locator('.settings-nav-item', { hasText: 'Plugins' }).click()
+    pane = dialog.locator('.settings-pane[aria-label="Plugins"]')
+    await pane.waitFor({ state: 'visible' })
+    demoCard = pane.locator('article.plugin-card[data-plugin="demo"]')
+    await demoCard.waitFor({ state: 'visible' })
+    await waitFor(
+      async () => (await demoCard.getAttribute('data-enabled')) === 'true',
+      { desc: 'demo card is enabled after save', timeout: 15000 },
+    )
+
+    // f. Per-plugin options apply.
+    const greetingInput = demoCard.locator('#plugin-opt-demo-greeting')
+    await greetingInput.waitFor({ state: 'visible', timeout: 15000 })
+    await greetingInput.fill('hello')
+    const applyButton = demoCard.locator('.plugin-apply-button')
+    await applyButton.click()
+    await waitFor(
+      async () => {
+        const text = (await applyButton.innerText().catch(() => '')).trim()
+        const errCount = await demoCard.locator('.plugin-apply-error').count().catch(() => 0)
+        return text === 'Apply options' && errCount === 0
+      },
+      { desc: 'plugin options apply finishes cleanly', timeout: 15000 },
+    )
+    const pluginsAfterApply = await (await fetch(`${be.base}/api/plugins`)).json()
+    const demoAfterApply = (pluginsAfterApply?.plugins ?? []).find((p) => p?.name === 'demo')
+    assert.ok(demoAfterApply, 'GET /api/plugins includes demo')
+    assert.equal(demoAfterApply?.options?.greeting, 'hello', 'demo options.greeting persisted via /api/plugins')
+    const settingsAfterApply = await (await fetch(`${be.base}/api/settings`)).json()
+    const demoSetting = (settingsAfterApply?.plugins ?? []).find(
+      (entry) => entry && typeof entry === 'object' && entry.path === 'demo',
+    )
+    assert.deepEqual(
+      demoSetting?.options,
+      { greeting: 'hello' },
+      'GET /api/settings carries demo options',
+    )
+
+    // g. Rewrite demo on disk, delete broken, reload.
+    fs.writeFileSync(
+      demoPath,
+      [
+        "export const description = 'E2E demo plugin v2';",
+        "export const configSchema = { type: 'object', properties: { greeting: { type: 'string' } }, additionalProperties: false };",
+        "export function register(ctx) { ctx.add_tool('e2e_demo', () => 'ok', { description: 'E2E demo tool', scope: 'shared' }); }",
+        '',
+      ].join('\n'),
+      'utf-8',
+    )
+    fs.rmSync(brokenPath, { force: true })
+
+    await pane.locator('.plugin-reload').click()
+    await waitFor(
+      async () => {
+        const text = await pane.locator('.plugin-reload-status').innerText().catch(() => '')
+        return /Reloaded: 1 code plugin, 1 bundle, 0 load errors/.test(text)
+      },
+      { desc: 'plugin reload reports 1 code plugin, 1 bundle, 0 load errors', timeout: 15000 },
+    )
+    await waitFor(
+      async () => (await demoCard.locator('.plugin-card-desc').innerText()).includes('E2E demo plugin v2'),
+      { desc: 'demo description v2 visible after reload' },
+    )
+    await waitFor(
+      async () => (await pane.locator('.plugin-error', { has: page.locator('summary', { hasText: 'broken' }) }).count()) === 0,
+      { desc: 'broken plugin error is gone after reload' },
+    )
+
+    // h. /api/plugins agrees.
+    const pluginsAfterReload = await (await fetch(`${be.base}/api/plugins`)).json()
+    const normDir = (s) => String(s ?? '').replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
+    assert.equal(
+      normDir(pluginsAfterReload?.directory),
+      normDir(pluginsDir),
+      '/api/plugins directory matches temp plugins dir',
+    )
+    const demoAfterReload = (pluginsAfterReload?.plugins ?? []).find((p) => p?.name === 'demo')
+    assert.ok(demoAfterReload, 'demo present in /api/plugins after reload')
+    assert.equal(demoAfterReload?.description, 'E2E demo plugin v2', 'demo description v2 in /api/plugins')
+    const errorsAfterReload = Array.isArray(pluginsAfterReload?.errors) ? pluginsAfterReload.errors : []
+    assert.equal(errorsAfterReload.length, 0, '/api/plugins reports no load errors after reload')
+    const packAfterReload = (pluginsAfterReload?.plugins ?? []).find((p) => p?.name === 'pack')
+    assert.ok(packAfterReload, 'pack bundle present in /api/plugins')
+    assert.equal(packAfterReload?.kind, 'bundle', 'pack kind is bundle')
+    const surfaces = packAfterReload?.surfaces ?? {}
+    assert.equal(surfaces.commands === true, true, 'pack bundle exposes commands')
+    assert.equal(surfaces.skills === true, true, 'pack bundle exposes skills')
+
+    consoleGuard.assertClean()
+    runner.pass('plugins')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(pluginsDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: real models (opt-in) ---------------------------------------------------
 
 async function scenarioReal(runner) {
@@ -10918,6 +11168,13 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('settings-mcp')),
           scenarioSettingsMcp(currentRunner)
+        ),
+      },
+      {
+        label: 'plugins',
+        run: () => (
+          (currentRunner = makeRunner('plugins')),
+          scenarioPlugins(currentRunner)
         ),
       },
       {
