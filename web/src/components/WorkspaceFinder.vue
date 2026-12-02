@@ -82,6 +82,8 @@ const pathInput = ref<InputInst | null>(null)
 /** Monotonic request token: a slow response from an earlier navigation must
  * never overwrite the listing of a newer one (double-click / Enter spam). */
 let loadSeq = 0
+/** A system-dialog result is only applied while it is still the newest action. */
+let pickSeq = 0
 let alive = true
 
 onBeforeUnmount(() => {
@@ -149,20 +151,22 @@ async function load(next?: string, selectPath?: string): Promise<void> {
 
 function retry(): void {
   if (props.busy || loading.value) return
+  pickSeq += 1
   void load(lastRequested.value ?? undefined)
 }
 
 async function onSystemPick(): Promise<void> {
   if (props.busy || loading.value || picking.value) return
+  const seq = ++pickSeq
   picking.value = true
   systemNotice.value = null
   systemNoticeAlert.value = false
   try {
     const result = await pickDirectory(selectedPath.value ?? (displayPath.value || undefined))
-    if (!alive) return
+    if (!alive || seq !== pickSeq) return
     if (typeof result.path === 'string' && result.path) {
       await load(result.path, result.path)
-      if (!alive) return
+      if (!alive || seq !== pickSeq) return
       systemNotice.value = 'Selected with the system dialog.'
       systemNoticeAlert.value = false
     } else if (result.cancelled === true) {
@@ -170,7 +174,7 @@ async function onSystemPick(): Promise<void> {
       systemNoticeAlert.value = false
     }
   } catch (e) {
-    if (!alive) return
+    if (!alive || seq !== pickSeq) return
     if (e instanceof ApiError) {
       if (e.status === 501) {
         systemNotice.value = 'The system folder dialog is not available here — browse below.'
@@ -192,6 +196,7 @@ async function onSystemPick(): Promise<void> {
 
 function navigate(path?: string): void {
   if (props.busy) return
+  pickSeq += 1
   pathEditing.value = false
   void load(path)
 }
@@ -229,6 +234,7 @@ async function loadRecentWorkspaces(): Promise<void> {
 /** Jump to a recent workspace folder and refresh its MRU position. */
 function openRecent(workspace: Workspace): void {
   if (props.busy || loading.value) return
+  pickSeq += 1
   recordRecentWorkspace(workspace.id)
   navigate(workspace.path)
 }
@@ -250,6 +256,7 @@ async function startPathEdit(): Promise<void> {
 function commitPath(): void {
   const next = draft.value.trim()
   if (!next || props.busy) return
+  pickSeq += 1
   pathEditing.value = false
   void load(next)
   void nextTick(() => listEl.value?.focus())
