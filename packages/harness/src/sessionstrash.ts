@@ -615,14 +615,14 @@ function targetForManifest(
         throw new SessionTrashError("unsafe", `invalid trash manifest project: ${project}`);
       }
       const pst = lstatSafe(projectDir);
-      if (pst === null) {
-        // Allow only known project-key shape so legitimate restores survive
-        // project-dir cleanup, while blocking arbitrary new top-level dirs.
-        if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?-[0-9a-f]{8}$/.test(project)) {
-          throw new SessionTrashError("unsafe", `unknown trash restore project: ${project}`);
+      if (pst === null || !pst.isDirectory() || pst.isSymbolicLink()) {
+        if (pst === null) {
+          throw new SessionTrashError(
+            "unsafe",
+            `trash restore project directory does not exist: ${project}; recreate the original project/workspace and retry (trash entry kept)`,
+          );
         }
-      } else if (!pst.isDirectory() || pst.isSymbolicLink()) {
-        throw new SessionTrashError("unsafe", `unknown trash restore project: ${project}`);
+        throw new SessionTrashError("unsafe", `unsafe trash restore project: ${project}`);
       }
     }
     const dir = path.join(path.resolve(sessionsDir), project, stem);

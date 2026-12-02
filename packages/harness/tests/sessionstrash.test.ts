@@ -201,6 +201,7 @@ test("trash dirs layout move/restore round-trip byte-identical incl. sidecars", 
     assert.equal(fs.existsSync(files.meta), false);
     assert.equal(fs.existsSync(files.events), false);
 
+    fs.mkdirSync(path.join(src, "proj-abc12345"), { recursive: true });
     const restored = restoreTrashEntry(src, moved.id);
     assert.equal(restored.name, "mysession.jsonl");
     assert.deepEqual(readBytes(files.session), before.session);
@@ -623,6 +624,7 @@ test("trash valid flat and dirs restore still round-trip byte-identically after 
     const dirs = seedDirs(src);
     const dirBefore = { s: readBytes(dirs.session), m: readBytes(dirs.meta), e: readBytes(dirs.events) };
     const movedDirs = moveSessionToTrash(src, "mysession.jsonl");
+    fs.mkdirSync(path.join(src, "proj-abc12345"), { recursive: true });
     restoreTrashEntry(src, movedDirs.id);
     assert.deepEqual(readBytes(dirs.session), dirBefore.s);
     assert.deepEqual(readBytes(dirs.meta), dirBefore.m);
@@ -732,5 +734,28 @@ test("trash dirs restore refuses symlinked project dir", async (t) => {
       (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
     );
     assert.equal(fs.existsSync(path.join(src, "proj-abc12345", "mysession", "session.jsonl")), false);
+  });
+});
+
+test("trash dirs restore refuses missing project even with key-shaped name", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedDirs(src);
+    const moved = moveSessionToTrash(src, "mysession.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const manifestPath = path.join(entry, SESSION_TRASH_MANIFEST);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+    manifest.project = "proj-missing-00000000";
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+
+    assert.throws(
+      () => restoreTrashEntry(src, moved.id),
+      (err: unknown) =>
+        err instanceof SessionTrashError &&
+        err.code === "unsafe" &&
+        /does not exist/.test(err.message),
+    );
+    assert.equal(fs.existsSync(path.join(src, "proj-missing-00000000")), false);
+    assert.equal(fs.existsSync(path.join(src, "proj-missing-00000000", "mysession", "session.jsonl")), false);
   });
 });

@@ -253,10 +253,12 @@ integer). `--dry-run` reports what would be removed without deleting. Restore
 (`sessions trash restore <id>` or `POST /api/sessions/trash/{id}/restore`)
 moves the files back to their original layout and name; it refuses to overwrite
 an existing session. For directory-layout entries, restore requires the manifest
-`project` to be `_global`, an existing non-symlink directory directly under
-the sessions root, or a missing directory whose name matches the session project-key
-shape (`<slug>-<8hex>`); other unknown project directories are refused so tampered
-manifests cannot create arbitrary top-level project paths.
+`project` to be `_global` or an existing non-symlink directory directly under
+the sessions root. A missing or unknown project directory is refused with a
+typed error explaining that the original project directory no longer exists;
+recreate the project/workspace and retry restore (the trash entry stays intact).
+This prevents tampered manifests from creating arbitrary top-level project
+paths.
 
 ## Import
 
