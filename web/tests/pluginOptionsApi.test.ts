@@ -13,7 +13,9 @@ import {
   ApiError,
   listPlugins,
   normalizePluginDescriptor,
+  normalizePluginsView,
   normalizePluginSelection,
+  reloadPlugins,
   updatePluginOptions,
 } from '../src/api'
 
@@ -51,12 +53,43 @@ test('normalizePluginDescriptor fills additive defaults for older backends', () 
     roles: ['shared'],
     kind: 'code',
     version: undefined,
+    file: undefined,
+    surfaces: undefined,
     configSchema: null,
     options: {},
     toolsByScope: { shared: [], senior: [], junior: [] },
+    hooks: [],
+    mcpServers: [],
   })
   assert.equal(normalizePluginDescriptor('junk'), null)
   assert.equal(normalizePluginDescriptor({ description: 'no name' }), null)
+})
+
+test('normalizePluginDescriptor parses file/surfaces/hooks/mcpServers tolerantly', () => {
+  const descriptor = normalizePluginDescriptor({
+    name: 'notes',
+    description: '',
+    roles: [],
+    file: ' /abs/notes.mts ',
+    surfaces: { commands: true, skills: false },
+    hooks: ['before_tool_call', 'session_end', 7],
+    mcpServers: ['calendar', null],
+  })
+  assert.equal(descriptor?.file, ' /abs/notes.mts ')
+  assert.deepEqual(descriptor?.surfaces, { commands: true, skills: false })
+  assert.deepEqual(descriptor?.hooks, ['before_tool_call', 'session_end'])
+  assert.deepEqual(descriptor?.mcpServers, ['calendar'])
+
+  // Non-empty-string file and partial/invalid surfaces are dropped.
+  assert.equal(normalizePluginDescriptor({ name: 'a', file: '' })?.file, undefined)
+  assert.equal(normalizePluginDescriptor({ name: 'a', file: '   ' })?.file, undefined)
+  assert.equal(normalizePluginDescriptor({ name: 'a', file: 42 })?.file, undefined)
+  assert.equal(normalizePluginDescriptor({ name: 'a', surfaces: { commands: true } })?.surfaces, undefined)
+  assert.equal(
+    normalizePluginDescriptor({ name: 'a', surfaces: { commands: 'yes', skills: false } })?.surfaces,
+    undefined,
+  )
+  assert.equal(normalizePluginDescriptor({ name: 'a', surfaces: [] })?.surfaces, undefined)
 })
 
 test('listPlugins maps the extended shape tolerantly', async () => {
@@ -90,11 +123,15 @@ test('listPlugins maps the extended shape tolerantly', async () => {
       senior: ['audit_notes'],
       junior: [],
     })
+    assert.deepEqual(view.plugins[0].hooks, [])
+    assert.deepEqual(view.plugins[0].mcpServers, [])
     assert.equal(view.plugins[1].kind, 'bundle')
     assert.equal(view.plugins[1].version, '1.0.0')
     assert.deepEqual(view.plugins[1].toolsByScope, { shared: [], senior: [], junior: [] })
     // Malformed entries dropped; the well-formed error survives.
     assert.deepEqual(view.errors, [{ plugin: 'bad', error: 'boom' }])
+    assert.equal(view.directory, '')
+    assert.deepEqual(view.diagnostics, [])
     assert.equal(stub.calls[0].url, '/api/plugins')
     assert.equal(stub.calls[0].method, 'GET')
   } finally {
@@ -142,6 +179,46 @@ test('updatePluginOptions maps 400 / 404 / 409 to ApiError with the detail', asy
     } finally {
       stub.restore()
     }
+  }
+})
+
+test('normalizePluginsView parses directory and drops malformed diagnostics', () => {
+  const view = normalizePluginsView({
+    plugins: [{ name: 'notes' }],
+    errors: [],
+    directory: '/plugins',
+    diagnostics: ['a', 'b', 3, null],
+  })
+  assert.equal(view.directory, '/plugins')
+  assert.deepEqual(view.diagnostics, ['a', 'b'])
+})
+
+test('normalizePluginsView defaults missing fields', () => {
+  const view = normalizePluginsView({})
+  assert.equal(view.directory, '')
+  assert.deepEqual(view.diagnostics, [])
+})
+
+test('reloadPlugins POSTs to /api/plugins/reload and maps response', async () => {
+  const stub = stubFetch([
+    {
+      body: {
+        plugins: [{ name: 'notes', description: 'n' }],
+        errors: [],
+        directory: '/p',
+        diagnostics: ['ok'],
+      },
+    },
+  ])
+  try {
+    const view = await reloadPlugins()
+    assert.equal(stub.calls[0].url, '/api/plugins/reload')
+    assert.equal(stub.calls[0].method, 'POST')
+    assert.equal(view.directory, '/p')
+    assert.deepEqual(view.diagnostics, ['ok'])
+    assert.equal(view.plugins.length, 1)
+  } finally {
+    stub.restore()
   }
 })
 
