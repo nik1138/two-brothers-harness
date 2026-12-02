@@ -2787,19 +2787,31 @@ async function scenarioQueueForce(runner) {
 
     await sendTask(page, 'Write the hello file in the workspace', { mode: 'work' })
 
-    // Queue the next task while the first run is still running. Sending is
-    // locked once the run parks on an approval (draft/steer only), so queue
-    // before the approval card appears, then wait for the approval park.
+    // Queue the next task through the API so the scenario never races the
+    // composer's "sending locks while parked on an approval" rule: the first
+    // run is still running here, so the second submission joins its session
+    // FIFO deterministically.
     const FORCED_TASK = 'Forced queue task check'
-    await sendTask(page, FORCED_TASK, { mode: 'work' })
+    const queueSession = await sessionNameByTitle(be.base, 'E2E queue force')
+    const queuedResponse = await fetch(`${be.base}/api/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: FORCED_TASK, session: queueSession, mode: 'work' }),
+    })
+    assert.equal(queuedResponse.status, 202, `POST /api/runs (queued) -> HTTP ${queuedResponse.status}`)
+    const queuedBody = await queuedResponse.json()
+    const forcedRunId = String(queuedBody.run_id)
 
     const queueRow = page.locator('.queue-row', { hasText: FORCED_TASK })
-    await queueRow.first().waitFor({ timeout: 15000 })
+    await queueRow.first().waitFor({ timeout: 20000 })
 
     const approvalCard = page.locator('.approval-dock article.approval')
     await approvalCard.first().waitFor({ timeout: 30000 })
-    const forcedRunId = await queueRow.locator('[data-force-run]').first().getAttribute('data-force-run')
-    assert.ok(forcedRunId, 'queue row missing data-force-run for the forced task')
+    assert.equal(
+      await queueRow.locator('[data-force-run]').first().getAttribute('data-force-run'),
+      forcedRunId,
+      'queue row exposes the queued run id',
+    )
 
     const forceButton = queueRow.locator('.queue-force').first()
     await waitFor(
