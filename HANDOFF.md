@@ -26,7 +26,7 @@ headless; WSL Ubuntu-24.04 with Node v24.16.0.
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
 | This session | Program 8 ("session organization & history"): per-session `archived` metadata with HTTP/CLI/web surfaces (hidden-by-default sidebar + Show archived toggle, row archive action), read-only persisted run-history HTTP routes and a web Run-history dialog, `sessions lock`/`unlock` diagnostics with identity-checked stale removal, two new hermetic browser scenarios (`session-pin`, `settings-telemetry`), and a clean-tree Linux/WSL verification. Merge repairs: run-history dialog wiring/URL/template repair, stale-response guards, archive/run-history menu composition, package/test-script formatting. **Nothing removed, no branch deleted.** |
 | CI | The push triggered the GitHub workflow for the new `main`; results were **not observed** in this session (no `gh` CLI). The last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Full package suite **PASS** (`da3aa3f`): **3 322 tests / 3 309 pass / 0 fail / 13 skipped**; typecheck/build PASS. Web suite **899/899**, web build PASS. Browser matrix **49 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **354.2 s** over the 48 registry labels. The final release rehearsal is recorded at the bottom of this file |
+| Merged-tree package gate | Full package suite **PASS** (`ff15d70`): **3 322 tests / 3 309 pass / 0 fail / 13 skipped**; typecheck/build PASS. Web suite **899/899**, web build PASS. Browser matrix **49 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **354.2 s** standalone and **379.3 s** in the rehearsal. Root `npm run check` **PASS** (118 dist files). **Release rehearsal PASS 7/7** (873.1 s, no publish): clean tree, build + dependency gate, smoke, tarball install, `publint`/`attw` `pack:check`, browser E2E, clean final tree |
 | Linux / WSL | **PASS** on the package tree at `4bb8cdf` (package code unchanged since): full suite **3 322 / 3 318 pass / 0 fail / 4 Windows-only skips** in 300.7 s, CLI E2E **20/20**, reference selftest **PASS**, reference suite **35/35**, faults **7/7** |
 | Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; the release rehearsal re-packs locally (no publish) |
 | Live serve | **Not running** — no listener on `:8600`. `packages/harness/sessions/.writer.json` is still a stale lock (`owner: serve`, `pid 85188`, dead); `doctor` reports `writer-lock: warn`, `support` reports `state: "stale"`, and `sessions lock` now shows it explicitly. `sessions unlock` can remove it after the usual operator check |
@@ -68,6 +68,13 @@ formatting and archive icon.
   the full matrix (both PASS); the reviewer could not execute them in its
   isolated worktree.
 - Independent WSL/Linux pass on the clean package tree: all gates PASS (above).
+- **Release rehearsal PASS 7/7** (873.1 s, no publish,
+  `.tmp/release-rehearsal-program8.log`): clean tree → build + root dependency
+  gate (118 dist files) → offline smoke (package **3 322 / 3 309 / 0 / 13**,
+  web **899/899**, CLI E2E 20/20, faults 7/7, server E2E, reference) → tarball
+  install smoke → `publint`/`attw` `pack:check` → browser E2E (**49 PASS /
+  0 FAIL / 1 skip** in 379.3 s) → clean final tree. The earlier standalone
+  matrix on the same code ran in 354.2 s.
 
 ## Decisions recorded 2026-12-02 (program 8)
 

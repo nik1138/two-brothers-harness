@@ -37,7 +37,7 @@ Last updated: **2026-12-02** (program 8 merged).
   contains no unique work.** Nothing was removed — cleanup is D1.
 - **Merged-tree gates (on `da3aa3f`)** — package suite **PASS**:
   **3 322 tests / 3 309 pass / 0 fail / 13 skipped**; web **899/899**; web
-  build PASS; browser **49 PASS / 0 FAIL / 1 opt-in SKIP** in **354.2 s**.
+  build PASS; browser **49 PASS / 0 FAIL / 1 opt-in SKIP** in **354.2 s** (379.3 s in the rehearsal).
   **WSL Ubuntu-24.04** (package tree at `4bb8cdf`): **3 322 / 3 318 / 0 / 4
   Windows-only skips**, CLI E2E **20/20**, reference **35/35**, faults
   **7/7**. The final release rehearsal (no publish) is recorded in
@@ -89,7 +89,7 @@ into `main`; worktree cleanup has **not** started.
 - [x] **Merge repairs and reviews** — run-history dialog wiring/templates/URLs,
       missing imports, stale-response guards, archive icon/format tidy.
 - [x] **Final gates** — package 3 322/3 309/0/13, web 899/899, browser
-      49/0/1 in 354.2 s; release rehearsal recorded in `HANDOFF.md`.
+      49/0/1 in 354.2 s; release rehearsal **PASS 7/7** (873.1 s, no publish) recorded in `HANDOFF.md`.
 
 ## Next engineering work
 

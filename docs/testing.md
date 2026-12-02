@@ -1247,7 +1247,9 @@ merged tree at `2f81c0a`: **47 PASS, 0 FAIL, 1 opt-in `real` skip** in
 `metricsView`. Program 8 added two more hermetic scenarios (`session-pin` and
 `settings-telemetry`; 48 labels, 49 hermetic result names) and re-validated
 the full matrix on the merged tree at `0e9bc3b`: **49 PASS, 0 FAIL, 1 opt-in
-`real` skip** in **354.2 s**, with web suite **899/899**, the merged-tree
+`real` skip** in **354.2 s** (and **49 PASS / 0 FAIL / 1 skip** in **379.3 s**
+in the final release rehearsal, which also passed tarball install and
+`pack:check`), with web suite **899/899**, the merged-tree
 package suite **3 322 tests / 3 309 pass / 0 fail / 13 skipped**, CLI E2E
 **20/20**, faults **7/7**, reference selftest **35/35**, and `npm run build`
 green. An independent WSL Ubuntu-24.04 pass on the package tree at `4bb8cdf` ran the full
