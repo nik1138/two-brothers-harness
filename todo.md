@@ -34,7 +34,7 @@ Last updated: **2026-12-02** (program 9 merged).
   contains no unique work.** Nothing was removed — cleanup is D1.
 - **Merged-tree gates (on `158d82d`)** — package suite **PASS**:
   **3 368 tests / 3 354 pass / 0 fail / 14 skipped**; web **904/904**; web
-  build PASS; browser **52 PASS / 0 FAIL / 1 opt-in SKIP** in **385.8 s**.
+  build PASS; browser **52 PASS / 0 FAIL / 1 opt-in SKIP** in **385.8 s** (412.5 s in the rehearsal).
   **WSL Ubuntu-24.04** (clean tree at `7f2e1a1`): **3 368 / 3 364 / 0 / 4
   Windows-only skips**, CLI E2E **20/20**, reference **35/35**, faults
   **7/7**. The final release rehearsal (no publish) is recorded in
@@ -89,7 +89,7 @@ into `main`; worktree cleanup has **not** started.
 - [x] **Linux/WSL** — clean-tree full suite, CLI E2E, reference and faults all
       PASS.
 - [x] **Final gates** — package 3 368/3 354/14, web 904/904, browser 52/0/1 in
-      385.8 s; release rehearsal recorded in `HANDOFF.md`.
+      385.8 s; release rehearsal **PASS 7/7** (933.2 s, no publish) recorded in `HANDOFF.md`.
 
 ## Next engineering work
 
