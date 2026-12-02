@@ -409,7 +409,7 @@ test("no-match, empty and windowed picker states stay honest and width-safe", ()
   assert.ok((view.lines[view.selectedRow] ?? "").includes("›"), "the selection stays visible");
   const selected = filterMentionPickerItems(state.items, state.query)[state.active];
   assert.ok(view.lines.join("\n").includes(selected?.title ?? ""));
-  assert.deepEqual(mentionPickerGroups(view.visible), ["Slash commands"]);
+  assert.deepEqual(mentionPickerGroups(view.visible), ["TUI commands", "Slash commands"]);
 });
 
 // --------------------------------------------------------------------------- //

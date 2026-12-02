@@ -400,11 +400,16 @@ the same hero appears inside a selected session that has no transcript yet.
 1. **Register a workspace** with the workspace finder (a directory you pick —
    it is never scanned). **Choose folder…** opens the local OS folder dialog on
    the server host — you can create a new folder there — and the picked folder
-   is selected so you can add it immediately. Cancelling leaves the current
+   is selected so you can add it immediately. Cancelling the dialog (or the
+   in-app **Cancel the system folder dialog** while it waits) leaves the current
    folder unchanged. The in-app browser remains available as a fallback, and is
    the fallback on platforms where the system dialog is unavailable. The system
-   dialog is local-only and allows only one dialog at a time. Create a session
-   linked to the workspace. Sessions are grouped by workspace in the sidebar;
+   dialog is local-only and allows only one dialog at a time. You can also
+   register, rename or remove workspaces from the CLI with
+   `two-brothers workspaces …` (see [CLI reference](cli-reference.md#workspaces));
+   the same registry feeds the web sidebar and the TUI `/workspace` picker.
+   Create a session linked to the workspace. Sessions are grouped by workspace
+   in the sidebar;
    each workspace group's `⋯` menu renames it or moves it up/down, and the
    order is persisted. You can also drag a group by its grip handle and drop it
    before/after another workspace (pointer only, with an accent-line insert
@@ -490,9 +495,14 @@ the same hero appears inside a selected session that has no transcript yet.
    brothers work is allowed: the send control reads **Queue**, the task joins
    the server's per-session FIFO and a queue dock above the composer lists the
    waiting tasks with their `#N` position, a snippet, the queued-at time, a
-   per-row **Send now** and a per-row **Stop** (the dock shows up to five rows
-   plus a `+N more` tail). **Stop** cancels a queued task immediately. **Send
-   now** is available while the current run is running or approval-parked: it
+   per-row **Run next**, a per-row **Send now** and a per-row **Stop** (the dock
+   shows up to five rows plus a `+N more` tail). **Stop** cancels a queued task
+   immediately. **Run next** moves a queued task to the front of *this
+   session's* waiting queue without touching the current run: it starts next
+   once the current run finishes, and the dock re-renders the authoritative
+   order (the backend exposes an additive `queue_position` on active runs).
+   **Send now** is available while the current run is running or
+   approval-parked: it
    sends that queued task's text to the current run as ordinary operator
    steering, applied at the run's next step, and the queued run is cancelled
    only when that text is actually applied. If the current run ends before the

@@ -235,9 +235,9 @@ not write settings or change the enabled selection.
 - **Notes and errors.** Plugin notes (diagnostics) and load-error details
   are shown in their own lists so a broken plugin does not hide the rest.
 
-### CLI (`plugins list` / `plugins check`)
+### CLI (`plugins list` / `plugins check` / scaffold / install)
 
-Use the read-only CLI for inspection and CI checks. See
+Use the CLI for inspection, CI checks and local scaffolding. See
 [`plugins` in the CLI reference](cli-reference.md#plugins) for flags and
 the JSON shape.
 
@@ -245,6 +245,9 @@ the JSON shape.
 two-brothers plugins list
 two-brothers plugins check
 two-brothers plugins check --all --json
+two-brothers plugins scaffold my_tool --plugins-dir ./plugins
+two-brothers plugins install ./my_tool.mts --plugins-dir ./plugins
+two-brothers plugins install ./my-bundle --name my_bundle --dry-run
 ```
 
 - `plugins list` reports discovered code plugins, bundles, errors,
@@ -258,6 +261,24 @@ two-brothers plugins check --all --json
   including unselected ones, so it can diagnose plugins that would
   otherwise never be imported. Default behavior remains strict opt-in:
   unselected code plugins are never imported.
+- `plugins scaffold <name>` writes a minimal `<name>.mts` with one example
+  tool. It refuses an existing file unless `--force`; the name must match
+  `^[a-z][a-z0-9_]{0,31}$`.
+- `plugins install <source>` copies a single `.ts`/`.mts`/`.mjs` file or a
+  bundle directory (containing `plugin.json`) into the plugin directory.
+  Symlinked sources/entries are refused, an existing destination needs
+  `--force`, and `--dry-run` returns the plan without writing. Installing a
+  plugin does **not** enable it: select it in Settings → Plugins (or the
+  persisted selection), which remains strict opt-in.
+
+### TUI (`/plugins`)
+
+The chordless `/plugins` command reports the effective state for the current
+TUI session: the plugin directory, the strict-opt-in selection, each loaded
+code plugin with its tool/hook counts, active bundles with version and
+surfaces, and bounded load/binding diagnostics. It is read-only — no reload,
+enable/disable or file writes; use `/keys reload` for chords and the web panel
+or a restart to change plugin selection.
 
 ### Troubleshooting
 

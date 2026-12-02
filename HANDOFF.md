@@ -6,32 +6,73 @@ file is the current state for the next session. The previous refresh
 (2026-12-02 evening, program 11) is superseded — its detail stays in git
 history; release mechanics and evidence live in `docs/release.md`.
 
-Last updated: **2026-12-02** (program 12, native folder picker). **Checkpoint:
-`1a52968`** — program 12 is merged into `main` (native OS folder dialog for
-workspace selection, web **Choose folder…** action, stale-pick guard, browser
-scenario, docs); this docs refresh is the tracked commit on top and `main` is
-pushed. **No tag, publish or version bump.**
+Last updated: **2026-12-03** (program 13, quality/polish wave). **Checkpoint:
+the program-13 merge train on `main`** (queue **Run next**, native-dialog
+cancel, plugin scaffold/install + TUI `/plugins`, workspace CLI + TUI
+`/workspace` picker, TUI app-namespace keybindings, trash retention), with this
+docs refresh on top; `main` is pushed. **No tag, publish or version bump.**
 
-Evidence: `.tmp/package-test-p12b.log` (full package suite),
-`.tmp/browser-e2e-p12b.log` (final matrix),
-`.tmp/smoke-p12.log` (offline smoke), `.tmp/wsl-p12b.log` (Linux/WSL), the lane
-reports in git history, and the review lane report. Machine: Windows, Node
-v24.13.0, system Edge headless; WSL Ubuntu-24.04 with Node v24.16.0.
+Evidence: `.tmp/package-full-final2.log` / `package-exit-check.log` (full
+package suite and exact exit code), `.tmp/web-full-final.log` (web units),
+`.tmp/browser-final.log` (full matrix), `.tmp/cli-e2e-final.log`,
+`.tmp/cli-e2e-dist-final.log`, `.tmp/faults-final.log`, `.tmp/check-final.log`,
+and the lane reports in git history. Machine: Windows, Node v24.13.0, system
+Edge headless.
 
 ## Current state
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` = **`1a52968`** + this docs refresh. Program 12 merged the native picker backend, web action, browser scenario, review fixes and docs; `main` is pushed. **391 commits since `v0.0.2`** |
+| Branch / HEAD | `main` = `origin/main` at the program-13 checkpoint; **>400 commits since `v0.0.2`** |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
-| This session | Program 12 ("system folder select for workspaces"): `POST /api/fs/pick-directory` opens the OS native folder dialog on the local server host (Windows `FolderBrowserDialog` with **New Folder**, macOS `choose folder`, Linux `zenity`/`kdialog`), loopback-only, one dialog at a time, 4-minute bound, honest 501 when unavailable. The workspace finder (Add workspace, New session → Add folder, FolderPicker) now leads with **Choose folder…** and keeps the in-app browser as fallback; a picked folder is selected for immediate confirmation. Browser scenario `workspace-system-picker` covers cancel, pick/add and 501. Review hardening: non-zero exits now distinguish cancel from failure, a wedged child settles and releases the single-flight guard, AppleScript initial paths with control characters are dropped, stale pick results cannot clobber later in-app navigation. **Nothing removed, no branch deleted.** |
-| CI | The push triggered the GitHub workflow for the new `main`; results were **not observed** in this session (no `gh` CLI). The last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Full package suite **PASS**: **3 409 tests / 3 395 pass / 0 fail / 14 skipped**; typecheck/build PASS. Web suite **919/919**, `vue-tsc`/Vite build PASS. Browser matrix **55 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.0 s** over **54 registry labels / 55 hermetic result names**. Root `npm run check` **PASS** (123 dist files). Offline smoke **PASS**. Release rehearsal was **not run** (no packaging/version change) |
-| Linux / WSL | **PASS** on the merged tree: full suite **3 409 / 3 405 pass / 0 fail / 4 Windows-only skips** in 327.4 s and typecheck PASS. CLI E2E **20/20** on sources and `--dist`, faults **7/7**, dist selftest PASS on Windows against the same sources |
-| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; no publish rehearsal this program |
-| Live serve | **Not running** — no listener on `:8600`. `packages/harness/sessions/.writer.json` is still a stale lock (`owner: serve`, `pid 85188`, dead); `doctor` reports `writer-lock: warn`, `support` reports `state: "stale"`, and `sessions lock` shows it explicitly. `sessions unlock` can remove it after the usual operator check |
-| Provider settings | Unchanged since 2026-11-26: one encrypted provider key plus the local `lmstudio` provider and role settings in `packages/harness/sessions/settings.json`; the owner should still confirm the re-created key/roles are intended |
-| Worktrees | **158** registered; **nothing removed** this session. The program-12 lane/review worktrees remain, as do all earlier program-3–11, improvement, audited and superseded worktrees (cleanup is D1) |
+| This session | **Program 13** (2026-12-03): queue **Run next** + additive `queue_position`; loopback native-dialog **Cancel** via `AbortSignal`; plugin `scaffold`/`install` + read-only TUI `/plugins`; `workspaces list|add|remove|rename` + TUI `/workspace` picker; TUI app-namespace keybindings (`find`/`agents`/`steer`/`external-edit`, v2 `bindings`); 30-day trash retention default + list summary; rewind E2E shape/allowlist hardening. Docs refreshed; no dependencies, packaging or version change. **Nothing removed; no branch deleted.** |
+| CI | Results **not observed** (no `gh` CLI). Last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
+| Merged-tree package gate | Full package suite **PASS**: **3 449 tests / 3 435 pass / 0 fail / 14 skipped**, exact `node` exit **0**; typecheck/build PASS. Web suite **928/928**, `vue-tsc`/Vite build PASS. Browser matrix **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s** over **55 registry labels / 56 result names**. CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist files) |
+| Linux / WSL | **Not re-run** this program (Windows gates above). Program 12's WSL pass remains the last Linux evidence |
+| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; release rehearsal not run for this wave |
+| Live serve | **Running**: `127.0.0.1:8600`, pid 209216 (started 2026-12-02T11:50:23.927Z), holding a **live** writer lock. Do not `sessions unlock` it; stop the process first. `doctor` warns about the live lock by design |
+| Provider settings | Shape audit 2026-12-03: roles `lmstudio` + `http://localhost:1234/v1` + `lfm3-1.7b`; one encrypted `opencode-go` key and the `lmstudio` provider (including `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`, `ternary-bonsai-2.5-27b`) are stored. The owner should confirm these are the intended live-app settings |
+| Worktrees | **166** registered (158 pre-existing + 8 program-13 lanes); **nothing removed**. Read-only audit `.tmp/d1-inventory-2026-12-03.md` found 5 worktrees/branches with unmerged commits and the old `dev` branch (75), contradicting the 2026-12-02 "no unique work" claim — re-audit before D1 cleanup |
+
+## Program 13 (2026-12-03, quality/polish wave)
+
+| Feature | What landed | Tests |
+|---|---|---|
+| Queue **Run next** | `RunManager.promoteQueued`/`queuePosition`; `POST /api/runs/{run_id}/run-next`; additive `queue_position` on active records in `GET /api/runs[/{id}]`; web per-row **Run next** with authoritative refresh (no optimistic reorder); `e2e` `queue-run-next` (delayed acceptance fixture) | `steering` 34 + route/list cases; web `queueState` 24; browser scenario |
+| Native-dialog **Cancel** | `pickDirectory({signal})` aborts/dismisses with a distinct `cancelled` result; `POST /api/fs/pick-directory/cancel` (loopback, 200/409, slot released at cancel); web **Cancel the system folder dialog** with stale-pick token; `workspace-system-picker` cancel phase | `fspick`/`fspickapi` 23; web `fsPickApi` 9; server 124 |
+| Plugin scaffold/install | `pluginscaffold.ts` (`scaffoldPlugin`, `installPlugin`, typed errors); `plugins scaffold|install` CLI (+`--force`/`--dry-run`/`--name`); template loads through `PluginManager`; `clihelp` | `pluginscli` 16 |
+| TUI `/plugins` | chordless read-only report: directory, selection, loaded code tools/hooks, bundles, bounded diagnostics | `tuiintegration` (3 cases) + TUI suites |
+| Workspace CLI + TUI picker | `workspaces list|add|remove|rename` + `add --pick`; `clihelp`; TUI `/workspace` read-only when `--workspace` pinned, registry picker + unbind otherwise, idle-only, `@path` follows the new root | `cliergonomics` + `tuiintegration` (4 cases) |
+| TUI app-namespace keybindings | v2 `bindings` adds `find`/`agents`/`steer`/`external-edit`; v1 stays globals-only; defaults die after rebind; modal scopes fixed; editor rows + `/keys show` | `tuikeys`/`tuikeyseditor`/`tuikeysv2`/`tuiintegration` |
+| Trash retention | `SESSION_TRASH_RETENTION_DAYS = 30`, `summarizeTrash`, optional purge flag with `defaulted`, list summary; no automatic deletion | `sessionstrash` 65 (63 pass/2 pre-existing skips) |
+| Rewind E2E | documented JSON shape, derived counts, 1/100 allowlist boundaries, invalid/non-integer/JSON-injection rejection | `e2e/cli.ts` 20/20 |
+
+### Gates on the merged tree
+
+- Package **3 449 tests / 3 435 pass / 0 fail / 14 skipped** (exact exit 0);
+  typecheck/build and dist selftest PASS.
+- Web **928/928**, `vue-tsc`/Vite build PASS.
+- Browser **56 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in
+  **380.5 s** over **55 registry labels / 56 result names** (the new
+  `queue-run-next` is hermetic; `workspace-system-picker` gained the cancel
+  phase).
+- CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root
+  `npm run check` PASS (125 dist files).
+
+### Review notes and limitations
+
+- The merged TUI integration file combined three lanes' tests; one merged
+  assertion needed a wait for the inline `/` picker and a wrap-tolerant regex
+  (the notice wraps at 80 columns). The product behavior is unchanged.
+- The `workspace-system-picker` browser phase still stubs the pick route (no
+  OS dialog in automation); the real server abort is covered in-process by
+  `fspickapi.test.ts`. The **real Windows dialog remains a manual check**.
+- `queue-run-next` uses a delayed executable-acceptance fixture so the mock
+  work run stays `running` while waiters queue; it asserts the promoted run
+  starts next after the active stop.
+- WSL/Linux and the release rehearsal were not run this wave; the live serve
+  prevented a real-store `sessions gc`/`sessions unlock` (a copy was used for
+  the dry-run).
 
 ## Program 12 (2026-12-02, native folder picker)
 

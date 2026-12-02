@@ -297,11 +297,15 @@ from the registry at runtime. The TUI is Ctrl-based: terminals do not deliver
 | `Ctrl+Y` / `/agents` | Helpers: the Senior's helper subagents for this session (status, live activity, elapsed time, tokens), with the selected child's transcript one `Enter` away. Opens (and closes) while a turn runs; `Esc` closes it. The same list is the **Helpers** row in the `Ctrl+P` palette. |
 | `/runs` | Run history: read-only overlay of the current session's persisted runs, newest first. `↑`/`↓` move, `Enter` opens detail, `Esc` closes detail then the overlay, `r` refreshes. No global chord. |
 
-### Rebinding global and transcript chords
+### Rebinding global, app and transcript chords
 
 The rebindable chords are the three globals — the command palette (default
 `Ctrl+P`), the shortcut reference (`?`/`F1`) and the draft stash (`Ctrl+O`) —
-and, in schema v2, the transcript read-side actions: tool expand/collapse
+and, in schema v2, the app-namespace actions and transcript read-side actions.
+The app-namespace ids (`bindings`, v2 only) are find (`Ctrl+F`), helpers
+(`Ctrl+Y`), steer (`Ctrl+N`) and external edit (`Ctrl+G`); they stay dead inside
+modal surfaces (find bar, mention picker, approval panel, overlays) exactly like
+their defaults. The transcript read-side actions are tool expand/collapse
 (`Ctrl+T`), copy newest reply (`Ctrl+X`), and panel toggle (`Ctrl+B`). Point
 the TUI at a keys file with `tui --keys-file <path>` or
 `TWO_BROTHERS_TUI_KEYS_FILE` (flag > env > default
@@ -324,13 +328,17 @@ file is read at startup, never persisted).
 `version: 1` accepts only `version` and `bindings`. `bindings` may contain the
 three global ids: `palette`, `help`, `stash`.
 
-#### Schema v2 (globals + transcript)
+#### Schema v2 (globals + app actions + transcript)
 
 ```json
 {
   "version": 2,
   "bindings": {
-    "palette": ["ctrl+g"]
+    "palette": ["ctrl+g"],
+    "find": ["f6"],
+    "agents": ["f7"],
+    "steer": ["ctrl+n"],
+    "external-edit": ["ctrl+g"]
   },
   "transcript": {
     "tool-expand": ["ctrl+y"],
@@ -341,11 +349,12 @@ three global ids: `palette`, `help`, `stash`.
 ```
 
 `version: 2` is strict: top-level keys are only `version`, `bindings`, and
-`transcript`. `bindings` takes the same three global ids as v1; `transcript`
-takes `tool-expand`, `copy`, and `panel`. Unknown ids in either section,
-unknown top-level keys, malformed sections, or invalid chords reject the whole
-document (fail-soft: the last good/default table stays active, with one bounded
-diagnostic).
+`transcript`. `bindings` takes the three global ids and the app-namespace ids
+`find`, `agents`, `steer`, `external-edit`; v1 documents still accept only the
+three global ids. `transcript` takes `tool-expand`, `copy`, and `panel`.
+Unknown ids in either section, unknown top-level keys, malformed sections, or
+invalid chords reject the whole document (fail-soft: the last good/default
+table stays active, with one bounded diagnostic).
 
 #### Conflict rules
 
@@ -361,8 +370,10 @@ diagnostic).
   a chord across rebindable commands, or collide with any fixed chord in the
   app-resolvable set. A chord held by another rebindable command is rejected
   unless that command moves/resets.
-- The first v2 slice keeps the conflict model global-app-safe. Modal surfaces
-  (approval, find, mention picker, composer, overlays) stay fixed.
+- The first v2 slices keep the conflict model global-app-safe: uniqueness stays
+  global across `bindings` and `transcript`, and modal surfaces (approval, find
+  bar, mention picker, overlays) stay fixed. Cross-namespace chord reuse
+  (co-live namespaces) is not enabled yet.
 
 An invalid, oversized, wrong-version, unknown, non-rebindable or conflicting
 file prints one `[tui keys]` diagnostic on stderr and keeps the defaults (the
@@ -384,7 +395,8 @@ has no `--keys-file` flag), as well as in `?`, the palette and status hints.
   notice; an invalid file keeps the last good chords with one bounded warning
   per detected change; an absent/unreadable file keeps them with an
   informational notice.
-- **`/keys show`** reports the effective global and transcript chords, the file
+- **`/keys show`** reports the effective global, app-namespace and transcript
+  chords, the file
   path/origin (flag, env or default), the schema version when loaded, the last
   load state, and the honest watch state (`on`, `off`, or `unavailable`). It
   never claims overrides that are not active.
@@ -624,15 +636,20 @@ before it can cancel a turn.
 
 Every registry command also has a typed slash form вЂ” even when it has no
 chord вЂ” and all are searchable in `Ctrl+P`: `/palette`, `/help` (`/h`),
-`/commands`, `/find [query]`, `/agents`, `/runs`, `/retry`, `/stash`, `/exit` (`/quit`,
+`/commands`, `/find [query]`, `/agents`, `/runs`, `/workspace`, `/plugins`,
+`/retry`, `/stash`, `/exit` (`/quit`,
 `/q`),
 `/mode consult|work`, `/models`, `/sessions`,
 `/fork [--at <seq>] [new-name]`, `/rewind [--turns <n>]`,
 `/theme dark|light|system`,
 `/settings` (provider summary, effective permission preset, and **Connect
-providerвЂ¦** / **PermissionsвЂ¦** actions), `/provider` (the provider connect
+provider…** / **Permissions…** actions), `/provider` (the provider connect
 surface), plus discovered `<name>.md`
-templates. `/models`, `/sessions`, `/fork` and `/rewind`
+templates. `/workspace` reports the `--workspace` binding (read-only) or opens
+the registered-workspace picker with an unbind row when the TUI started
+without one; `/plugins` reports the effective plugin selection, loaded code
+plugins, active bundles and diagnostics (read-only).
+`/models`, `/sessions`, `/fork` and `/rewind`
 refuse while a turn runs. `/fork` copies the current session into a new one
 through the same fork service the CLI and web use (a byte-exact prefix with
 dense `seq` and a `parent` lineage link, the source untouched) and switches to

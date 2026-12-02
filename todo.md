@@ -4,129 +4,123 @@ Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 (owner decision 2026-11-14). Landed work is **not** listed here — see
 `HANDOFF.md`, `docs/backlog.md`, `docs/release.md`, and the git log.
 
-Last updated: **2026-12-02** (program 12 merged).
+Last updated: **2026-12-03** (program 13: queue Run next, picker cancel,
+plugin scaffold/install, TUI `/plugins` and `/workspace`, workspace CLI,
+TUI app-namespace keybindings, trash retention).
 
 ## Current state
 
-- `main` = `origin/main` = **`1a52968`** + this docs refresh, **pushed**.
-  Program 12 merged the native system folder picker for workspaces: a
-  loopback-only OS-dialog endpoint (Windows/macOS/Linux), the web **Choose
-  folder…** action with in-app fallback, a hermetic browser scenario, review
-  hardening and docs. **391 commits since `v0.0.2`.**
+- `main` = `origin/main` at the program-13 checkpoint (pushed after the docs
+  refresh), **>400 commits since `v0.0.2`**. Program 13 merged: queue **Run
+  next** + authoritative `queue_position`; native-dialog **Cancel**; plugin
+  `scaffold`/`install` and the read-only TUI `/plugins`; `workspaces` CLI and
+  TUI `/workspace` picker; TUI app-namespace keybindings (v2 `bindings` adds
+  `find`/`agents`/`steer`/`external-edit`); 30-day trash retention default and
+  list summary.
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
-  **No tag, publish, or version bump this session.** The GitHub Release
-  *page* remains the one owner-manual step.
-- **CI**: the push triggered the GitHub workflow for the new `main`; results
-  were **not observed** in this session (no `gh` CLI). The last observed green
-  runs remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
-- **Program 12 is merged.** `POST /api/fs/pick-directory` opens the OS folder
-  dialog on the local server host (New Folder supported), loopback-only,
-  single-flight, 4-minute bound, 501 when no helper; the workspace finder
-  leads with **Choose folder…**, selects the picked path and keeps the in-app
-  browser as fallback. Stale pick results cannot overwrite later navigation.
-- **Programs 8–11 and earlier are merged**: queue Send now, plugin management
-  UX, session trash/Undo, `sessions gc`, TUI `/runs`, archive, run-history,
-  lock, pin/filter, serve log/rotation, metrics, support, runs CLI/report, and
-  the program 3–6 recovery/security/operator work.
-- **Every other unmerged worktree/branch was re-audited against `3badd69` and
-  contains no unique work.** Nothing was removed — cleanup is D1. Program
-  10–12 lane and review worktrees remain (158 registered in total).
-- **Merged-tree gates (on `1a52968`)** — package suite **PASS**:
-  **3 409 tests / 3 395 pass / 0 fail / 14 skipped**; web **919/919**; web
-  build PASS; browser **55 PASS / 0 FAIL / 1 opt-in SKIP** in **380.0 s**.
-  **WSL Ubuntu-24.04**: **3 409 / 3 405 / 0 / 4 Windows-only skips** and
-  typecheck PASS; CLI E2E **20/20** (sources and `--dist`), faults **7/7**,
-  dist selftest PASS. Root `npm run check` **PASS** (123 dist files); offline
-  smoke **PASS**. No release rehearsal this program (no packaging change).
-- Packaging metadata unchanged since `8baae35`: tarball **428 files /
-  1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures stay current.
-- **Known loss (2026-11-25):** a housekeeping lane most likely followed an
-  NTFS `node_modules` junction and deleted 294 tracked files from the main
-  checkout and the gitignored `packages/harness/sessions` store (including
-  the sealed `settings.json`). Tracked files were restored from `HEAD`; the
-  pre-incident sessions are gone. The store was re-created by the 2026-11-26
-  live validation.
+  **No tag, publish, or version bump this session.** The GitHub Release *page*
+  remains the one owner-manual step.
+- **CI**: results were **not observed** (no `gh` CLI). Last observed green runs
+  remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
+- **A live `serve` is running** on `127.0.0.1:8600` (pid 209216, started
+  2026-12-02T11:50:23.927Z) and legitimately holds
+  `packages/harness/sessions/.writer.json`. `sessions lock` reports `live`;
+  `doctor` warns about it. **Do not unlock/remove it**; stop the process first
+  if the store must be unlocked.
+- **Merged-tree gates (Windows)**: package **3 449 tests / 3 435 pass / 0 fail
+  / 14 skipped**, typecheck + build PASS; web **928/928**, `vue-tsc`/Vite
+  build PASS; browser **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s**
+  over **55 registry labels / 56 result names**; hermetic CLI E2E **20/20** on
+  sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist
+  files). **WSL was not re-run this program.**
+- Packaging metadata unchanged: **428 files / 1.66 MB packed / 6.77 MB
+  unpacked** (`docs/release.md` figures stay current).
+- **D1 audit (read-only):** **166** registered worktrees (158 pre-existing + 8
+  program-13 lanes). The inventory at `.tmp/d1-inventory-2026-12-03.md` found
+  **5 worktrees/branches with commits not on `main`** — `test-stream-scroll-touch`,
+  `docs-release-e2e-count`, `fix-stream-follow-touch-test`, `test-stream-scroll`,
+  `docs-dev-reviewed-status` — plus the old `dev` branch (75 unmerged commits).
+  None were removed. This contradicts the 2026-12-02 claim that every unmerged
+  worktree had no unique work; audit again before any D1 cleanup.
+- **Provider settings (shape audit, 2026-12-03):** roles are `lmstudio` +
+  `http://localhost:1234/v1` + model `lfm3-1.7b`; one encrypted `opencode-go`
+  provider key and the `lmstudio` provider (models include
+  `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`, `ternary-bonsai-2.5-27b`) are stored.
+  The owner should confirm this is the intended live-app configuration.
 
 ## Operational (do first)
 
-- [ ] **Try the real system dialog once on Windows:** Add workspace →
+- [ ] **Try the real Windows system dialog once**: Add workspace →
   **Choose folder…**; confirm it comes to the front, supports New Folder,
-  returns the picked path, and cancel leaves the current folder intact.
-  Automation cannot open a native dialog, so this is the one manual check.
-- [ ] **No live server is running.** Nothing listens on `:8600`, and
-      `packages/harness/sessions/.writer.json` is a **stale lock**
-      (`owner: serve`, `pid 85188`, dead). `doctor` reports
-      `writer-lock: warn`, `support` reports `state: "stale"`, and
-      `sessions lock` shows it. After verifying the pid is dead on this host,
-      `sessions unlock` removes it (identity-checked); never remove a live
-      lock.
-- [ ] **Confirm the re-created provider key and role settings** — the sealed
-      `sessions/settings.json` was destroyed by the 2026-11-25 incident and a
-      new one exists with one encrypted provider key plus the local LM Studio
-      provider (roles point at `ternary-bonsai-2.5-27b`). Verify these are the
-      intended live-app settings before relying on them.
-- [ ] **Trash/GC housekeeping:** sessions deleted before program 9 are gone
-      (hard-deleted); new deletes are restorable. Decide a trash retention
-      default (`sessions trash purge --older-than-days N`) and run
-      `sessions gc --dry-run --older-than-days N` to inspect derived artifacts.
+  returns the picked path, and cancel leaves the current folder intact. Also
+  try the new **Cancel the system folder dialog** button while it waits.
+  Automation cannot open a native dialog, so this remains the one manual check.
+- [ ] **Confirm the live provider key and role settings** (see the shape audit
+  above). The app is currently pointed at the local `lmstudio` endpoint; if the
+  intended models differ, change them in Settings.
+- [ ] **Trash/GC housekeeping:** `sessions trash list` is empty today; a
+  `sessions gc --older-than-days 30 --dry-run` on a copy of the store (the live
+  serve holds the real lock) reported nothing older than 30 days. Decide a
+  routine purge cadence; nothing is automatic.
+- [ ] **D1 cleanup:** decide whether the 5 unmerged worktrees/branches above
+  should be merged, kept, or removed. Never delete without enumerating each
+  worktree's reparse points first (the 2026-11-14/25 junction incidents).
 
-## In flight
+## Completed this checkpoint (2026-12-03, program 13)
 
-Nothing is running and nothing is half-edited. All program-12 lanes are
-finished; worktree cleanup has **not** started.
-
-## Completed this checkpoint (2026-12-02, native folder picker)
-
-- [x] **Native picker backend** — `src/fspick.ts` command/runner for
-      Windows/macOS/Linux, loopback-only single-flight route, 4-minute bound,
-      cancel-vs-failure distinction, ENOENT fallback, bounded output and
-      timeout settlement.
-- [x] **Web Choose folder…** — prominent action in the workspace finder,
-      new-folder support via the OS dialog, picked path selected for immediate
-      confirmation, 501/409/408/cancel notices, in-app fallback, stale-pick
-      token.
-- [x] **Browser coverage** — hermetic `workspace-system-picker` (cancel,
-      pick/add, 501); matrix 55 PASS / 0 FAIL / 1 skip.
-- [x] **Docs** — quickstart, troubleshooting, testing evidence, CHANGELOG,
-      backlog decisions; timeout wording aligned with the shipped 4-minute
-      bound.
-- [x] **Review hardening** — independent review **CHANGES REQUESTED** with no
-      P0/P1; all P2/P3 findings (cancel vs failure, timeout collision, child
-      settlement, AppleScript control chars, stale pick) fixed.
-- [x] **Final gates** — package 3 409/3 395/14, web 919/919, browser 55/0/1 in
-      380.0 s, WSL 3 409/3 405/4, CLI E2E 20/20 ×2, faults 7/7, smoke/check
-      PASS.
+- [x] **Queue Run next** — `POST /api/runs/{run_id}/run-next`; additive
+  `queue_position` on active run records; web dock action with authoritative
+  refresh; browser `queue-run-next` scenario.
+- [x] **Native picker cancel** — `AbortSignal` in `fspick`, loopback-only
+  `POST /api/fs/pick-directory/cancel`, single-flight slot released at cancel,
+  web **Cancel the system folder dialog** action, tests (second cancel is 409).
+- [x] **Plugin scaffold/install** — `plugins scaffold`, `plugins install`
+  (code file or bundle, symlink refusal, dry-run, force), tests; `clihelp`.
+- [x] **TUI `/plugins`** — read-only directory/selection/loaded/bundles/
+  diagnostics report.
+- [x] **Workspace CLI + TUI picker** — `workspaces list|add|remove|rename` and
+  `add --pick`; TUI `/workspace` read-only when `--workspace` pinned, picker
+  with unbind when not; idle-only.
+- [x] **TUI app-namespace keybindings** — v2 `bindings` accepts `find`,
+  `agents`, `steer`, `external-edit`; default chords die after rebind; modal
+  scopes stay fixed; `/keys show` reports app overrides.
+- [x] **Trash retention** — 30-day default for `trash purge` when the flag is
+  omitted; list summary (count, oldest age, window); no automatic deletion.
+- [x] **Rewind E2E hardening** — documented JSON shape, derived counts, 1/100
+  allowlist boundaries, non-integer/JSON-injection rejection.
+- [x] **Docs + evidence** — cli-reference, quickstart, plugins, keyboard,
+  session-storage, troubleshooting, testing, backlog decisions, CHANGELOG,
+  HANDOFF, this file.
 
 ## Next engineering work
 
-The safe integration queue is exhausted. The immediate sequence is
-owner-gated: release decisions A1–A2 → D1 worktree cleanup → A3b (only if the
-owner accepts the CLI/TUI contract break) → the design shelf. Optional
-polish, not blockers: a server-side picker cancel action, TUI/CLI workspace
-picker, plugin scaffold/install, a "Run next" queue reorder action, promoting
-run-history to a TUI/route pane, the full per-surface keybinding co-live
-model, rewind E2E allowlist/shape nits. Do not start OAuth.
+Owner-gated: release decisions A1–A2 → D1 cleanup → A3b (only if the owner
+accepts the CLI/TUI contract break) → the design shelf. Optional polish that
+remains: the **full per-surface keybinding co-live model** (modal surfaces and
+cross-namespace chord reuse; the app/transcript slices shipped), a
+server-side **run-history pane** (the TUI `/runs` overlay and web dialog already
+exist; clarify whether a pane is still wanted), and the deferred/broad items
+below. Do not start OAuth.
 
 ## Deferred register (technical reasons; do not start without a payoff)
 
-- **Workspace enforcement (CLI/TUI/serve)** — reverted broad attempt
-  preserved at `.tmp/workspace-enforcement-wip.patch` (≈370 KB, 43 files).
-  **A3 decision recorded 2026-12-01: stay web-client-only for now; the patch
-  is not resumed.** The serve slice shipped (`0223a39`); A3b (CLI/TUI hard
+- **Workspace enforcement (CLI/TUI/serve)** — reverted broad attempt preserved
+  at `.tmp/workspace-enforcement-wip.patch` (≈370 KB, 43 files). **A3 decision
+  recorded 2026-12-01: stay web-client-only for now; the patch is not
+  resumed.** The serve slice shipped (`0223a39`); A3b (CLI/TUI hard
   `--workspace` and its ~40-file test ripple) is deferred and release-timed.
 - **F forked-context children / D depth > 1** — own designs required.
 - **Structural candidates** TUI-R1–R5/R7, CHAT-R1–R4, SET-S1/S2/S4/S5,
   BE-R1–R5 — broad extraction risk not justified without a concrete payoff.
-- **Hypotheses** CHAT-F4, SET-H1/H2, TUI-H1–H4, BE-F5, BE-F6b — unconfirmed
-  or negligible; revisit only with a reproduced symptom or owner decision.
+- **Hypotheses** CHAT-F4, SET-H1/H2, TUI-H1–H4, BE-F5, BE-F6b — unconfirmed or
+  negligible; revisit only with a reproduced symptom or owner decision.
 - Full evidence tables: git history of this file (2026-11-14 record).
 
 ## Smaller / deferred
 
-- [x] **CLOSED 2026-12-02 — program 12** (native folder picker): see above.
-- [ ] Per-surface keybinding conflict model (only the three global chords are
-      rebindable today).
-- [ ] Trash retention defaults/observability; promote run-history to a
-      TUI/route pane; rewind E2E allowlist/shape nits.
-- [ ] Plugin scaffold/install flow and a TUI plugin surface (explicitly not
-      shipped in program 10).
+- [ ] Full per-surface keybinding co-live model (modal surfaces + reuse); the
+      three globals, transcript actions and app-namespace actions are rebindable.
+- [ ] Clarify/implement a run-history pane if still wanted (TUI overlay and web
+      dialog exist).
+- [ ] Finish the D1 worktree decision (see Operational).
+- [ ] Real Windows dialog manual check (see Operational).

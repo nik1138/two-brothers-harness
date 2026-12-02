@@ -247,9 +247,13 @@ Moves stay on the same volume and use renames. On a partial failure, already
 moved files are rolled back and the live session is left intact. Trash code
 refuses symlinks/reparse points and unexpected entry shapes.
 
-Retention is operator-controlled: `sessions trash purge --older-than-days <n>`
-removes entries whose `deleted_at` is older than `n` days (`n` is a positive
-integer). `--dry-run` reports what would be removed without deleting. Restore
+Retention is operator-controlled: `sessions trash purge` removes entries older
+than the **30-day default retention window**; `--older-than-days <n>` overrides
+it (`n` is a positive integer), and the output reports which threshold was
+applied. Nothing is deleted automatically — purge is always an explicit
+command. `--dry-run` reports what would be removed without deleting. `sessions
+trash list` reports the entry count, the retention window and the oldest entry's
+age. Restore
 (`sessions trash restore <id>` or `POST /api/sessions/trash/{id}/restore`)
 moves the files back to their original layout and name; it refuses to overwrite
 an existing session. For directory-layout entries, restore requires the manifest

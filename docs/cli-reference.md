@@ -399,6 +399,15 @@ workspace root:
 - An invalid root is a startup error: exit `2` before the alternate screen
   opens, with an `[error]` line naming the problem — `workspace root does not
   exist: <dir>` or `workspace root is not a directory: <dir>`.
+- `/workspace` reports the binding. With `--workspace` it is read-only and says
+  the binding is fixed for this run (restart without the flag to choose
+  another). Without the flag it opens a picker of registered workspaces from
+  `<sessions-dir>/workspaces.json` plus a **No workspace (unbind)** row; the
+  chosen root applies from the next turn and the `@path` index/mentions follow
+  it. The command is idle-only (refused while a turn runs) and refuses while
+  compaction runs. Register directories with `two-brothers workspaces …`; an
+  empty/malformed registry reports the exact add command instead of opening an
+  empty picker.
 - `/permission` states the effective permission preset, the stored
   [approval mode](#approval-modes) it applies and its description (with the
   Full access danger warning), the bound root, the decision keys and the
@@ -1144,8 +1153,11 @@ node dist/cli.js sessions gc --sessions-dir sessions --older-than-days 7 --dry-r
 
 List restorable trash entries, newest first. Each entry reports `id`, `name`,
 `deleted_at`, and `bytes`. The listing is bounded to ≤200 entries and reports
-`limited: true` when older entries are omitted. `--json` prints
-`{"entries":[{"id","name","deleted_at","bytes"}],"limited":false}`.
+`limited: true` when older entries are omitted. The human output ends with the
+retention window and the oldest entry's age; `--json` prints
+`{"entries":[{"id","name","deleted_at","bytes"}],"limited":false,"retention_days":30,"summary":{"entries":N,"oldest_days":N|null}}`.
+The default retention window is **30 days** (a threshold only — nothing is
+deleted unless `sessions trash purge` is run).
 
 ```powershell
 node dist/cli.js sessions trash list --sessions-dir sessions
@@ -1165,18 +1177,46 @@ node dist/cli.js sessions trash restore 20261202T120000000Z-abcd1234 --sessions-
 node dist/cli.js sessions trash restore 20261202T120000000Z-abcd1234 --sessions-dir sessions --json
 ```
 
-#### `sessions trash purge [--sessions-dir <dir>] --older-than-days <n> [--dry-run] [--json]`
+#### `sessions trash purge [--sessions-dir <dir>] [--older-than-days <n>] [--dry-run] [--json]`
 
-Purge trash entries older than `n` days (`n` is a required positive integer).
-The command takes the store writer lock and refuses a live writer unless
-`--dry-run` is used. `--dry-run` reports what would be purged without deleting.
-`--json` prints `{"purged":N,"bytes":N,"dry_run":true|false}`.
+Purge trash entries older than `n` days. `--older-than-days` is optional: when
+omitted, the safe **30-day default retention window** applies and the output
+says so. The command takes the store writer lock and refuses a live writer
+unless `--dry-run` is used. `--dry-run` reports what would be purged without
+deleting. `--json` prints
+`{"purged":N,"bytes":N,"dry_run":true|false,"retention_days":N,"defaulted":true|false}`.
 
 ```powershell
+node dist/cli.js sessions trash purge --sessions-dir sessions
 node dist/cli.js sessions trash purge --sessions-dir sessions --older-than-days 30
 node dist/cli.js sessions trash purge --sessions-dir sessions --older-than-days 30 --dry-run
 node dist/cli.js sessions trash purge --sessions-dir sessions --older-than-days 30 --json
 ```
+### `workspaces`
+
+Manage the workspace registry at `<sessions-dir>/workspaces.json` — the same
+file `serve` and the TUI read, so a directory registered here is immediately
+available in the web workspace picker and the TUI `/workspace` picker.
+
+| Subcommand | Purpose |
+|---|---|
+| `workspaces list` | registered workspaces in registry (operator) order: id, name and path; `--json` → `{workspaces:[{id,name,path}]}` |
+| `workspaces add <path>` | register an existing directory (`--name` overrides the basename); errors exit 1 for a missing/non-directory path, an already-registered path or a blank name |
+| `workspaces add --pick` | open the native OS folder dialog (the same dialog the web's **Choose folder…** uses) and register the chosen directory; a cancelled dialog exits 0 with `cancelled`, an unavailable/failed dialog reports its real message and exits 1 |
+| `workspaces remove <id>` | remove only the registry entry; files are never touched; `--dry-run` prints the plan and writes nothing |
+| `workspaces rename <id> <name>` | change only the display name (trimmed, capped at 120 characters); order is preserved |
+
+`--sessions-dir` defaults to `<cwd>/sessions`. The command is separate from
+`sessions`: it manages workspace directories, not session files.
+
+```powershell
+node dist/cli.js workspaces list
+node dist/cli.js workspaces add C:/code/project --name Project
+node dist/cli.js workspaces add --pick
+node dist/cli.js workspaces remove project-1a2b3c4d --dry-run
+node dist/cli.js workspaces rename project-1a2b3c4d Client
+```
+
 ### `runs`
 
 Read-only run history over session runtime sidecars
@@ -1513,6 +1553,8 @@ but stores `meta.json` and `events.jsonl` inside
 | `GET /api/workspaces/{id}/files?q=&limit=` | bounded file index of one workspace for the composer `@` picker (`{workspace_id, files: [{path, size, mtime}], truncated, total}`; forward-slash relative paths, hidden/node_modules/sensitive/symlink entries excluded, `limit` 1–200 default 50; 404 unknown workspace) |
 | `PATCH /api/workspaces/{id}` | rename one workspace (`{"name": "..."}`; trimmed and capped at 120 characters, unchanged order; 400 for a blank name, 404 for an unknown id) |
 | `PUT /api/workspaces/order` | persist the operator's workspace order (`{"ids": ["id1", ...]}` must be an exact permutation → `{"workspaces": [...]}`; 400 for duplicates/unknown/missing ids) |
+| `POST /api/fs/pick-directory` | open the native OS folder dialog on the local server host (loopback-only; New Folder supported). Body `{initial_path?}`; `200 {"path": "..."}`, `200 {"cancelled": true}` when dismissed/cancelled, `409` while another dialog is open (single-flight), `501` when the platform has no helper. The dialog is bounded (4 minutes) and cancellation is distinguishable from timeout/failure |
+| `POST /api/fs/pick-directory/cancel` | abort the active native folder dialog (loopback-only, no body): `200 {"cancelled": true}`, `409 {"detail":"no system folder dialog is open"}` when none is open. The pick route resolves `{"cancelled": true}`; a second cancel while the aborted spawn unwinds is also `409` |
 | `GET /api/sessions` | list sessions (`?workspace_id=` filters); titles/workspace links from `<name>.meta.json` sidecars |
 | `GET /api/search?q=&limit=` | full-text search over session titles and envelope payload strings; returns `{query, scanned_sessions, truncated, hits[]}`; `q` shorter than 2 characters is a 400 |
 | `GET /api/sessions/{name}/export?format=markdown\|json\|html` | download one session as Markdown (default), JSON or one self-contained HTML page with `Content-Disposition: attachment` (the HTML page inlines its CSS, escapes payloads and has no scripts/links; markdown/json stay byte-identical to the pre-wave-23 exporter); 404 for an unknown session, 400 for an unknown format (`format must be markdown, json or html`) (HEAD supported) |
@@ -1538,6 +1580,7 @@ but stores `meta.json` and `events.jsonl` inside
 | `GET /api/runs`, `GET /api/runs/{run_id}` | list runs / run status (`queued`/`running`/`waiting`/`completed`/`failed`/`cancelled`); records carry a per-run `usage` object (`model_calls`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, and the optional normalized `prompt_tokens` for Anthropic/Gemini; live counters update after each cooperation node, zeros only before the first call; a run that measured provider calls additively carries `usage_by_role` = `{senior, junior}` with the same counter names, omitted for a pre-feature or untracked run, and rebuilt from the sidecar's `call_usage` events when the terminal event has no split). Each measured half also additively carries its own model identity — `model` (the role's effective model id) and `family` (`openai-compatible`/`anthropic`/`google`) — when it is known; a mock/untracked provider, a blank model and a pre-feature record omit both rather than guessing, so old data stays counters-only. The record additionally carries `cost_by_role` = `{senior: <estimate>\|null, junior: <estimate>\|null}` — each half priced from that half's own identity and split counters (`{currency: "USD", total, model}`, the price-table row it resolved to), `null` for a role with no measured call or an unpriced/ambiguous model, and the whole key omitted when no half is priced. It is a derived record projection like `cost` (never an event field) and a sidecar-rebuilt record re-derives it from the persisted identity. The record also carries an additive `cost` object (`{currency: "USD", total, model}` or `null` — computed at run completion, recomputed from the persisted usage for sidecar-rebuilt terminal records, and `null` when the usage cannot be attributed to one priced model). Records also carry, additively, `steering_pending` (steering texts waiting for the run's next step, present only while live and non-empty) and `steering_dropped` (`dropped` texts discarded at the per-run envelope cap; present only when > 0). An `auto` run additionally carries `route` (`solo`/`consult`/`work` — the effective routing decision) and `route_reason` (the senior's one-sentence justification), derived from the persisted `auto_route` event so they survive a sidecar-rebuilt terminal record; `mode` keeps the REQUESTED mode (`auto`), and non-auto records carry neither field. For a gate-enabled `work` run, once the harness returns its report the record additively carries a bounded `acceptance` projection (`status`, `criteria_count`, `checks`, optional `checks_truncated`, `cause`, `reason`). The manager attaches the same projection to `run_end`; after a backend restart, `GET /api/runs/{id}` rebuilds it from `run_end.acceptance` or, when that is absent, the latest `acceptance_completed` event |
 | `POST /api/runs/{run_id}/stop` | cooperative stop (pending approvals are denied); a `queued` run is marked cancelled immediately, without waiting for a worker |
 | `POST /api/runs/{run_id}/steer` | mid-run operator steering: queue `{"text": "..."}` for an ACTIVE run — `running`, or `waiting` on an approval (applied at the next step after it resolves). Accepted `200 {"run_id", "status", "pending"}` (`pending` = steering texts now waiting, 1–8); the text is trimmed, must be non-empty and at most 4 000 characters (`400` otherwise; a non-string `text` is the standard `400 invalid request body`), an unknown run is `404`, and a queued/terminal run or a full pending queue is an honest `409` (the detail names the run's status, or `steering queue is full …`). Acceptance emits **no** event: the steer is appended to the shared context as an ordinary `user`→`senior` `message` envelope (payload text prefixed `[[OPERATOR STEER]] `) when the harness reaches the next node boundary/tool-loop iteration, so SSE consumers see the normal `envelope` frame with its dense `seq` at that moment. Pending steering is in-memory only: a stopped run appends nothing more and drops what was queued, and a backend restart loses the queue (`404` for the run id) |
+| `POST /api/runs/{run_id}/run-next` | move one QUEUED run to the front of its own session's waiting queue (reorder only; it never pre-empts/cancels a running run and emits no event). `200 {"run_id", "session", "position": 1}`; `404` unknown run; `409` for a non-queued run (detail names the real status) or a queued run already handed to a worker (already starting). Active runs expose an additive `queue_position` in `GET /api/runs` and `GET /api/runs/{run_id}` (`1` = running/waiting; queued waiters are `2, 3, …`), so a client can render the promoted order; terminal records omit the field |
 | `GET /api/runs/{run_id}/events?after=N` | SSE of typed runtime events (`run_status`, `envelope`, `tool_started`, `tool_completed`, `approval_requested`, `approval_resolved`, `approval_auto_allowed`, `approval_auto_denied`, `todo_updated`, `prompt_audit`, `call_usage`, `reasoning`, `usage`, `subagent_started`, `subagent_activity`, `subagent_completed`, `steering_dropped`, `auto_route`, `review_degraded`, `acceptance_completed`, `run_error`, `run_end`); reconnectable via `after`. `approval_requested` additively carries `reason` and a bounded `detail` (`{kind, diff?, addedLines?, removedLines?, command?, truncated?}` preview) when the request has one; `todo_updated` carries the model's complete sanitized plan snapshot; `steering_dropped` carries `{dropped, applied, limit}` when a 200-accepted steer later hit the per-run envelope cap; `auto_route` carries `{route, reason, requested: "auto", downgraded_from?}` once per auto run, before the `[[AUTO ROUTE]]` marker envelope; `acceptance_completed` is emitted once per gate-verified `work` deliverable revision, after the verifier settles and before senior verification/review, with `deliverable_revision` (first = 1), `round` (completed revise iterations, first = 0), `status`, `criteria_count`, `checks` (`criterionIndex`, `status`, bounded `evidence`), and optional `checks_truncated`, `cause`, `reason`. At most 50 checks are persisted, with each evidence/reason string capped at 500 characters; `call_usage` carries `{role, kind, usage}` once per provider request, immediately after it (the request's own family-mapped counters — the per-call half of `usage`; a compaction summarizer call reports `kind: "compaction"` and has no `prompt_audit` frame). `run_end` additively carries `usage_by_role` (`{senior, junior}`, the run's split) when at least one provider call was measured; each measured half also additively carries its own `model`/`family` identity when known (omitted otherwise, exactly like the record). Its merged `usage` field and every pre-feature run's event bytes are unchanged, and the derived `cost_by_role` is deliberately not an event field (it is re-derived from the identity on the record/rebuild). When the run was started with `stream_tokens`, the same stream additionally carries ephemeral named `token` frames (`event: token`, data `{type, run_id, role, kind: "text"\\|"thinking", delta, at}`) with no SSE id — they are live-only, never persisted and never replayed |
 | `GET /api/runs/{run_id}/approvals`, `POST /api/runs/{run_id}/approvals/{id}` | list/answer pending operator approvals (`{"allow": bool, "scope"?: "once" \| "session"}` → `{approval_id, decision, scope}`; `scope` defaults to `once`, an invalid value or `session` with a deny is a 400, an unknown/already-resolved approval id is a 404). Structured `ask_user` questions carry the additive `kind`/`question` fields and answer with `{"decision": "answer", "labels": [...]}` (400 on any validation rejection). See the session-scope paragraph below and [Structured operator questions](#structured-operator-questions-ask_user) |
 | `GET /api/providers`, `POST /api/providers`, `PUT /api/providers/{seed}`, `POST /api/providers/{name}/reset`, `POST /api/providers/{name}/discover`, `DELETE /api/providers/{name}` | provider presets (the curated seed table: hosted providers, subscription plans, LM Studio, custom). `GET` returns `{name, base_url, api_key_set, kind, models}` plus additive `seed` (the name comes from the built-in seed table) and `customized` (a stored override of that name exists), so a client can tell a pristine seed from an edited/custom entry; a positive preset `context_window` (tokens, used only as a compaction fallback) is exposed additively, while `0`/absent stays unknown and omitted so pre-wave presets keep the exact old shape. `POST` creates a custom provider (409 on a duplicate name, including a seed name); `PUT` updates it, and on a seed name materializes a stored override (blank `base_url` is a 400); both accept `context_window` as a positive safe integer; an explicit `0` clears it, an absent/null field on an update leaves the stored value untouched (a create starts without one), and negative/float/string/boolean/unsafe values are a `400` before any write; `DELETE` removes a stored preset/override and clears any role `provider_ref` that pointed at it (a pristine seed is a 404); `POST /api/providers/{name}/reset` restores a customized built-in seed without clearing role references (see below); `POST /api/providers/{name}/discover` probes a draft endpoint for its model list without saving (see the discovery paragraph below). Keys are never returned — responses carry `api_key_set` only. The Settings → Providers tab is the operator UI for these routes |
@@ -1912,8 +1955,8 @@ stay in the config file.
 
 ### `plugins`
 
-Read-only plugin inspection without a run or the web UI. Plugins are
-discovered from the plugins directory (`--plugins-dir`, env
+Inspect, scaffold and install local plugins without a run or the web UI.
+Plugins are discovered from the plugins directory (`--plugins-dir`, env
 `TWO_BROTHERS_PLUGINS_DIR`, or `<cwd>/plugins`). Plugin loading is strict
 opt-in: the persisted `<sessions-dir>/settings.json` selection plus the
 `TWO_BROTHERS_PLUGINS_SENIOR`/`_JUNIOR` env overlay decides which code
@@ -1921,22 +1964,30 @@ plugins are imported; unselected code plugins are never imported. `plugins
 list` reports the discovered code plugins, bundles, errors, diagnostics and
 missing selections and exits `0` (it is a listing, even when errors are
 present). `plugins check` prints the same report and exits `1` when any plugin
-error or missing selection is present, else `0`. `--all` imports every
+error or missing selection is present, else `0`. `plugins scaffold <name>`
+creates a minimal `.mts` template (name `^[a-z][a-z0-9_]{0,31}$`) in the
+plugins directory. `plugins install <source>` copies one `.ts`/`.mts`/`.mjs`
+plugin file or a bundle directory containing `plugin.json` into the plugins
+directory (symlinked sources/entries are refused). `--all` imports every
 discovered code plugin (executes plugin code) instead of only the selected
 ones, so it can diagnose unselected plugins too.
 
 | Flag | Values | Default | Description |
 |---|---|---|---|
-| `--plugins-dir` | dir | `<cwd>/plugins` | plugin directory to inspect (env `TWO_BROTHERS_PLUGINS_DIR`) |
-| `--sessions-dir` | dir | `sessions` | sessions directory whose `settings.json` provides the strict opt-in plugin selection |
-| `--json` | off | off | print the plugin report as one JSON object instead of human text |
+| `--plugins-dir` | dir | `<cwd>/plugins` | plugin directory to inspect/scaffold/install into (env `TWO_BROTHERS_PLUGINS_DIR`) |
+| `--sessions-dir` | dir | `sessions` | sessions directory whose `settings.json` provides the strict opt-in plugin selection (list/check) |
+| `--json` | off | off | print machine-readable JSON instead of human text |
 | `--all` | off | off | `plugins check` only: import every discovered code plugin (executes plugin code) |
+| `--name` | name | source stem | `plugins install`: destination plugin name |
+| `--force` | off | off | scaffold/install: overwrite an existing destination |
+| `--dry-run` | off | off | `plugins install`: return the plan without writing files |
 
 ```powershell
 node dist/cli.js plugins list
-node dist/cli.js plugins list --plugins-dir ./plugins --sessions-dir ./sessions --json
 node dist/cli.js plugins check
-node dist/cli.js plugins check --all --json
+node dist/cli.js plugins scaffold my_tool --plugins-dir ./plugins
+node dist/cli.js plugins install ./my_tool.mts --plugins-dir ./plugins
+node dist/cli.js plugins install ./my-bundle --name my_bundle --dry-run --json
 ```
 
 #### `plugins list`

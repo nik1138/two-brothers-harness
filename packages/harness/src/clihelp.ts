@@ -1730,6 +1730,7 @@ export const COMMAND_ORDER: readonly string[] = [
   "tui",
   "serve",
   "sessions",
+  "workspaces",
   "runs",
   "spill",
   "models",

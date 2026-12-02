@@ -4,6 +4,45 @@ Deferred work and design requirements, ordered by priority. Items here are
 not in the active goal; pull them into goals or pick them up directly.
 Update this file when an item ships or changes shape.
 
+## Decisions recorded 2026-12-03 (queue reorder, picker cancel, plugins, workspace picker, keybindings, trash)
+
+- **Run next is a queue reorder, not a pre-emption.** `POST /api/runs/{run_id}/run-next`
+  moves one queued run to the front of *its own session's* waiting queue; it
+  never stops/steers a running run, never cancels the moved run and emits no
+  runtime event. Active records expose an additive `queue_position` (`GET
+  /api/runs`, `GET /api/runs/{run_id}`) so the dock re-renders the authoritative
+  order; terminal records omit the field. Unknown run = 404; non-queued or
+  already-starting = 409. The web dock gained **Run next** with no optimistic
+  reorder (the refreshed backend order wins).
+- **Native dialog cancel is a loopback-only abort.** `POST
+  /api/fs/pick-directory/cancel` aborts the active OS dialog; the pick route
+  resolves `{cancelled:true}` (cancellation is never a timeout/failure). The
+  single-flight slot is released at cancel time, so a second cancel is 409 even
+  while the aborted spawn unwinds. The web keeps **Choose folder…** and adds
+  **Cancel the system folder dialog** with the same stale-pick token.
+- **Plugin scaffold/install is local and strict-opt-in-preserving.** `plugins
+  scaffold <name>` writes a minimal `.mts` template; `plugins install <source>`
+  copies a code file or a `plugin.json` bundle directory. Symlinked sources are
+  refused, existing destinations need `--force`, and installing never enables a
+  plugin. The TUI `/plugins` command is read-only (directory, selection, loaded
+  plugins/bundles, bounded diagnostics).
+- **TUI `/workspace` is a registered-workspace picker, not a rebind of
+  `--workspace`.** A startup `--workspace` is fixed for the run (read-only
+  report). Without it, the picker lists `<sessions-dir>/workspaces.json` plus an
+  unbind row, applies the choice from the next turn, and refuses while a turn or
+  compaction runs. `workspaces list|add|remove|rename` manages the same registry
+  (with `add --pick` using the native dialog); removing never touches files.
+- **TUI keybindings: app-namespace slice.** v2 `bindings` now accepts `find`,
+  `agents`, `steer` and `external-edit` in addition to the three globals; v1
+  stays globals-only. Uniqueness is still global across `bindings` and
+  `transcript`; modal surfaces stay fixed, and cross-namespace co-live reuse
+  (R6) is still not enabled. The full per-surface co-live model remains a
+  design epic.
+- **Trash retention has a 30-day advisory default.** `sessions trash purge`
+  without `--older-than-days` uses 30 (reported as default); nothing is deleted
+  automatically, and `trash list` shows the count/oldest age/retention window.
+
+
 ## Design requirements
 
 ### Role-scoped tool context (requirement for MCP + plugins)
@@ -1936,8 +1975,10 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   permanently closed. **Shipped 2026-12-01:** schema v2 (additive; v1 files
   unchanged) rebinds the transcript read-side actions `tool-expand`, `copy`
   and `panel` through the `bindings`/`transcript` sections, with `/keys show`,
-  reload/watch and the six-row `/keys edit` editor (`docs/keyboard.md`); the
-  conflict model stays global-app-safe. What remains is the full per-surface
+  reload/watch and the `/keys edit` editor (`docs/keyboard.md`); the
+  conflict model stays global-app-safe. **Shipped 2026-12-03:** v2 `bindings`
+  also accepts the app-namespace commands `find`, `agents`, `steer` and
+  `external-edit` (v1 stays globals-only). What remains is the full per-surface
   co-live model for modal/composer surfaces. Still fixed by design:
   composer/typing keys (IME- and picker-sensitive), picker/overlay
   navigation, the **web's** dual-Escape stop (`web/src/composerKeys.ts`,
@@ -2211,9 +2252,10 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   prototype-pollution keys; no-good-line wipe and advisory lock TOCTOU;
   falsified historical docs evidence). D1 worktree cleanup remains open (117
   registered; nothing removed).
-- **Keybinding surfaces — the transcript slice shipped.** Schema v2
-  (additive, v1 compatible) rebinds `tool-expand`/`copy`/`panel`; the full
-  per-surface co-live model remains a design epic.
+- **Keybinding surfaces — the transcript and app slices shipped.** Schema v2
+  (additive, v1 compatible) rebinds `tool-expand`/`copy`/`panel` and the
+  app-namespace `find`/`agents`/`steer`/`external-edit`; the full per-surface
+  co-live model remains a design epic.
 - **B7 — the plugin MCP default-role asymmetry is documented** (see
   [Plugin system — Contributed MCP servers](plugins.md#contributed-mcp-servers)),
   not changed; a v2 change would be a deliberate break.
