@@ -616,12 +616,14 @@ is served, metadata only, at `GET /api/commands` (`baseCommands`).
 
 List the JSONL session files of a sessions directory (default `sessions`)
 with readable titles derived from the first operator message, envelope counts
-and the last-modified time. Mostly read-only: listing, `show`, `search` and
-`export` never change a file; `sessions fork` creates a new session file (the
-source is never modified), `sessions undo` previews, applies or discards a
-run's workspace undo record (a preview and a discard change no session file),
-`sessions rewind` rewrites one, and `sessions repair <name>` atomically repairs
-exactly one repairable corruption — a torn trailing JSONL record. The store keeps the legacy flat layout
+and the last-modified time. Mostly read-only: listing, `show`, `search`, `export` and `sessions lock`
+never change a file; `sessions fork` creates a new session file (the source is
+never modified), `sessions undo` previews, applies or discards a run's
+workspace undo record (a preview and a discard change no session file),
+`sessions rewind` rewrites one, `sessions repair <name>` atomically repairs
+exactly one repairable corruption — a torn trailing JSONL record — and
+`sessions unlock` removes only the inspected `.writer.json` lock file after an
+identity check. The store keeps the legacy flat layout
 until `sessions migrate` switches it to project/session directories; every
 read path accepts both ([Session storage](session-storage.md)). A read also
 tolerates a crash-torn final line: `sessions search` (and the web search
@@ -881,6 +883,53 @@ repair failure, `2` usage error.
 ```powershell
 node dist/cli.js sessions repair session --sessions-dir sessions
 node dist/cli.js sessions repair session --dry-run --json --sessions-dir sessions
+```
+
+#### `sessions lock [--sessions-dir <dir>] [--json]`
+
+Report the sessions-store writer lock status without modifying anything. The
+command inspects `<sessions-dir>/.writer.json` and reports one of five states:
+`absent`, `live`, `stale`, `unknown`, or `malformed`. It always exits 0.
+
+Liveness uses `process.kill(pid, 0)`: `EPERM` means live, `ESRCH` means stale,
+and any other error or throw means unknown. No other signal is sent. Liveness
+is reported honestly even when the pid is unknown or the lock shape is
+malformed.
+
+Human output is one bounded status line. `--json` prints a stable object:
+
+```json
+{"state":"stale","path":".../.writer.json","owner":"serve","pid":1234,"created":"2026-01-01T00:00:00.000Z","detail":"..."}
+```
+
+`owner`, `pid`, and `created` are `null` when they cannot be read.
+
+```powershell
+node dist/cli.js sessions lock --sessions-dir sessions
+node dist/cli.js sessions lock --sessions-dir sessions --json
+```
+
+#### `sessions unlock [--sessions-dir <dir>] [--force] [--json]`
+
+Safely remove a stale sessions-store writer lock. The command inspects the lock
+file, takes an identity snapshot (dev/ino/size/mtime), re-lstats the same path
+immediately before unlink, and removes the file only when it is still the exact
+file that was inspected. It never deletes anything except `.writer.json`.
+
+A lock is removed automatically only when it is provably stale: the recorded
+pid is dead on this host (`ESRCH`). A live lock is refused with a clear error
+(exit 1), even with `--force`. A malformed/unknown-shape lock, or a lock whose
+liveness is unknown, requires `--force`; without it the command refuses (exit
+1) and leaves the file in place. If there is no lock, the command reports an
+honest no-lock outcome and exits 0.
+
+Human output prints what was removed (`owner`, `pid`, `created`) or a refusal/no-lock
+line. `--json` prints a stable object with `ok`, `action`, `status`, `detail`,
+and `removed` (`path`, `owner`, `pid`, `created`, or `null`).
+
+```powershell
+node dist/cli.js sessions unlock --sessions-dir sessions
+node dist/cli.js sessions unlock --sessions-dir sessions --force --json
 ```
 
 #### `sessions undo <name> [--run <id>] [--apply | --discard] [--json]`

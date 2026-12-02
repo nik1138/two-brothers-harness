@@ -284,6 +284,36 @@ function writeDurable(target: string, data: string | Buffer): void {
 }
 
 /**
+ * Delete `file` only when it still is the exact file described by `expected`.
+ * The pre-unlink `lstat` narrows the reclaim race to the lstat/unlink window;
+ * a replaced lock (new inode, size or mtime) survives. Exported for
+ * session-lock diagnostics/unlock so the identity-checked removal logic is not
+ * duplicated.
+ */
+export function unlinkLockFileIfUnchanged(file: string, expected: fs.Stats): boolean {
+  let current: fs.Stats;
+  try {
+    current = fs.lstatSync(file);
+  } catch (exc) {
+    return (exc as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  if (
+    current.dev !== expected.dev ||
+    current.ino !== expected.ino ||
+    current.size !== expected.size ||
+    current.mtimeMs !== expected.mtimeMs
+  ) {
+    return false;
+  }
+  try {
+    fs.unlinkSync(file);
+    return true;
+  } catch (exc) {
+    return (exc as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/**
  * The session layout of one sessions root. Readers accept both layouts in
  * every mode; `mode()` only decides where *new* sessions are materialized.
  */
@@ -574,26 +604,7 @@ export class SessionLayout {
    * race with {@link SessionLayoutOptions.lockReclaimHook}.
    */
   private unlinkIfUnchanged(file: string, expected: fs.Stats): boolean {
-    let current: fs.Stats;
-    try {
-      current = fs.lstatSync(file);
-    } catch (exc) {
-      return (exc as NodeJS.ErrnoException).code === "ENOENT";
-    }
-    if (
-      current.dev !== expected.dev ||
-      current.ino !== expected.ino ||
-      current.size !== expected.size ||
-      current.mtimeMs !== expected.mtimeMs
-    ) {
-      return false;
-    }
-    try {
-      fs.unlinkSync(file);
-      return true;
-    } catch (exc) {
-      return (exc as NodeJS.ErrnoException).code === "ENOENT";
-    }
+    return unlinkLockFileIfUnchanged(file, expected);
   }
 
   /**
