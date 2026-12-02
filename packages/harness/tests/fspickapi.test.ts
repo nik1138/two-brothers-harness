@@ -119,6 +119,14 @@ test("POST /api/fs/pick-directory/cancel: 200 aborts the active pick and release
   const aborted = new Promise<PickDirectoryOutcome>((resolve) => {
     resolveAborted = resolve;
   });
+  // Hold the aborted pick's unwind open: the test needs to observe the server
+  // slot in the window where the dialog is cancelled but the pick request has
+  // not settled yet.
+  let releaseUnwind!: () => void;
+  const unwind = new Promise<void>((resolve) => {
+    releaseUnwind = resolve;
+  });
+  let pickSettled = false;
   let firstSignal: AbortSignal | undefined;
   let calls = 0;
   const server = await startServer(async (options) => {
@@ -130,11 +138,19 @@ test("POST /api/fs/pick-directory/cancel: 200 aborts the active pick and release
       return aborted;
     }
     if (options.signal.aborted) {
+      pickSettled = true;
       resolveAborted({ cancelled: true });
     } else {
-      options.signal.addEventListener("abort", () => resolveAborted({ cancelled: true }), {
-        once: true,
-      });
+      options.signal.addEventListener(
+        "abort",
+        () => {
+          void unwind.then(() => {
+            pickSettled = true;
+            resolveAborted({ cancelled: true });
+          });
+        },
+        { once: true },
+      );
     }
     return aborted;
   });
@@ -166,12 +182,25 @@ test("POST /api/fs/pick-directory/cancel: 200 aborts the active pick and release
     assert.equal(cancel.status, 200);
     assert.deepEqual(cancel.body, { cancelled: true });
     assert.equal(firstSignal?.aborted, true, "cancel aborts the in-flight pick");
+    assert.equal(pickSettled, false, "the aborted pick must still be unwinding");
 
+    // The cancel released the slot immediately: a second cancel during the
+    // ~3 s settle window is already 409, not another 200.
+    const duringUnwind = await api<{ detail: string }>(
+      server.base,
+      "/api/fs/pick-directory/cancel",
+      "POST",
+    );
+    assert.equal(duringUnwind.status, 409);
+    assert.equal(duringUnwind.body.detail, "no system folder dialog is open");
+    assert.equal(pickSettled, false, "the asserted 409 happened before the pick settled");
+
+    releaseUnwind();
     const picked = await pending;
     assert.equal(picked.status, 200);
     assert.deepEqual(picked.body, { cancelled: true });
 
-    // The single-flight guard is released and the dialog is gone.
+    // The dialog is gone after the unwind too.
     const again = await api<{ detail: string }>(
       server.base,
       "/api/fs/pick-directory/cancel",
@@ -189,6 +218,7 @@ test("POST /api/fs/pick-directory/cancel: 200 aborts the active pick and release
     assert.equal(next.status, 200);
     assert.deepEqual(next.body, { path: "C:\\after-cancel" });
   } finally {
+    releaseUnwind();
     resolveAborted({ cancelled: true });
     await server.close();
   }

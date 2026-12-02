@@ -1437,8 +1437,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   const acceptanceOverride = normalizeServerAcceptanceOptions(options.acceptance);
   const pickDirectoryImpl = options.pickDirectory ?? pickDirectoryDefault;
   // One native folder dialog at a time. The controller lets the cancel route
-  // abort the in-flight spawn; `startedAt` dates the open dialog.
-  let activePick: { controller: AbortController; startedAt: number } | null = null;
+  // abort the in-flight spawn; the slot is released the moment it is aborted.
+  let activePick: AbortController | null = null;
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : path.join(process.cwd(), "sessions");
@@ -5041,7 +5041,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         throw new HttpError(409, "a system folder dialog is already open");
       }
       const controller = new AbortController();
-      activePick = { controller, startedAt: Date.now() };
+      activePick = controller;
       try {
         const outcome = await pickDirectoryImpl({
           ...(initialPath === undefined ? {} : { initialPath }),
@@ -5055,9 +5055,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         return { path: outcome.path };
       } finally {
         // Only clear the state we installed: a later dialog owns its own slot.
-        if (activePick !== null && activePick.controller === controller) {
-          activePick = null;
-        }
+        if (activePick === controller) activePick = null;
       }
     }),
   );
@@ -5067,11 +5065,15 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       if (!pickLoopback(ctx.req.socket.remoteAddress ?? "")) {
         throw new HttpError(403, "the system folder dialog is only available to local requests");
       }
-      const pick = activePick;
-      if (pick === null) {
+      const controller = activePick;
+      if (controller === null) {
         throw new HttpError(409, "no system folder dialog is open");
       }
-      pick.controller.abort();
+      // Release the slot now, not when the pick route unwinds: a cancelled
+      // dialog is already closing, and the bounded settle fallback may keep
+      // the pick request open for a few seconds. A second cancel is a 409.
+      controller.abort();
+      if (activePick === controller) activePick = null;
       return { cancelled: true as const };
     }),
   );
