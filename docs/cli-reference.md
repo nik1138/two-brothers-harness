@@ -1925,6 +1925,13 @@ error or missing selection is present, else `0`. `--all` imports every
 discovered code plugin (executes plugin code) instead of only the selected
 ones, so it can diagnose unselected plugins too.
 
+| Flag | Values | Default | Description |
+|---|---|---|---|
+| `--plugins-dir` | dir | `<cwd>/plugins` | plugin directory to inspect (env `TWO_BROTHERS_PLUGINS_DIR`) |
+| `--sessions-dir` | dir | `sessions` | sessions directory whose `settings.json` provides the strict opt-in plugin selection |
+| `--json` | off | off | print the plugin report as one JSON object instead of human text |
+| `--all` | off | off | `plugins check` only: import every discovered code plugin (executes plugin code) |
+
 ```powershell
 node dist/cli.js plugins list
 node dist/cli.js plugins list --plugins-dir ./plugins --sessions-dir ./sessions --json
@@ -1955,13 +1962,6 @@ at import are reported as errors.
 `ok` is `false` when any error or missing selection is present. Paths are
 absolute. `commands` and `skills` on bundles are booleans derived from
 `commandsDir`/`skillsDir`.
-
-| Option | Values | Default | Description |
-|---|---|---|---|
-| `--plugins-dir` | dir | `<cwd>/plugins` | plugin directory to inspect (env `TWO_BROTHERS_PLUGINS_DIR`) |
-| `--sessions-dir` | dir | `sessions` | sessions directory whose `settings.json` provides the strict opt-in plugin selection |
-| `--json` | off | off | print the plugin report as one JSON object instead of human text |
-| `--all` | off | off | `plugins check` only: import every discovered code plugin (executes plugin code) |
 
 ### `onboard`
 
