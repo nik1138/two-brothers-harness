@@ -152,6 +152,8 @@ const keySet = reactive({ senior: false, junior: false, subagent: false })
 // both brothers; a legacy per-role response is merged fail-soft.
 const pluginErrors = ref<PluginLoadError[]>([])
 const plugins = ref<string[]>([])
+/** Last loaded/saved code-plugin selection (enable edits are staged until Save). */
+const savedPlugins = ref<string[]>([])
 /**
  * Full `GET /api/plugins` descriptors (additive fields tolerated as absent on
  * an older backend); feeds the per-plugin options editors and tool-scope
@@ -615,6 +617,7 @@ onMounted(async () => {
     pluginDirectory.value = typeof discovered.directory === 'string' ? discovered.directory : ''
     pluginDiagnostics.value = Array.isArray(discovered.diagnostics) ? discovered.diagnostics : []
     plugins.value = withoutBundles(normalizePluginSelection(view.plugins), discovered.plugins)
+    savedPlugins.value = plugins.value.slice()
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
     applyCompaction(view)
@@ -724,6 +727,7 @@ async function save() {
     fill('junior', view.junior)
     if (view.subagent) fill('subagent', view.subagent)
     plugins.value = withoutBundles(normalizePluginSelection(view.plugins), pluginDescriptors.value)
+    savedPlugins.value = plugins.value.slice()
     absorbPluginOptionEntries(view.plugins)
     approvalPolicy.value = approvalPolicyOf(view)
     applyCompaction(view)
@@ -1020,6 +1024,7 @@ async function save() {
             >
               <PluginsSection
                 :plugins="plugins"
+                :saved-plugins="savedPlugins"
                 :errors="pluginErrors"
                 :descriptors="pluginDescriptors"
                 :directory="pluginDirectory"

@@ -223,8 +223,9 @@ not write settings or change the enabled selection.
 
 - **Discover and enable.** Every discovered code plugin appears as a card
   with an enable checkbox (staged until **Save**), description, per-scope
-  tool lines, hooks/MCP lines and version. Only an enabled plugin shows its
-  options editor; a disabled card asks you to enable and Save it first.
+  tool lines, hooks/MCP lines and version. Only an enabled-and-saved plugin
+  shows its options editor; a disabled card asks you to enable and Save it
+  first, and a checked-but-unsaved enable asks for Save first.
   Options apply immediately when you use **Apply options** and are
   validated against the plugin's `configSchema`. A missing-selection
   warning appears when settings name a plugin that is not in the directory.
@@ -427,8 +428,8 @@ Settings entries may carry per-plugin settings:
   action with a status line, and discovery cards for every code plugin.
   Each code-plugin card has an enable checkbox (staged until **Save**),
   description, per-scope tool lines, hooks/MCP lines and version. Only an
-  enabled plugin shows its per-plugin options editor; **Apply options**
-  changes take effect immediately and are validated against
+  enabled-and-saved plugin shows its per-plugin options editor; **Apply
+  options** changes take effect immediately and are validated against
   `configSchema`. The panel also shows missing-selection warnings,
   always-on bundle cards with version and surfaces, plugin notes
   (diagnostics), and load-error details.

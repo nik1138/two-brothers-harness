@@ -9,6 +9,8 @@ import { bundleDescriptors, codeDescriptors, missingSelection } from '../../plug
 
 const props = defineProps<{
   plugins: string[]
+  /** Selection as last loaded/saved; `plugins` may carry unsaved enable edits. */
+  savedPlugins: string[]
   errors: PluginLoadError[]
   /** Full `GET /api/plugins` descriptors (additive fields tolerated as absent). */
   descriptors: PluginDescriptor[]
@@ -35,9 +37,14 @@ const directoryLabel = computed(() => {
 })
 
 const selectedCode = computed(() => new Set(props.plugins))
+const savedCode = computed(() => new Set(props.savedPlugins))
 
 function isEnabled(name: string): boolean {
   return selectedCode.value.has(name)
+}
+
+function isSavedEnabled(name: string): boolean {
+  return savedCode.value.has(name)
 }
 
 function onToggle(name: string, checked: boolean) {
@@ -295,8 +302,12 @@ async function applyOptions(descriptor: PluginDescriptor) {
           <p v-if="fieldsFor(descriptor).length === 0" class="plugin-no-options">
             This plugin declares no configurable options.
           </p>
-          <p v-else-if="!isEnabled(descriptor.name)" class="plugin-no-options">
-            Enable and Save this plugin to configure its options.
+          <p v-else-if="!isSavedEnabled(descriptor.name)" class="plugin-no-options">
+            {{
+              isEnabled(descriptor.name)
+                ? 'Save your enable change to configure options.'
+                : 'Enable and Save this plugin to configure its options.'
+            }}
           </p>
 
           <div v-else class="plugin-options-form">

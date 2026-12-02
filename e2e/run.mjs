@@ -9485,6 +9485,18 @@ async function scenarioPlugins(runner) {
 
     // e. Enable demo + Save.
     await enableInput.check()
+    // A checked-but-unsaved enable is still not server-enabled: the editor
+    // stays closed and the card asks for the Save that actually opts in.
+    assert.equal(
+      await demoCard.locator('#plugin-opt-demo-greeting').count(),
+      0,
+      'staged enable keeps the options editor closed until Save',
+    )
+    assert.match(
+      await demoCard.innerText(),
+      /Save your enable change to configure options/,
+      'staged enable asks for Save before configuring options',
+    )
     const saveButton = dialog.locator('.settings-footer-actions button[type="submit"]').first()
     await saveButton.click()
     await waitFor(
