@@ -138,6 +138,10 @@
 //                  approval, and returns to the plain title when it completes;
 //                  the unread `(N) Two Brothers` count appears only with no
 //                  session selected (opening the unread session consumes it)
+//   session-pin    mock provider: pin a session via the row ⋯ menu keyboard
+//                  path; assert pinned-first ordering within its workspace
+//                  group, the always-visible pin indicator, reload persistence
+//                  of server `pinned`, and unpin restoring order/marker
 //   settings-advanced mock provider: Settings → Advanced shows the
 //                  Auto-compaction card with its four labelled budgets; a
 //                  negative value is refused by the input's native floor
@@ -146,6 +150,10 @@
 //                  valid save persists the `compaction` section through the
 //                  real /api/settings route (and sessions/settings.json) and
 //                  survives a reload
+//   settings-telemetry mock provider: Settings → Advanced shows the Telemetry
+//                  card; uptime/since and the fixed counter/gauge labels render
+//                  (all-zero valid), Refresh refetches /api/metrics, and there
+//                  is no console error
 //   settings-subagent mock provider: Settings → Subagent surfaces the persisted
 //                  helper-route default with honest "no helper model" copy and
 //                  the provider-less warning (offline, no model run)
@@ -7979,6 +7987,120 @@ async function scenarioSessionDeleteRecreate(runner) {
   }
 }
 
+// -- scenario: pin a session from the row menu ---------------------------------
+// Creates two sessions in the same workspace group, pins the first via the row
+// ⋯ menu keyboard path, asserts pinned-first ordering, the always-visible pin
+// indicator, and persistence across a page reload (server-persisted `pinned`),
+// then unpins and asserts order/marker return.
+
+async function scenarioSessionPin(runner) {
+  const be = await startBackend({ kind: 'mock' })
+  const wsDir = tmpDir('tb-e2e-ws-pin')
+  const wsName = path.basename(wsDir)
+  const SESSION_A = 'E2E pin A'
+  const SESSION_B = 'E2E pin B'
+  const { context, page, consoleGuard } = await newScenarioPage()
+  const groupRows = () => page.locator('.session-row .session-title')
+  const rowByTitle = (title) =>
+    page.locator('.session-row', { has: page.locator(`.session-title:text-is("${title}")`) })
+  const openRowMenu = async (title) => {
+    const row = rowByTitle(title).first()
+    await row.hover()
+    const trigger = row.locator('.row-menu-trigger')
+    await trigger.focus()
+    await page.keyboard.press('ArrowDown')
+    const menu = page.locator('.row-menu')
+    await menu.waitFor({ state: 'visible' })
+    return menu
+  }
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await ensureWorkspace(page, wsDir, wsName)
+    await selectWorkspaceFilter(page, wsName)
+    await createSession(page, SESSION_A)
+    await createSession(page, SESSION_B)
+
+    await waitFor(async () => (await groupRows().count()) === 2, {
+      desc: 'two sessions in the workspace group',
+    })
+    const initialOrder = (await groupRows().allTextContents()).slice(0, 2)
+    assert.equal(initialOrder.includes(SESSION_A) && initialOrder.includes(SESSION_B), true,
+      `both sessions visible before pinning, got ${JSON.stringify(initialOrder)}`)
+    const other = initialOrder[0] === SESSION_A ? SESSION_B : SESSION_A
+
+    // Pin the first-created session through the row ⋯ menu keyboard path.
+    let menu = await openRowMenu(SESSION_A)
+    await menu.locator('button[data-menu-action="pin"]').click()
+    await menu.waitFor({ state: 'hidden' })
+
+    const rowA = rowByTitle(SESSION_A).first()
+    await waitFor(
+      async () => (await rowA.locator('.pin-indicator').count()) > 0,
+      { desc: 'pin indicator on the pinned session' },
+    )
+    assert.deepEqual(
+      (await groupRows().allTextContents()).slice(0, 2),
+      [SESSION_A, other],
+      'pinned session sorts first within its workspace group',
+    )
+    assert.equal(
+      await rowA.locator('.pin-indicator').isVisible(),
+      true,
+      'pin indicator is always visible',
+    )
+    assert.equal(
+      await rowByTitle(SESSION_B).locator('.pin-indicator').count(),
+      0,
+      'unpinned session has no pin indicator',
+    )
+
+    // Reload: server-persisted `pinned` keeps ordering and indicator.
+    await page.reload()
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    await waitFor(async () => (await groupRows().count()) === 2, {
+      desc: 'two sessions visible after reload',
+    })
+    const reloadedA = rowByTitle(SESSION_A).first()
+    assert.equal(
+      await reloadedA.locator('.pin-indicator').isVisible(),
+      true,
+      'pin indicator survives reload',
+    )
+    assert.deepEqual(
+      (await groupRows().allTextContents()).slice(0, 2),
+      [SESSION_A, SESSION_B],
+      'pinned-first ordering survives reload',
+    )
+    const reloaded = await (await fetch(`${be.base}/api/sessions`)).json()
+    const metaA = reloaded.find((s) => s.title === SESSION_A)
+    assert.equal(metaA?.pinned, true, 'server persists pinned=true for the session')
+
+    // Unpin and confirm order/marker return.
+    menu = await openRowMenu(SESSION_A)
+    await menu.locator('button[data-menu-action="pin"]').click()
+    await menu.waitFor({ state: 'hidden' })
+    await waitFor(
+      async () => (await rowByTitle(SESSION_A).locator('.pin-indicator').count()) === 0,
+      { desc: 'pin indicator removed after unpin' },
+    )
+    assert.deepEqual(
+      (await groupRows().allTextContents()).slice(0, 2),
+      initialOrder,
+      'order returns after unpin',
+    )
+
+    consoleGuard.assertClean()
+    runner.pass('session-pin')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: session-aware tab title (wave 25) ----------------------------------
 //
 // `web/src/tabTitle.ts` formats `document.title` from the selected session's
@@ -8323,6 +8445,108 @@ async function scenarioSettingsAdvanced(runner) {
 
     consoleGuard.assertClean()
     runner.pass('settings-advanced')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(be.dir)
+  }
+}
+
+// -- scenario: Settings -> Advanced -> Telemetry (real backend) ----------------
+// Opens the Telemetry card against the real backend, asserts it loads without
+// polling (uptime/since and the fixed counter/gauge labels, all-zero valid),
+// the Refresh button refetches, and there is no console error.
+
+async function scenarioSettingsTelemetry(runner) {
+  const be = await startBackend({ kind: 'mock' })
+  const { context, page, consoleGuard } = await newScenarioPage()
+  const metricsRequests = []
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/metrics') {
+      metricsRequests.push(request.url())
+    }
+  })
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await page.locator('.sidebar-footer .footer-action').click()
+    const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
+    await dialog.waitFor({ state: 'visible' })
+    await dialog.getByRole('button', { name: 'Advanced', exact: true }).click()
+    const pane = dialog.locator('[role="region"][aria-label="Advanced"]')
+    await pane.waitFor({ state: 'visible' })
+    await pane.locator('#advanced-telemetry-heading').waitFor({ state: 'visible' })
+
+    // The card loads on mount; wait for the rendered metrics (not the loading note).
+    await waitFor(
+      async () => (await pane.locator('.telemetry-meta').count()) > 0,
+      { desc: 'telemetry metrics to load' },
+    )
+    assert.equal(
+      (await pane.locator('#advanced-telemetry-heading').innerText()).trim(),
+      'Telemetry',
+    )
+
+    const metaLabels = await pane.locator('.telemetry-meta-row dt').allTextContents()
+    assert.deepEqual(metaLabels.map((t) => t.trim()), ['Uptime', 'Since'])
+
+    const groupTitles = await pane.locator('.telemetry-group-title').allTextContents()
+    assert.deepEqual(groupTitles.map((t) => t.trim()), ['Counters', 'Gauges'])
+
+    const counterLabels = await pane
+      .locator('.telemetry-group')
+      .filter({ has: page.locator('.telemetry-group-title:text-is("Counters")') })
+      .locator('.telemetry-row dt')
+      .allTextContents()
+    assert.deepEqual(counterLabels.map((t) => t.trim()), [
+      'Runs submitted',
+      'Runs completed',
+      'Runs failed',
+      'Runs cancelled',
+      'Tool calls',
+      'Tool errors',
+      'Approvals requested',
+      'Approvals allowed',
+      'Approvals denied',
+      'Input tokens',
+      'Output tokens',
+    ])
+
+    const gaugeLabels = await pane
+      .locator('.telemetry-group')
+      .filter({ has: page.locator('.telemetry-group-title:text-is("Gauges")') })
+      .locator('.telemetry-row dt')
+      .allTextContents()
+    assert.deepEqual(gaugeLabels.map((t) => t.trim()), [
+      'Active runs',
+      'Queued runs',
+      'Runs awaiting approval',
+      'SSE clients',
+    ])
+
+    // All-zero values are valid; just assert numeric cells rendered.
+    const values = await pane.locator('.telemetry-row dd').allTextContents()
+    assert.equal(values.length, 15, '15 metric values rendered')
+    for (const value of values) {
+      assert.match(value.trim(), /^\d+$/, `metric value is numeric: ${value}`)
+    }
+
+    const requestsBeforeRefresh = metricsRequests.length
+    assert.ok(requestsBeforeRefresh >= 1, 'initial telemetry load fetched /api/metrics')
+
+    await pane.getByRole('button', { name: 'Refresh' }).click()
+    await waitFor(
+      async () => metricsRequests.length > requestsBeforeRefresh,
+      { desc: 'Refresh to refetch /api/metrics' },
+    )
+    await waitFor(
+      async () => (await pane.locator('.telemetry-meta').count()) > 0,
+      { desc: 'telemetry metrics still rendered after refresh' },
+    )
+
+    consoleGuard.assertClean()
+    runner.pass('settings-telemetry')
   } finally {
     await context.close().catch(() => {})
     await killBackend(be)
@@ -10144,10 +10368,24 @@ async function main() {
         ),
       },
       {
+        label: 'session-pin',
+        run: () => (
+          (currentRunner = makeRunner('session-pin')),
+          scenarioSessionPin(currentRunner)
+        ),
+      },
+      {
         label: 'settings-advanced',
         run: () => (
           (currentRunner = makeRunner('settings-advanced')),
           scenarioSettingsAdvanced(currentRunner)
+        ),
+      },
+      {
+        label: 'settings-telemetry',
+        run: () => (
+          (currentRunner = makeRunner('settings-telemetry')),
+          scenarioSettingsTelemetry(currentRunner)
         ),
       },
       {
