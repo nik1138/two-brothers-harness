@@ -315,6 +315,8 @@ export {
   type PublicRuntimeSubagentSettings,
   type RuntimeSubagentSnapshot,
   type RuntimeSettingsSnapshot,
+  type ForceQueuedRejection,
+  type ForceQueuedResult,
   type SteerRejection,
   type SteerResult,
 } from "./runtime.ts";

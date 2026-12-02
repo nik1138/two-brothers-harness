@@ -964,7 +964,15 @@ export class RunRecord {
   /** Set by the submitter (the server's analogue); stop() denyAll()s it. */
   approvals: RunApprovalBroker | ApprovalBroker | null = null;
   /** Bounded pending operator steering texts, oldest first (in-memory only). */
-  private readonly _steering: string[] = [];
+  private readonly _steering: Array<{ text: string; onApplied?: () => void }> = [];
+  /**
+   * Steering entries already returned by `drainSteering()` and waiting for the
+   * harness to report that they were actually appended. `noteSteeringApplied`
+   * resolves the matching callback; terminal cleanup drops them without
+   * invoking (the harness accounts cap drops via its own steering_dropped
+   * event, and an undrained queue is counted in `_steeringUnused`).
+   */
+  private readonly _drainedSteering: Array<{ text: string; onApplied?: () => void }> = [];
   /**
    * Bounded steering texts discarded because the record reached a terminal
    * state (or was drained while terminal) before the harness could apply them.
@@ -1054,8 +1062,12 @@ export class RunRecord {
     // accounted, not silent: the leftover count is folded into the record's
     // `steering_dropped` view, so a text accepted while the final call was in
     // flight is reported exactly like a text dropped at the per-run cap.
+    // Drained callbacks are also dropped without invoking: the harness either
+    // already applied them, dropped them at the per-run cap (accounted by its
+    // own steering_dropped event), or the run ended before it could report.
     this._steeringUnused += this._steering.length;
     this._steering.length = 0;
+    this._drainedSteering.length = 0;
     this._resolveDone(true);
   }
 
@@ -1075,38 +1087,67 @@ export class RunRecord {
    * Queue one operator steering text: trimmed, non-empty, at most
    * {@link STEER_TEXT_MAX_CHARS}, accepted only while the run is active (not
    * aborted, not terminal) and while the queue is below {@link STEER_QUEUE_MAX}.
-   * Returns true when accepted. The harness drains it in submission order at
-   * the next node boundary / tool-loop iteration (`drainSteering`); this method
-   * never touches the context or the events — the envelope appears only when
-   * the harness actually appends it. A stopped/finished run refuses here, so a
-   * text can never be accepted into a queue nothing will drain.
+   * Returns true when accepted. The optional `onApplied` callback fires once
+   * (fail-soft) when the harness reports that this exact text was actually
+   * appended to the run context via `noteSteeringApplied`; it is never invoked
+   * on terminal drops, cap drops, or a run that ends before applying the text.
+   * The harness drains in submission order at the next node boundary / tool-loop
+   * iteration (`drainSteering`); this method never touches the context or the
+   * events — the envelope appears only when the harness actually appends it. A
+   * stopped/finished run refuses here, so a text can never be accepted into a
+   * queue nothing will drain.
    */
-  steer(text: unknown): boolean {
+  steer(text: unknown, onApplied?: () => void): boolean {
     if (this._doneFlag || this.signal.aborted) return false;
     if (typeof text !== "string") return false;
     const trimmed = text.trim();
     if (trimmed === "" || trimmed.length > STEER_TEXT_MAX_CHARS) return false;
     if (this._steering.length >= STEER_QUEUE_MAX) return false;
-    this._steering.push(trimmed);
+    this._steering.push(onApplied ? { text: trimmed, onApplied } : { text: trimmed });
     return true;
   }
 
   /**
    * Drain the pending steering texts in submission order (the
    * `HarnessOptions.steering` callback). Returns-and-clears, matching the
-   * harness's drain-once contract. A terminal/cancelled run drains to an empty
-   * list and drops whatever was still queued: nothing may be appended after
-   * the cycle ended.
+   * harness's drain-once contract. Drained entries move to an internal applied
+   * wait-list so `noteSteeringApplied` can resolve their callbacks. A
+   * terminal/cancelled run drains to an empty list and drops whatever was still
+   * queued or waiting for applied confirmation: nothing may be appended after
+   * the cycle ended, and callbacks are never invoked on such drops.
    */
   drainSteering(): string[] {
     if (this._doneFlag || this.signal.aborted) {
       // Nothing may be appended after the cycle ended: the leftovers are
       // dropped unused and counted on the public view (never silently).
+      // Drained callbacks are also dropped without invoking.
       this._steeringUnused += this._steering.length;
       this._steering.length = 0;
+      this._drainedSteering.length = 0;
       return [];
     }
-    return this._steering.splice(0, this._steering.length);
+    const drained = this._steering.splice(0, this._steering.length);
+    this._drainedSteering.push(...drained);
+    return drained.map((entry) => entry.text);
+  }
+
+  /**
+   * Mark one drained steering text as actually appended by the harness. Finds
+   * the first matching drained entry, invokes its `onApplied` callback
+   * (swallowing a throwing callback), and removes it. Idempotent/no-op for
+   * unknown or already-finished records.
+   */
+  noteSteeringApplied(text: string): void {
+    if (this._doneFlag) return;
+    const index = this._drainedSteering.findIndex((entry) => entry.text === text);
+    if (index < 0) return;
+    const [entry] = this._drainedSteering.splice(index, 1);
+    if (!entry?.onApplied) return;
+    try {
+      entry.onApplied();
+    } catch {
+      // An applied callback must never break the harness/run accounting.
+    }
   }
 
   public(): Record<string, unknown> {
@@ -1228,6 +1269,36 @@ export interface SteerResult {
 }
 
 /**
+ * Why a queued-run force was rejected:
+ * - `unknown_run` — no such in-memory run;
+ * - `not_queued` — the target exists but is not currently queued;
+ * - `no_active_run` — the target session has no running/waiting run to receive it;
+ * - `queue_full` — the active run's steering queue is at capacity;
+ * - `invalid_text` — the queued task is empty or over {@link STEER_TEXT_MAX_CHARS};
+ * - `already_forced` — the queued task was already steered into a still-active run.
+ */
+export type ForceQueuedRejection =
+  | "unknown_run"
+  | "not_queued"
+  | "no_active_run"
+  | "queue_full"
+  | "invalid_text"
+  | "already_forced";
+
+/** Outcome of `RunManager.forceQueued`: steer a queued task into the active run. */
+export interface ForceQueuedResult {
+  accepted: boolean;
+  /** The queued run record, or null for `unknown_run`. */
+  record: RunRecord | null;
+  /** The active running/waiting run that received (or would receive) the text. */
+  into: RunRecord | null;
+  /** Pending steering texts on the active run after this call. */
+  pending: number;
+  /** Set exactly when `accepted` is false. */
+  reason?: ForceQueuedRejection;
+}
+
+/**
  * Worker-pool background runner; run state is in-memory for the process
  * lifetime (Python parity).
  *
@@ -1270,6 +1341,8 @@ export class RunManager {
   private _workerLoops = 0;
   private readonly _persist: PersistHook | null;
   private readonly _metrics: MetricsRegistry | null;
+  /** queued run id -> active run id for force-queued requests awaiting apply. */
+  private readonly _forcedInto = new Map<string, string>();
 
   constructor(options: { persist?: PersistHook; workers?: number; metrics?: MetricsRegistry } = {}) {
     const fromEnv = Number.parseInt(process.env.TWO_BROTHERS_WORKERS ?? "", 10);
@@ -1444,6 +1517,95 @@ export class RunManager {
       };
     }
     return { accepted: true, record, pending: record.pendingSteering };
+  }
+
+  /**
+   * Force a queued run's task into the active (running/waiting) run of the same
+   * session as operator steering. The queued run is cancelled only when the
+   * harness actually applies the steered text (`noteSteeringApplied` fires the
+   * callback); if the active run ends before applying it, the queued run stays
+   * queued and runs normally. Duplicate forces while the same text is still
+   * pending against a still-active run are rejected as `already_forced`; if that
+   * active run ended before applying, the stale mapping is cleared and a new
+   * active run may receive the text.
+   */
+  forceQueued(runId: string): ForceQueuedResult {
+    const record = this._records.get(runId);
+    if (record === undefined) {
+      return { accepted: false, record: null, into: null, pending: 0, reason: "unknown_run" };
+    }
+    if (record.status !== "queued") {
+      return { accepted: false, record, into: null, pending: 0, reason: "not_queued" };
+    }
+
+    const mappedIntoId = this._forcedInto.get(runId);
+    if (mappedIntoId !== undefined) {
+      const mappedInto = this._records.get(mappedIntoId);
+      if (
+        mappedInto !== undefined &&
+        STEERABLE_STATES.has(mappedInto.status) &&
+        !mappedInto.isDone &&
+        !mappedInto.signal.aborted
+      ) {
+        return {
+          accepted: false,
+          record,
+          into: mappedInto,
+          pending: mappedInto.pendingSteering,
+          reason: "already_forced",
+        };
+      }
+      this._forcedInto.delete(runId);
+    }
+
+    const into = this._findActiveRunForSession(record.session);
+    if (into === null) {
+      return { accepted: false, record, into: null, pending: 0, reason: "no_active_run" };
+    }
+
+    const trimmed = record.task.trim();
+    if (trimmed === "" || trimmed.length > STEER_TEXT_MAX_CHARS) {
+      return {
+        accepted: false,
+        record,
+        into,
+        pending: into.pendingSteering,
+        reason: "invalid_text",
+      };
+    }
+
+    const ok = into.steer(trimmed, () => {
+      this._forcedInto.delete(runId);
+      const target = this._records.get(runId);
+      if (target?.status === "queued") this.stop(runId);
+    });
+    if (!ok) {
+      return {
+        accepted: false,
+        record,
+        into,
+        pending: into.pendingSteering,
+        reason: into.pendingSteering >= STEER_QUEUE_MAX ? "queue_full" : "invalid_text",
+      };
+    }
+    this._forcedInto.set(runId, into.runId);
+    return { accepted: true, record, into, pending: into.pendingSteering };
+  }
+
+  private _findActiveRunForSession(session: string): RunRecord | null {
+    for (const id of this._order) {
+      const record = this._records.get(id);
+      if (
+        record !== undefined &&
+        record.session === session &&
+        STEERABLE_STATES.has(record.status) &&
+        !record.isDone &&
+        !record.signal.aborted
+      ) {
+        return record;
+      }
+    }
+    return null;
   }
 
   /** Test/CLI helper: block until the run reaches a terminal state. */
