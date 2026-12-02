@@ -2365,9 +2365,9 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   enable and immediate options validated by `configSchema`, missing-selection
   warning, always-on bundle cards, plugin notes, load-error details); and
   read-only `two-brothers plugins list|check` CLI diagnostics. Evidence:
-  browser matrix **53 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **365.5 s**,
-  web **910/910**, package **3 383 / 3 369 pass / 0 fail / 14 skipped**
-  (Windows), WSL Ubuntu-24.04 **3 383 / 3 379 pass / 0 fail / 4 Windows-only
+  browser matrix **53 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **363.1 s**,
+  web **910/910**, package **3 384 / 3 370 pass / 0 fail / 14 skipped**
+  (Windows), WSL Ubuntu-24.04 **3 384 / 3 380 pass / 0 fail / 4 Windows-only
   skips**, CLI E2E **20/20**, faults **7/7**, typecheck/build green. No tag,
   publish or version bump.
 - **Explicit reload action.** Plugin file edits are picked up by an explicit

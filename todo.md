@@ -4,44 +4,43 @@ Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 (owner decision 2026-11-14). Landed work is **not** listed here — see
 `HANDOFF.md`, `docs/backlog.md`, `docs/release.md`, and the git log.
 
-Last updated: **2026-12-02** (program 9 merged).
+Last updated: **2026-12-02** (program 10 merged).
 
 ## Current state
 
-- `main` = `origin/main` = **`158d82d`** + this docs/changelog refresh,
-  **pushed**. Program 9 merged restorable session trash (backend/CLI/web),
-  `sessions gc` for derived artifacts, the TUI `/runs` overlay, and browser
-  scenarios for archive, run-history and trash. **346 commits since
-  `v0.0.2`.**
+- `main` = `origin/main` = **`1690cab`** + this docs refresh, **pushed**.
+  Program 10 merged the plugin-UX work: discovery/reload API, the web
+  plugin-management panel, read-only `plugins list|check` CLI, a `plugins`
+  browser scenario and docs. **364 commits since `v0.0.2`.**
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
   **No tag, publish, or version bump this session.** The GitHub Release
   *page* remains the one owner-manual step.
 - **CI**: the push triggered the GitHub workflow for the new `main`; results
   were **not observed** in this session (no `gh` CLI). The last observed green
   runs remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
-- **Program 9 is merged and reviewed.** Session delete now moves to
-  `<sessions-dir>/trash/` (`/api/sessions/trash` list/restore/purge, CLI
-  `sessions trash …`, web Undo + Recently deleted). Restore is byte-identical,
-  never overwrites, validates the manifest's owned files/layout and restores
-  dirs entries only into `_global` or an existing project directory.
-  `sessions gc --older-than-days N` prunes only `undo/`, `spill/`, `runtime/`,
-  `subagents/`. The TUI `/runs` overlay is read-only and approval-safe. Three
-  new browser scenarios cover archive, run history and trash.
-- **Program 8 and earlier are merged**: session archive, run-history API/dialog,
-  `sessions lock`/`unlock`, pin/filter, serve log/rotation, metrics, support,
-  runs CLI/report, and the program 3–6 recovery/security/operator work.
+- **Program 10 is merged and reviewed.** `GET /api/plugins` reports the plugin
+  directory, per-plugin file/version/hooks/MCP servers and bundle surfaces;
+  `POST /api/plugins/reload` re-imports modules and bundles without writing
+  settings. Settings → Plugins is a discovery panel with staged enable,
+  enabled-only options editor, reload, notes/errors and always-on bundles.
+  `plugins list|check` are read-only and strict opt-in; `check --all` is the
+  explicit code-execution diagnostic. New browser scenario `plugins`.
+- **Programs 8–9 and earlier are merged**: session trash/Undo, `sessions gc`,
+  TUI `/runs`, archive, run-history API/dialog, lock, pin/filter, serve
+  log/rotation, metrics, support, runs CLI/report, and the program 3–6
+  recovery/security/operator work.
 - **Every other unmerged worktree/branch was re-audited against `3badd69` and
-  contains no unique work.** Nothing was removed — cleanup is D1.
-- **Merged-tree gates (on `158d82d`)** — package suite **PASS**:
-  **3 368 tests / 3 354 pass / 0 fail / 14 skipped**; web **904/904**; web
-  build PASS; browser **52 PASS / 0 FAIL / 1 opt-in SKIP** in **385.8 s** (412.5 s in the rehearsal).
-  **WSL Ubuntu-24.04** (clean tree at `7f2e1a1`): **3 368 / 3 364 / 0 / 4
-  Windows-only skips**, CLI E2E **20/20**, reference **35/35**, faults
-  **7/7**. The final release rehearsal (no publish) is recorded in
-  `HANDOFF.md`.
+  contains no unique work.** Nothing was removed — cleanup is D1. New program
+  10 lane and review worktrees remain (148 registered in total).
+- **Merged-tree gates (on `1690cab`)** — package suite **PASS**:
+  **3 384 tests / 3 370 pass / 0 fail / 14 skipped**; web **910/910**; web
+  build PASS; browser **53 PASS / 0 FAIL / 1 opt-in SKIP** in **363.1 s**.
+  **WSL Ubuntu-24.04**: **3 384 / 3 380 / 0 / 4 Windows-only skips** and
+  typecheck PASS; CLI E2E **20/20**, faults **7/7**, reference selftest PASS.
+  Root `npm run check` **PASS** (122 dist files); offline smoke **PASS**. No
+  release rehearsal this program (no packaging/version change).
 - Packaging metadata unchanged since `8baae35`: tarball **428 files /
-  1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures stay current;
-  the rehearsal re-packs locally (no publish).
+  1.66 MB packed / 6.77 MB unpacked**. `docs/release.md` figures stay current.
 - **Known loss (2026-11-25):** a housekeeping lane most likely followed an
   NTFS `node_modules` junction and deleted 294 tracked files from the main
   checkout and the gitignored `packages/harness/sessions` store (including
@@ -70,36 +69,40 @@ Last updated: **2026-12-02** (program 9 merged).
 
 ## In flight
 
-Nothing is running and nothing is half-edited. All program-9 lanes are merged
-into `main`; worktree cleanup has **not** started.
+Nothing is running and nothing is half-edited. All program-10 lanes and both
+review lanes are finished; worktree cleanup has **not** started.
 
-## Completed this checkpoint (2026-12-02, night)
+## Completed this checkpoint (2026-12-02, plugin UX)
 
-- [x] **Restorable session trash** — move-on-delete for flat/dirs stores,
-      manifest, restore/purge routes + CLI, web Undo and Recently deleted
-      dialog; two P1 security findings fixed (canonical manifest ownership,
-      existing-project constraint) before merge.
-- [x] **`sessions gc`** — derived-artifact-only retention with dry-run,
-      writer lock, symlink-safe walk and per-category reporting.
-- [x] **TUI `/runs`** — chordless read-only overlay with detail, refresh and
-      honest states; approval/stale-async guards.
-- [x] **Browser coverage** — `session-archive`, `run-history`, `session-trash`
-      added (51 labels / 52 results); the footer-selector collision fix
-      (`158d82d`) restored the 15 affected settings scenarios.
-- [x] **Linux/WSL** — clean-tree full suite, CLI E2E, reference and faults all
-      PASS.
-- [x] **Final gates** — package 3 368/3 354/14, web 904/904, browser 52/0/1 in
-      385.8 s; release rehearsal **PASS 7/7** (933.2 s, no publish) recorded in `HANDOFF.md`.
+- [x] **Plugin discovery/reload API** — directory/file/version/hooks/MCP
+      metadata, bundle surfaces, and `POST /api/plugins/reload` with no
+      settings side effects; concurrent reloads serialized.
+- [x] **Web plugin management panel** — discovery cards, staged enable with
+      state badges, enabled-only options editor, reload with status,
+      diagnostics/errors/missing-selection surfaces, always-on bundles.
+- [x] **Read-only CLI** — `plugins list` (exit 0) and `plugins check` (exit 1
+      on load error or missing selection) with `--all` as the explicit
+      code-execution diagnostic; unselected plugins are never imported by
+      default.
+- [x] **Opt-in hardening** — an options save can no longer enable a plugin
+      implicitly (server 409 + UI gating); staged enable asks for Save before
+      showing the editor.
+- [x] **Browser coverage** — hermetic `plugins` scenario (52 labels / 53
+      results); full matrix 53 PASS / 0 FAIL / 1 skip.
+- [x] **Docs** — plugins managing/CLI/API/troubleshooting, quickstart, testing
+      evidence, CHANGELOG, backlog decisions.
+- [x] **Final gates** — package 3 384/3 370/14, web 910/910, browser 53/0/1 in
+      363.1 s, WSL 3 384/3 380/4, CLI E2E 20/20, faults 7/7, smoke/check PASS.
 
 ## Next engineering work
 
 The safe integration queue is exhausted. The immediate sequence is
 owner-gated: release decisions A1–A2 → D1 worktree cleanup → A3b (only if the
 owner accepts the CLI/TUI contract break) → the design shelf. Optional
-polish, not blockers: TUI archive/delete surface, a CLI E2E trash scenario,
-trash retention defaults/observability, promoting run-history to a TUI/route
-pane, the full per-surface keybinding co-live model, rewind E2E allowlist/
-shape nits. Do not start OAuth.
+polish, not blockers: plugin scaffold/install flow, a TUI plugin surface, a
+CLI E2E scenario for `plugins`, inline surfacing of the options 409 detail,
+promoting run-history to a TUI/route pane, the full per-surface keybinding
+co-live model, rewind E2E allowlist/shape nits. Do not start OAuth.
 
 ## Deferred register (technical reasons; do not start without a payoff)
 
@@ -117,14 +120,10 @@ shape nits. Do not start OAuth.
 
 ## Smaller / deferred
 
-- [x] **CLOSED 2026-12-02 — program 9** (deletion safety, retention, terminal
-      history; see `HANDOFF.md` "Program 9").
-- [x] **CLOSED 2026-12-02 — program 8** (archive, run history, lock tooling).
-- [x] **CLOSED 2026-12-02 — program 7** (serve log, runs, metrics, pin,
-      support, filter).
-- [ ] Stacked-dialog mask-click guard — blocked on naive-ui > 2.45.3.
-- [ ] WAN fault injection / long soaks — deliberately manual.
-- [ ] POSIX hardware validation — detached `run_shell` group reaping / real
-      signal semantics (WSL covers the suite; hardware signal behavior is
-      still manual).
-- [ ] Release A1/A2, D1 cleanup, and the GitHub Release page for `v0.0.2`.
+- [x] **CLOSED 2026-12-02 — program 10** (plugin UX): see above.
+- [ ] Per-surface keybinding conflict model (only the three global chords are
+      rebindable today).
+- [ ] Trash retention defaults/observability; promote run-history to a
+      TUI/route pane; rewind E2E allowlist/shape nits.
+- [ ] Plugin scaffold/install flow and a TUI plugin surface (explicitly not
+      shipped in program 10).

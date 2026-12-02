@@ -3,106 +3,107 @@
 Local working handoff, tracked as the checkpoint record (owner decision
 2026-11-14). The frozen historical snapshot is `docs/history/handoff.md`; this
 file is the current state for the next session. The previous refresh
-(2026-12-02 day) is superseded — its detail stays in git history; release
-mechanics and evidence live in `docs/release.md`.
+(2026-12-02 evening, program 9) is superseded — its detail stays in git
+history; release mechanics and evidence live in `docs/release.md`.
 
-Last updated: **2026-12-02** (program 9, night shift). **Checkpoint:
-`158d82d`** — program 9 is merged into `main` (restorable session trash with
-web undo/dialog, derived-artifact GC, a TUI `/runs` overlay, and three new
-browser scenarios); this docs/changelog refresh is the tracked commit on top
-and `main` is pushed. **No tag, publish or version bump.**
+Last updated: **2026-12-02** (program 10, plugin UX). **Checkpoint:
+`1690cab`** — program 10 is merged into `main` (plugin discovery/reload API,
+web plugin-management panel, read-only `plugins list|check` CLI, browser
+scenario, docs); this docs refresh is the tracked commit on top and `main` is
+pushed. **No tag, publish or version bump.**
 
-Evidence: `.tmp/package-test-program9.log` (full package suite),
-`.tmp/browser-e2e-program9b.log` (final matrix; the first run is
-`.tmp/browser-e2e-program9.log`), the lane reports in git history, and the
-final release rehearsal recorded below. Machine: Windows, Node v24.13.0,
-system Edge headless; WSL Ubuntu-24.04 with Node v24.16.0.
+Evidence: `.tmp/package-test-p10b.log` (full package suite),
+`.tmp/browser-e2e-p10-final2.log` (final matrix; earlier runs are
+`.tmp/browser-e2e-p10.log` and `…-final.log`), `.tmp/smoke-p10.log` (offline
+smoke), `.tmp/wsl-p10b.log` (Linux/WSL), `.tmp/plugins-panel.png` (visual
+check), the lane reports in git history, and the review lane reports.
+Machine: Windows, Node v24.13.0, system Edge headless; WSL Ubuntu-24.04 with
+Node v24.16.0.
 
 ## Current state
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` = **`158d82d`** + this docs/changelog refresh. Program 9 merged six lanes (trash backend, web trash UI, GC, TUI runs, archive/run-history scenarios, trash scenario) plus targeted fixes; `main` is pushed. **346 commits since `v0.0.2`** |
+| Branch / HEAD | `main` = `origin/main` = **`1690cab`** + this docs refresh. Program 10 merged five lanes (API, web panel, CLI, browser scenario, docs) plus lead fixes; `main` is pushed. **364 commits since `v0.0.2`** |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
-| This session | Program 9 ("deletion safety, retention, terminal history"): session delete now moves to a restorable trash (`/api/sessions/trash` routes, `sessions trash list|restore|purge`, web Undo + Recently deleted dialog), `sessions gc` prunes only derived artifacts (`undo/`, `spill/`, `runtime/`, `subagents/`), a chordless TUI `/runs` overlay reads the persisted run history, and the browser matrix gained `session-archive`, `run-history` and `session-trash`. Review fixes: trash manifest ownership + dirs project constraints, web 404/dead-import cleanup, TUI approval/stale-async guards, web build and footer-selector repairs. **Nothing removed, no branch deleted.** |
+| This session | Program 10 ("plugin UX"): `GET /api/plugins` now reports the plugin directory, per-plugin file/version/hooks/MCP servers and bundle surfaces; `POST /api/plugins/reload` re-imports modules/bundles without touching settings; Settings → Plugins is a discovery panel (cards, staged enable, enabled-only options editor, reload, notes, missing-selection warning, always-on bundles); `two-brothers plugins list\|check` provide read-only CLI diagnostics with strict opt-in preserved; a hermetic `plugins` browser scenario. Review fixes: options can no longer enable a plugin implicitly (409 + UI gating), dead CLI scan code removed, docs/testing history preserved. **Nothing removed, no branch deleted.** |
 | CI | The push triggered the GitHub workflow for the new `main`; results were **not observed** in this session (no `gh` CLI). The last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Full package suite **PASS** (`9a1b409`): **3 368 tests / 3 354 pass / 0 fail / 14 skipped**; typecheck/build PASS. Web suite **904/904**, web build PASS. Browser matrix **52 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **385.8 s** standalone and **412.5 s** in the rehearsal over the 51 registry labels. Root `npm run check` **PASS** (122 dist files). **Release rehearsal PASS 7/7** (933.2 s, no publish): clean tree, build + dependency gate, smoke, tarball install, `publint`/`attw` `pack:check`, browser E2E, clean final tree |
-| Linux / WSL | **PASS** on the clean package tree at `7f2e1a1` (package code unchanged since except the web-only/e2e fixes): full suite **3 368 / 3 364 pass / 0 fail / 4 Windows-only skips** in 367.5 s, CLI E2E **20/20**, reference selftest **PASS**, reference **35/35**, faults **7/7** |
-| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; the release rehearsal re-packs locally (no publish) |
+| Merged-tree package gate | Full package suite **PASS**: **3 384 tests / 3 370 pass / 0 fail / 14 skipped**; typecheck/build PASS. Web suite **910/910**, `vue-tsc`/Vite build PASS. Browser matrix **53 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **363.1 s** over the 52 registry labels. Root `npm run check` **PASS** (122 dist files). Offline smoke **PASS** (package + reference selftest + web). Release rehearsal was **not run** this program (no packaging/version change); smoke, tarball-independent CLI E2E, browser and WSL cover the change |
+| Linux / WSL | **PASS** on the merged tree: full suite **3 384 / 3 380 pass / 0 fail / 4 Windows-only skips** in 308.5 s and typecheck PASS. CLI E2E **20/20** and faults **7/7** were run on Windows against the same sources |
+| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; no publish rehearsal this program |
 | Live serve | **Not running** — no listener on `:8600`. `packages/harness/sessions/.writer.json` is still a stale lock (`owner: serve`, `pid 85188`, dead); `doctor` reports `writer-lock: warn`, `support` reports `state: "stale"`, and `sessions lock` shows it explicitly. `sessions unlock` can remove it after the usual operator check |
 | Provider settings | Unchanged since 2026-11-26: one encrypted provider key plus the local `lmstudio` provider and role settings in `packages/harness/sessions/settings.json`; the owner should still confirm the re-created key/roles are intended |
-| Worktrees | **142** registered; **nothing removed** this session. The six program-9 lane worktrees plus all earlier program-3/4/5/6/7/8, improvement, audited and superseded worktrees remain cleanup candidates (D1) |
+| Worktrees | **148** registered; **nothing removed** this session. The program-10 lanes (`p10-plugins-api`, `p10-plugins-cli`, `p10-web-plugins`, `p10-docs-plugins`, `p10-review`, `p10-review2`) remain, as do all earlier program-3–9, improvement, audited and superseded worktrees (cleanup is D1) |
 
-## Program 9 (2026-12-02, night shift)
+## Program 10 (2026-12-02, plugin UX)
 
 | Branch / tip | Merge | What landed |
 |---|---|---|
-| `feat-sessions-trash` @ `071361e` | `b098392` | `DELETE /api/sessions/{name}` moves the session (flat/dirs layout, meta + runtime sidecar) into `<sessions-dir>/trash/<id>/` with a v1 manifest and returns `{deleted, trash}`; routes `GET /api/sessions/trash`, `POST …/{id}/restore`, `DELETE …/{id}`, `POST …/purge`; CLI `sessions trash list|restore|purge`; byte-identical restore, no overwrite, rollback on partial move, strict id/path/symlink validation, canonical-manifest ownership and existing-project constraints |
-| `feat-sessions-gc` @ `42006f9` | `3051634` | `sessions gc --older-than-days N [--dry-run] [--json]`: bounded retention for `undo/`, `spill/`, `runtime/`, `subagents/` only; writer lock, symlink-safe walk, per-category counts/bytes, never touches sessions/meta/settings/workspaces/lock/trash |
-| `feat-web-trash` @ `c1e83ba` | `ff6c168` | Delete now shows an **Undo** notice when the backend returns trash metadata; sidebar footer **Recently deleted…** dialog lists entries with Restore and confirmed permanent delete; tolerant of old backends; 404 context split (list vs entry-missing) |
-| `feat-tui-runs` @ `d9e72d0` | `7f2e1a1` | Chordless `/runs` overlay in the TUI: current session's persisted runs newest-first, Enter for a bounded timeline, `r` refresh, Esc layering; honest no-session/no-store/no-runs states; approval- and stale-response-safe; read-only |
-| `test-e2e-archive-runs` @ `8c4d4d6` | `963c299` | Hermetic `session-archive` (hidden/reveal/reload/unarchive/all-archived) and `run-history` (dialog, persisted run, timeline, Refresh refetch, close) scenarios |
-| `test-e2e-trash` @ `2ad2752` | `6ec64cb` | Hermetic `session-trash`: delete → Undo restores, Recently deleted dialog restore, permanent delete, `/api/sessions/trash` assertions |
+| `feat-plugins-api` @ `a99fe52` | `a9b2353` | `PluginManager.describe()` reports top-level `directory`, per-plugin `file` (module/bundle dir), code `manifest.version`, distinct `hooks`, contributed `mcpServers`, and bundle `surfaces`; `GET /api/plugins` uses one discovery payload helper; new `POST /api/plugins/reload` re-imports modules/bundles, clears the previous run's binding notes and returns the same payload with no settings write; tests cover metadata, reload of an on-disk edit, error repair, diagnostics omission and concurrent reloads |
+| `feat-web-plugins` @ `04b24f8` | `7cff17c` | Settings → Plugins rebuilt: directory row + **Reload plugins** with status, discovery cards for every code plugin (enable checkbox staged until Save, code/state badges, description, per-scope tools, hooks/MCP lines, version, enabled-only options editor), missing-selection warning, always-on bundle cards with version/surfaces, plugin notes, load-error details, empty state; `SettingsDialog` refreshes descriptors after Save/reload; tolerant API client fields (`directory`, `diagnostics`, `file`, `surfaces`, `hooks`, `mcpServers`) and a `reloadPlugins()` POST client |
+| `feat-plugins-cli` @ `ea1ee3d` (`d0ad075` + docs follow-up) | `5a102cc` | `two-brothers plugins list` (listing, exit 0) and `plugins check` (exit 1 on load error or selected-but-missing name) with `--plugins-dir`, `--sessions-dir`, `--json`, and `check --all` (explicitly imports every discovered code plugin); default strict opt-in is untouched (unselected code never imported); human and JSON reports; docs/cli-reference section; the docs↔CLI flag guard was scoped per command so a command outside run/chat/tui/serve can document its own flag |
+| `test-e2e-plugins` @ `d24442a` | `f3a6fd6` | Hermetic `plugins` browser scenario: temp plugins dir (code plugin with schema, broken plugin, command+skill bundle), discovery assertions, enable+Save, options apply, on-disk edit + Reload, error disappearance, API agreement, console guard; `startBackend` forwards `--plugins-dir` |
+| `docs-plugins-ux` @ `2d15f1e` (`373ef48` + fix) | `b42555d` | `docs/plugins.md` "Managing plugins" (web panel, CLI, troubleshooting), API/UI/CLI-parity updates, quickstart, troubleshooting entries, `docs/testing.md` program-10 evidence, CHANGELOG, backlog decisions |
 
-Fixes: `2aca867` removed an unused web type import that failed the Vite
-build; `158d82d` targeted the Settings footer action explicitly after the new
-“Recently deleted…” footer button broke 15 existing browser scenarios.
+Lead fixes: `2515a16` described the discovery payload in code; `bb97859`
+added enabled/disabled state badges and plural section counts after a visual
+check; `1dd500f` closed a review P1 — an options save on a **disabled** plugin
+used to append it to the selection, silently opting it in. The route now
+returns `409 … is not enabled` and the panel only shows the options editor for
+an enabled-and-saved plugin (disabled and staged-enable cards ask for Save).
+`1690cab` closed the staged-enable papercut and simplified the CLI scan.
 
 ### Reviews and fixes
 
-- Trash backend: two P1s found and closed before merge — restore trusted
-  `manifest.files` (extra file could be created in the sessions root), then a
-  dirs manifest could redirect canonical files into an arbitrary new project
-  directory. Final model: canonical owned-file sets per layout, required
-  session file, name/project/stem consistency, `_global` or an existing
-  non-symlink project directory only; a missing project is refused with the
-  entry kept.
-- GC: review found no P0/P1/P2; scope/isolation verified.
-- Web trash: accepted after fixing 404-context ambiguity and unused imports;
-  permanent delete is two-step with an explicit confirmation.
-- TUI `/runs`: P1 fixed — the async open could resurrect after Esc and the
-  overlay could own keys while an approval was parked; now a monotonic request
-  token, approval-first key precedence, overlay close on approval arrival, and
-  stale detail/refresh identity guards.
-- Browser: the first full matrix exposed the new footer button's selector
-  collision (15 settings scenarios); `158d82d` targets the Settings action and
-  the rerun is 52 PASS / 0 FAIL / 1 skip.
+- Independent review lane (branch `review-p10`, base `6184cd0..b42555d`):
+  **CHANGES REQUESTED** for one P1 — the web options editor was shown on
+  disabled cards, and `PUT /api/plugins/{name}/options` added the plugin to
+  `savedPluginSelection`, so a click silently enabled/executed it. Also two P3s:
+  dead `bundleDirs` + symlink-following scan, and a nested `<form>` (verified
+  harmless in Edge/Chromium, but normalized).
+- Fix `1dd500f` added the server 409 guard (no selection side effect, new
+  regression test), gated the editor on saved enablement, replaced the inner
+  form with a `<div>`/button, removed the dead scan code, and extended the
+  browser scenario to assert the disabled/staged states.
+- Re-review of `1dd500f` (`review-p10b`): **ACCEPT** — P1 closed at server,
+  UI and E2E layers; both P3s resolved; no test weakened. One non-blocking
+  papercut (staged enable could reach the 409) was closed by `1690cab`.
+- No product security issue remains: reload never writes settings, strict
+  opt-in is preserved, and no new dependencies or protocol changes landed.
 
 ### Gates on the merged tree
 
-- Package **3 368 tests / 3 354 pass / 0 fail / 14 skipped**; typecheck,
+- Package **3 384 tests / 3 370 pass / 0 fail / 14 skipped**; typecheck,
   build and dist selftest PASS.
-- Web **904/904**, `vue-tsc`/Vite build PASS.
-- Browser **52 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in
-  **385.8 s** over the 51 registry labels.
-- WSL/Linux: full suite **3 368 / 3 364 pass / 0 fail / 4 Windows-only skips**,
-  CLI E2E **20/20**, reference **35/35**, faults **7/7**.
-- Root `npm run check` **PASS** (122 dist files) and **release rehearsal PASS
-  7/7** (933.2 s, no publish, `.tmp/release-rehearsal-program9.log`): clean
-  tree → build + dependency gate → smoke (package **3 368 / 3 354 / 0 / 14**,
-  web **904/904**, CLI E2E 20/20, faults 7/7, server E2E, reference) → tarball
-  install smoke → `publint`/`attw` `pack:check` → browser E2E (**52 PASS /
-  0 FAIL / 1 skip** in 412.5 s) → clean final tree.
+- Web **910/910**, `vue-tsc`/Vite build PASS.
+- Browser **53 PASS / 0 FAIL / 1 expected opt-in SKIP (`real`)** in
+  **363.1 s** over **52 registry labels / 53 hermetic result names**.
+- WSL/Linux: full suite **3 384 / 3 380 pass / 0 fail / 4 Windows-only skips**
+  and typecheck PASS; Windows CLI E2E **20/20**, faults **7/7**, reference
+  selftest PASS.
+- Root `npm run check` **PASS** (122 dist files); offline smoke **PASS**
+  (package, reference, web). No release rehearsal (no packaging change).
 
-## Decisions recorded 2026-12-02 (program 9)
+## Decisions recorded 2026-12-02 (plugin UX)
 
-- **Session delete is restorable by default.** A delete moves the session and
-  its sidecars into `<sessions-dir>/trash/` and never destroys bytes
-  immediately. The server exposes list/restore/purge; the web offers Undo and
-  Recently deleted; the CLI offers the same. Restore is byte-identical, never
-  overwrites, is identity-checked and canonical-manifest-validated, and dirs
-  entries restore only into `_global` or an existing project directory.
-  Permanent removal is explicit (`trash purge` / dialog confirmation).
-- **GC is derived-artifact-only.** `sessions gc` never touches session JSONL,
-  metadata, settings, workspaces, layout/lock markers or trash; it takes the
-  writer lock and refuses a live writer, and `--older-than-days` is required
-  and strictly positive.
-- **Run history has a terminal surface.** The TUI `/runs` overlay is
-  chordless, read-only, bounded, approval-safe and honest about missing
-  sessions/stores/sidecars; it never acquires the writer lock.
-- **Browser coverage is 51 registry labels / 52 hermetic result names**; the
-  new scenarios are archive, run-history and trash. The suite remains fully
-  hermetic/offline with one opt-in real-model skip.
+- **Explicit reload, not hot reload.** Plugin file edits are picked up by the
+  **Reload plugins** action (or a process restart). Reload re-imports modules
+  and bundles, clears previous run binding notes, and never writes settings or
+  changes the enabled selection.
+- **Discovery-first cards, staged enable, immediate options.** Every
+  discovered code plugin is visible as a card. Enablement is staged until
+  **Save**; options apply immediately and are schema-validated. Only an
+  enabled-and-saved plugin exposes its options editor, and the options route
+  returns `409` outside the persisted selection, so options can never opt a
+  plugin in.
+- **Bundles stay always on.** Declarative bundles are read-only cards with
+  version/surfaces; they take no options and cannot be disabled.
+- **CLI is read-only diagnostics.** `plugins list|check` inspect and report;
+  there is no enable/disable/scaffold/install command. Default strict opt-in is
+  unchanged; `check --all` is the explicit code-execution diagnostic.
+- **Browser coverage is 52 registry labels / 53 hermetic result names**; the
+  new scenario is `plugins`. The suite remains hermetic/offline with one
+  opt-in real-model skip.
 - **A3b, D1 cleanup, OAuth and release remain owner-gated/deferred**, exactly
   as recorded in `todo.md`/`docs/backlog.md`.
 
@@ -110,8 +111,8 @@ build; `158d82d` targeted the Settings footer action explicitly after the new
 
 - Release decisions A1–A2 (bump/notes/rehearsal → tag → publish → promote; the
   GitHub Release page for `v0.0.2` is still manual).
-- D1: decide the unmerged/merged worktrees (enumerate reparse points first;
-  never recursive-delete).
-- Optional polish: a TUI archive/delete surface, a `sessions trash` CLI E2E
-  scenario, trash retention defaults/observability, A3b only if the CLI/TUI
-  contract break is accepted, keybinding per-surface epic.
+- D1: decide the unmerged/merged worktrees (147 lane/legacy worktrees plus the
+  review lanes; enumerate reparse points first; never recursive-delete).
+- Optional polish: plugin scaffold/install flow, a TUI plugin surface, a CLI
+  E2E scenario for `plugins`, promote the options 409 detail inline, A3b only
+  if the CLI/TUI contract break is accepted, per-surface keybinding epic.
