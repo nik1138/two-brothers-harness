@@ -11,7 +11,7 @@ TUI app-namespace keybindings, trash retention).
 ## Current state
 
 - `main` = `origin/main` at the program-13 checkpoint (pushed after the docs
-  refresh), **>400 commits since `v0.0.2`**. Program 13 merged: queue **Run
+  refresh), **414 commits since `v0.0.2`**. Program 13 merged: queue **Run
   next** + authoritative `queue_position`; native-dialog **Cancel**; plugin
   `scaffold`/`install` and the read-only TUI `/plugins`; `workspaces` CLI and
   TUI `/workspace` picker; TUI app-namespace keybindings (v2 `bindings` adds

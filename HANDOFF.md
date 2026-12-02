@@ -23,7 +23,7 @@ Edge headless.
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` at the program-13 checkpoint; **>400 commits since `v0.0.2`** |
+| Branch / HEAD | `main` = `origin/main` at the program-13 checkpoint; **414 commits since `v0.0.2`** |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
 | This session | **Program 13** (2026-12-03): queue **Run next** + additive `queue_position`; loopback native-dialog **Cancel** via `AbortSignal`; plugin `scaffold`/`install` + read-only TUI `/plugins`; `workspaces list|add|remove|rename` + TUI `/workspace` picker; TUI app-namespace keybindings (`find`/`agents`/`steer`/`external-edit`, v2 `bindings`); 30-day trash retention default + list summary; rewind E2E shape/allowlist hardening. Docs refreshed; no dependencies, packaging or version change. **Nothing removed; no branch deleted.** |
 | CI | Results **not observed** (no `gh` CLI). Last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
