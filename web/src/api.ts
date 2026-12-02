@@ -7,6 +7,7 @@ import type {
   CommandInfo,
   CommandListResponse,
   CompactionSettingsView,
+  DeleteSessionResult,
   Envelope,
   FsBrowseResult,
   McpConfiguredServer,
@@ -33,6 +34,10 @@ import type {
   SessionRunDetailResponse,
   SessionRunsListResponse,
   SessionRuntimeEvents,
+  SessionTrashListResponse,
+  SessionTrashPurgeManyResult,
+  SessionTrashPurgeResult,
+  SessionTrashRestoreResult,
   SettingsView,
   SkillInfo,
   SkillListResponse,
@@ -308,10 +313,43 @@ export async function setSessionArchived(
 }
 
 /** Remove a session plus its metadata/runtime sidecars (stops a live run first). */
-export async function deleteSession(name: string): Promise<{ deleted: string }> {
-  return request<{ deleted: string }>(`/api/sessions/${encodeURIComponent(name)}`, {
+export async function deleteSession(name: string): Promise<DeleteSessionResult> {
+  return request<DeleteSessionResult>(`/api/sessions/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   })
+}
+
+/** List recently-deleted sessions that can still be restored or purged. */
+export async function listSessionTrash(): Promise<SessionTrashListResponse> {
+  return request<SessionTrashListResponse>('/api/sessions/trash')
+}
+
+/** Restore one deleted session by trash id. */
+export async function restoreSessionTrash(
+  id: string,
+): Promise<SessionTrashRestoreResult> {
+  return request<SessionTrashRestoreResult>(
+    `/api/sessions/trash/${encodeURIComponent(id)}/restore`,
+    { method: 'POST' },
+  )
+}
+
+/** Permanently delete one trash entry. */
+export async function purgeSessionTrashEntry(
+  id: string,
+): Promise<SessionTrashPurgeResult> {
+  return request<SessionTrashPurgeResult>(`/api/sessions/trash/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+/** Purge trash entries older than the given age in days. */
+export async function purgeSessionTrash(
+  olderThanDays: number,
+): Promise<SessionTrashPurgeManyResult> {
+  return request<SessionTrashPurgeManyResult>('/api/sessions/trash/purge', json('POST', {
+    older_than_days: olderThanDays,
+  }))
 }
 
 /**

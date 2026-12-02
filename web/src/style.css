@@ -932,6 +932,28 @@ select {
   overflow-wrap: anywhere;
 }
 
+.command-notice-action {
+  flex: none;
+  padding: 0.2rem 0.55rem;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.command-notice-action:hover {
+  background: var(--surface-hover);
+}
+
+.command-notice-action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 .command-notice-close {
   flex: none;
   display: grid;

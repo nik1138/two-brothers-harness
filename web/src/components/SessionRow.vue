@@ -14,7 +14,7 @@ import {
 } from '../sessionFork'
 import { deriveSessionStatus } from '../sessionStatus'
 import type { SessionStatusView } from '../sessionStatus'
-import type { SessionExportFormat, SessionInfo } from '../types'
+import type { SessionExportFormat, SessionInfo, SessionTrashRef } from '../types'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
@@ -32,7 +32,7 @@ const emit = defineEmits<{
   /** The title changed on the backend; the parent re-lists sessions. */
   refresh: []
   /** The session was deleted; the parent clears its selection if it was open. */
-  deleted: [name: string]
+  deleted: [name: string, trash?: SessionTrashRef]
   /** A fork was created under this name; the parent refreshes and opens it. */
   forked: [name: string]
   /** Pin or unpin this session (optimistic update handled by the parent). */
@@ -338,8 +338,11 @@ async function doDelete() {
   busy.value = true
   closeMenu(false)
   try {
-    await deleteSession(props.session.name)
-    emit('deleted', props.session.name)
+    const result = await deleteSession(props.session.name)
+    const trash = result?.trash && typeof result.trash.id === 'string' && result.trash.id
+      ? { id: result.trash.id, deleted_at: String(result.trash.deleted_at ?? '') }
+      : undefined
+    emit('deleted', props.session.name, trash)
   } catch (e) {
     message.error(`Delete failed: ${errText(e)}`)
   } finally {

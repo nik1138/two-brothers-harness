@@ -9,7 +9,7 @@ import {
 import { sortSessionsPinnedFirst } from '../sessionSort'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
-import type { SessionInfo, Workspace } from '../types'
+import type { SessionInfo, SessionTrashRef, Workspace } from '../types'
 import { dropReorderDelta, orderedWorkspaces } from '../workspaceOrder'
 import AppIcon from './AppIcon.vue'
 import SessionGroup from './SessionGroup.vue'
@@ -39,7 +39,7 @@ const emit = defineEmits<{
   newSession: []
   filterWorkspace: [value: string]
   /** A session was deleted; the parent clears its selection if it was active. */
-  deleted: [name: string]
+  deleted: [name: string, trash?: SessionTrashRef]
   /** A session was forked; the parent refreshes the list and opens the new one. */
   forked: [name: string]
   /** Pin or unpin a session (optimistic update handled by the shell). */
@@ -50,6 +50,8 @@ const emit = defineEmits<{
   openRunHistory: [session: SessionInfo]
   /** Footer: open the settings dialog. */
   openSettings: []
+  /** Footer: open the recently deleted sessions dialog. */
+  openRecentlyDeleted: []
   /** Footer: the user picked a theme preference. */
   themeChange: [mode: ThemeMode]
   /** Group header menu: rename this workspace (the shell owns the dialog). */
@@ -302,8 +304,8 @@ function focusListFallback() {
   fallbackTimers.push(window.setTimeout(tryFocus, 50))
 }
 
-function onRowDeleted(name: string) {
-  emit('deleted', name)
+function onRowDeleted(name: string, trash?: SessionTrashRef) {
+  emit('deleted', name, trash)
   focusListFallback()
 }
 
@@ -663,6 +665,7 @@ onUnmounted(() => {
     <SidebarFooter
       :theme-mode="themeMode"
       @open-settings="emit('openSettings')"
+      @open-recently-deleted="emit('openRecentlyDeleted')"
       @theme-change="emit('themeChange', $event)"
     />
   </nav>
