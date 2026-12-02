@@ -1740,10 +1740,16 @@ watch(
                 :data-history-nav-target="row.entry.group.author === 'operator' && m.kind === 'message' ? m.seq : undefined"
               >
                 <header
-                  v-if="j === 0 ? !!m.title : (m.title || m.verdict || m.kind !== 'message')"
+                  v-if="j === 0 ? !!m.title || m.steered : (m.title || m.verdict || m.kind !== 'message' || m.steered)"
                   class="bubble-meta"
                 >
                   <h3 v-if="m.title" class="bubble-title">{{ m.title }}</h3>
+                  <span
+                    v-if="m.steered"
+                    class="steer-chip"
+                    title="Operator steering, applied at the run's next step"
+                    >steer</span
+                  >
                   <template v-if="j > 0">
                     <span v-if="m.kind !== 'message'" class="kind-chip">{{ m.kind }}</span>
                     <span v-if="m.verdict" class="verdict-chip" :class="verdictClass(m)">{{ m.verdict }}</span>

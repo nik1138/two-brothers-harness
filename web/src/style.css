@@ -565,6 +565,17 @@ samp {
   background: var(--surface-panel);
 }
 
+.steer-chip {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-text);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  padding: 0.05rem var(--space-2);
+  background: var(--accent-soft);
+}
+
 .verdict-chip {
   font-size: 0.7rem;
   font-weight: 600;

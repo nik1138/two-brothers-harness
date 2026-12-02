@@ -18,6 +18,7 @@ import {
   isCompactionSummaryText,
   isRepairRequestText,
   parseAutoRouteText,
+  STEERING_PREFIX,
   resetChatProjection,
   speakerActivityLabel,
   speakerInitial,
@@ -52,6 +53,30 @@ function env(seq: number, text: string): Envelope {
     payload: { text },
   } as unknown as Envelope
 }
+
+test('projection: operator steering strips the marker and marks the bubble', () => {
+  resetChatProjection()
+  appendEnvelope(env(1, `${STEERING_PREFIX}apply this at the next step`))
+  const items = currentChatItems()
+  const groups = items.filter((item): item is Extract<ChatItem, { type: 'group' }> => item.type === 'group')
+  assert.equal(groups.length, 1)
+  const message = groups[0]?.group.messages[0]
+  assert.equal(message?.body, 'apply this at the next step')
+  assert.equal(message?.steered, true, 'steering envelope is marked as a steer')
+  assert.ok(
+    !JSON.stringify(items).includes('[[OPERATOR STEER]]'),
+    'raw steering marker never reaches the projection',
+  )
+
+  // A marker merely mentioned inside operator speech is not a steer envelope.
+  resetChatProjection()
+  appendEnvelope(env(2, `note: ${STEERING_PREFIX} is a marker`))
+  const plain = currentChatItems().filter(
+    (item): item is Extract<ChatItem, { type: 'group' }> => item.type === 'group',
+  )[0]?.group.messages[0]
+  assert.equal(plain?.steered, undefined)
+  assert.equal(plain?.body, `note: ${STEERING_PREFIX} is a marker`)
+})
 
 test('isRepairRequestText: anchored on the generated envelope structure', () => {
   assert.equal(isRepairRequestText(REPAIR_TEXT), true)

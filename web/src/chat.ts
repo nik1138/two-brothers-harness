@@ -30,6 +30,8 @@ export interface ChatMessage {
   dissent: string | null
   /** Final-decision styling. */
   highlight: boolean
+  /** One operator steering envelope (`[[OPERATOR STEER]]`) with the marker stripped. */
+  steered?: boolean
 }
 
 export interface ChatGroup {
@@ -205,6 +207,13 @@ function compactionActivityOf(env: Envelope): SystemActivity {
 
 export const AUTO_ROUTE_PREFIX = '[[AUTO ROUTE]] '
 
+/**
+ * Mid-run operator steering marker (`harness.ts::STEERING_PREFIX`). Mirrored
+ * byte-identically; a prefix-anchored operator message is shown without the
+ * raw marker and gets a small "steer" chip.
+ */
+export const STEERING_PREFIX = '[[OPERATOR STEER]] '
+
 /** Cap on the rendered route reason (the backend already clips at 500). */
 const AUTO_ROUTE_ACTIVITY_MAX_CHARS = 500
 
@@ -259,12 +268,17 @@ function toMessage(env: Envelope): ChatMessage {
   const p = (env.payload ?? {}) as Record<string, unknown>
   let title: string | null = null
   let body: string | null = null
+  let steered = false
   const details: DetailLine[] = []
   const lists: DetailList[] = []
 
   switch (env.kind) {
     case 'message':
       body = str(p.text)
+      if (env.from === 'user' && typeof body === 'string' && body.startsWith(STEERING_PREFIX)) {
+        steered = true
+        body = body.slice(STEERING_PREFIX.length).trim() || null
+      }
       break
     case 'consult':
       title = str(p.task)
@@ -322,6 +336,7 @@ function toMessage(env: Envelope): ChatMessage {
     confidencePct: c === null ? null : c <= 1 ? Math.round(c * 100) : Math.round(c),
     dissent: env.kind === 'decision' ? str(p.dissent) : null,
     highlight: env.kind === 'decision',
+    ...(steered ? { steered: true } : {}),
   }
 }
 
