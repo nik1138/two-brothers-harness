@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import type { InputInst } from 'naive-ui'
-import { ApiError, browseFs, listWorkspaces } from '../api'
+import { ApiError, browseFs, listWorkspaces, pickDirectory } from '../api'
 import { readRecentWorkspaces, recordRecentWorkspace } from '../recents'
 import { pathCrumbs, separatorFor } from '../fsPath'
 import type { FsEntry, Workspace } from '../types'
@@ -69,6 +69,11 @@ const name = ref('')
 const recentWorkspaces = ref<Workspace[]>([])
 /** The path the last listing asked for (`null` = server default), for Retry. */
 const lastRequested = ref<string | null>(null)
+/** Native folder dialog in flight (the in-app listing stays usable). */
+const picking = ref(false)
+/** Outcome of the last system folder dialog action; cleared on navigation. */
+const systemNotice = ref<string | null>(null)
+const systemNoticeAlert = ref(false)
 
 const listEl = ref<HTMLElement | null>(null)
 const crumbsEl = ref<HTMLElement | null>(null)
@@ -110,9 +115,11 @@ async function scrollCrumbsToTail(): Promise<void> {
   if (el) el.scrollLeft = el.scrollWidth
 }
 
-async function load(next?: string): Promise<void> {
+async function load(next?: string, selectPath?: string): Promise<void> {
   const seq = ++loadSeq
   lastRequested.value = next ?? null
+  systemNotice.value = null
+  systemNoticeAlert.value = false
   loading.value = true
   error.value = null
   try {
@@ -122,7 +129,7 @@ async function load(next?: string): Promise<void> {
     parentPath.value = res.parent
     entries.value = res.entries
     truncated.value = res.truncated
-    selectedPath.value = null
+    selectedPath.value = selectPath ?? null
     activeIndex.value = -1
     pathEditing.value = false
     ready.value = true
@@ -143,6 +150,44 @@ async function load(next?: string): Promise<void> {
 function retry(): void {
   if (props.busy || loading.value) return
   void load(lastRequested.value ?? undefined)
+}
+
+async function onSystemPick(): Promise<void> {
+  if (props.busy || loading.value || picking.value) return
+  picking.value = true
+  systemNotice.value = null
+  systemNoticeAlert.value = false
+  try {
+    const result = await pickDirectory(selectedPath.value ?? (displayPath.value || undefined))
+    if (!alive) return
+    if (typeof result.path === 'string' && result.path) {
+      await load(result.path, result.path)
+      if (!alive) return
+      systemNotice.value = 'Selected with the system dialog.'
+      systemNoticeAlert.value = false
+    } else if (result.cancelled === true) {
+      systemNotice.value = 'No folder selected.'
+      systemNoticeAlert.value = false
+    }
+  } catch (e) {
+    if (!alive) return
+    if (e instanceof ApiError) {
+      if (e.status === 501) {
+        systemNotice.value = 'The system folder dialog is not available here — browse below.'
+      } else if (e.status === 409) {
+        systemNotice.value = 'Another system folder dialog is already open.'
+      } else if (e.status === 408) {
+        systemNotice.value = 'The system folder dialog timed out.'
+      } else {
+        systemNotice.value = e.message
+      }
+    } else {
+      systemNotice.value = String(e)
+    }
+    systemNoticeAlert.value = true
+  } finally {
+    if (alive) picking.value = false
+  }
 }
 
 function navigate(path?: string): void {
@@ -326,6 +371,38 @@ onMounted(() => {
 
 <template>
   <div class="wsf" role="group" :aria-label="label" @keydown="onSurfaceKeydown">
+    <div class="wsf-system">
+      <div class="wsf-system-main">
+        <button
+          type="button"
+          class="wsf-system-pick"
+          :disabled="busy || loading || picking"
+          @click="onSystemPick"
+        >
+          <svg class="wsf-system-pick-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path
+              d="M1.8 4.4c0-.6.4-1 1-1h3l1.3 1.3h5.1c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1h-9.4c-.6 0-1-.4-1-1z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>{{ picking ? 'Waiting for the dialog…' : 'Choose folder…' }}</span>
+        </button>
+        <p class="wsf-system-hint">Opens the system folder dialog — you can create a new folder there.</p>
+      </div>
+      <p v-if="picking" class="wsf-system-notice" role="status">Waiting for the dialog…</p>
+      <p
+        v-else-if="systemNotice"
+        class="wsf-system-notice"
+        :class="{ 'is-alert': systemNoticeAlert }"
+        :role="systemNoticeAlert ? 'alert' : 'status'"
+      >
+        {{ systemNotice }}
+      </p>
+    </div>
+
     <section
       v-if="recentWorkspaces.length"
       class="wsf-recents"
@@ -611,6 +688,76 @@ onMounted(() => {
   flex-direction: column;
   gap: 0.55rem;
   min-height: 0;
+}
+
+.wsf-system {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised, transparent);
+}
+
+.wsf-system-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem var(--space-3);
+}
+
+.wsf-system-pick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wsf-system-pick:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent-text);
+}
+
+.wsf-system-pick:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.wsf-system-pick-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+.wsf-system-hint {
+  flex: 1;
+  min-width: 12rem;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.wsf-system-notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+
+.wsf-system-notice.is-alert {
+  color: var(--danger);
 }
 
 /* MRU workspace quick picks: one compact chip row above the breadcrumbs. */

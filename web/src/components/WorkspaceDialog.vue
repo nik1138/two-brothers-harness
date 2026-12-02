@@ -73,7 +73,7 @@ function onEsc() {
       <header class="workspace-dialog-header">
         <h2>Add workspace</h2>
         <p class="workspace-dialog-sub">
-          Browse to a project folder — no path typing required. Escape closes.
+          Use the system folder dialog to pick or create a folder, or browse below. Escape closes.
         </p>
       </header>
       <WorkspaceFinder

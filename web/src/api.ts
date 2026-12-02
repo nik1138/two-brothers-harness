@@ -1285,10 +1285,35 @@ export function openSessionEnvelopeStream(
 
 // -- filesystem browsing --------------------------------------------------------
 
+/** Result of `POST /api/fs/pick-directory` (OS native folder dialog). */
+export interface PickDirectoryResult {
+  path?: string
+  cancelled?: boolean
+}
+
 /** List directories at `path` (server cwd when omitted; drive roots on Windows when empty). */
 export async function browseFs(path?: string): Promise<FsBrowseResult> {
   const q = path ? `?path=${encodeURIComponent(path)}` : ''
   return request<FsBrowseResult>(`/api/fs/browse${q}`)
+}
+
+/**
+ * Open the OS native folder dialog on the local server host. A picked folder
+ * returns `{ path }`; a dismissed dialog returns `{ cancelled: true }`. The
+ * response is normalized tolerantly so an older or partial backend never throws
+ * on shape alone.
+ */
+export async function pickDirectory(initialPath?: string): Promise<PickDirectoryResult> {
+  const body = await request<Record<string, unknown> | null>(
+    '/api/fs/pick-directory',
+    json('POST', initialPath ? { initial_path: initialPath } : {}),
+    { allowNull: true },
+  )
+  const path = typeof body?.path === 'string' && body.path ? body.path : undefined
+  const cancelled = body?.cancelled === true
+  if (path !== undefined) return { path }
+  if (cancelled) return { cancelled: true }
+  return {}
 }
 
 // -- provider presets -----------------------------------------------------------
