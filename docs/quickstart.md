@@ -852,7 +852,10 @@ the web unit tests, and the web build). The package's own gates are
 `npm test` / `npm run test:spawn` in `packages/harness`; see
 [Testing](testing.md).
 
-The web workspace can also show a session's persisted run history (read-only) from the session row menu.\n\n## What's next
+The web workspace can also show a session's persisted run history (read-only)
+from the session row menu.
+
+## What's next
 
 - [CLI reference](cli-reference.md) — all commands and flags.
 - [Operations](operations.md) — routine checks, diagnostics bundles, and session hygiene.

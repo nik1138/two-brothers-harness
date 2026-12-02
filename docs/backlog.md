@@ -2275,3 +2275,39 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   `Escape`/clear, and does not change the `Ctrl/вЊ+K` palette, API calls, or
   keyboard shortcuts. Pin/unpin is the row-menu action; pinned-first sorting
   composes with the filter.
+
+## Decisions recorded 2026-12-02 (program 8)
+
+- **Program 8 (2026-12-02, day shift) вЂ” session organization & history.**
+  Shipped and reviewed: per-session `archived` metadata with HTTP/CLI/web
+  surfaces (server list keeps mtime order; the web hides archived by default
+  behind a "Show archived (N)" toggle, with an all-archived empty state, a
+  hidden-archived filter hint and a row Archive/Unarchive action), read-only
+  session-scoped run-history routes (`GET /api/sessions/{name}/runs` and
+  `/runs/{run_id}`, 50/200 + 200/500 limits, `no-store`, no writer lock) and a
+  web Run-history dialog with stale-response guards, plus `sessions lock` /
+  `sessions unlock` (status + identity-checked stale removal) and two hermetic
+  browser scenarios (`session-pin`, `settings-telemetry`). Gates: package
+  **3 322 / 3 309 / 0 / 13**, web **899/899**, browser **49 / 0 / 1** in
+  **354.2 s**, WSL Linux **3 322 / 3 318 / 0 / 4 Windows-only skips**, CLI E2E
+  **20/20**, reference **35/35**, faults **7/7**. No tag, publish or version
+  bump; D1 cleanup remains open (136 worktrees, nothing removed).
+- **Archive is metadata, not a server-side filter.** `archived` lives in
+  `meta.json` (additive, default false, preserved across edits/rename),
+  `GET /api/sessions[/{name}]` and `PATCH` expose it, and the server keeps its
+  mtime-descending order. The web client hides archived sessions by default;
+  the toggle is component-local, filtering applies to the visible set, and a
+  filter with hidden archived matches says so. Archiving never deletes.
+- **Run history stays a bounded read-only projection.** The new HTTP routes
+  reuse the `runs` reader, are strictly session-scoped (unknown session or
+  cross-session run id = 404), clamp to the CLI limits, set `no-store`, and
+  never acquire the writer lock. The dialog is read-only and treats a 404 as
+  an older backend.
+- **`sessions lock` is diagnostic; `sessions unlock` is explicit.** Only a
+  provably stale lock (dead pid on this host) is removed without `--force`;
+  live locks are refused, malformed/unknown-shape/unknown-liveness locks need
+  `--force`, and the unlink is identity-checked (dev/ino/size/mtime). An
+  unreadable lock cannot be safely removed and stays fail-closed.
+- **Browser coverage is 48 registry labels / 49 hermetic result names.** The
+  new `session-pin` and `settings-telemetry` scenarios are hermetic and
+  offline; the full matrix remains 49 PASS / 0 FAIL / 1 opt-in `real` skip.
