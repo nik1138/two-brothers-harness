@@ -37,6 +37,7 @@ export const HERMETIC_LABELS = Object.freeze([
   'approval-reason',
   'tool-preview',
   'workspace-drag',
+  'workspace-system-picker',
   'reasoning-replay',
   'cooperation-surfaces',
   'auto-solo',
