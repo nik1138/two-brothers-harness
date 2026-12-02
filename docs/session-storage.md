@@ -240,7 +240,11 @@ metadata/title sidecars are created. See
   `spill gc` briefly take the same lock and refuse while it names a live pid.
   `run` and `chat` do not take the store lock, so stop them before migrating
   or pruning. A crash leaves a stale lock that the next writer reclaims
-  automatically. If a lock-write/fsync failure leaves an empty or partial
+  automatically. Operators can inspect the lock with
+  `two-brothers sessions lock --sessions-dir <dir>` and remove a provably
+  stale lock with `two-brothers sessions unlock --sessions-dir <dir>`
+  (identity-checked; live locks are refused; malformed/unknown-shape or
+  unknown-liveness locks require `--force`). If a lock-write/fsync failure leaves an empty or partial
   `.writer.json` (for example a full disk), the failed acquisition removes only
   the exact file it created. Reclaim and release compare the inspected file's
   identity (and the per-acquisition `nonce`), so a concurrent writer's fresh

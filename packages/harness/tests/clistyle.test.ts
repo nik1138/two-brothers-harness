@@ -560,14 +560,14 @@ test("clihelp: generated help columns scale with the terminal width", () => {
   assert.ok(narrow.command < legacy.command, `narrow command column ${narrow.command}`);
   assert.ok(narrow.flag < legacy.flag, `narrow flag column ${narrow.flag}`);
 
-  // a 200-column TTY puts the longest command and its full summary on one
-  // aligned row (the `sessions` summary grew past what 160 columns can hold)
-  const sessionsWide = renderMainHelp(plainCliStyle, 200)
+  // a 220-column TTY puts the longest command and its full summary on one
+  // aligned row (the `sessions` summary grew past what 200 columns can hold)
+  const sessionsWide = renderMainHelp(plainCliStyle, 220)
     .split("\n")
     .find((line) => line.includes("two-brothers sessions")) as string;
   assert.ok(
     sessionsWide.includes(
-      "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up and restore stored sessions",
+      "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, inspect lock and unlock stored sessions",
     ),
     sessionsWide,
   );
@@ -577,7 +577,7 @@ test("clihelp: generated help columns scale with the terminal width", () => {
     .find((line) => line.includes("two-brothers sessions")) as string;
   assert.ok(
     !sessionsFallback.includes(
-      "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up and restore stored sessions",
+      "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, inspect lock and unlock stored sessions",
     ),
     sessionsFallback,
   );

@@ -978,7 +978,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up and restore stored sessions",
+  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, inspect lock and unlock stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -995,50 +995,61 @@ defineCommand({
     "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
     "sessions pin <name> [--sessions-dir <dir>] [--json]",
     "sessions unpin <name> [--sessions-dir <dir>] [--json]",
+    "sessions lock [--sessions-dir <dir>] [--json]",
+    "sessions unlock [--sessions-dir <dir>] [--force] [--json]",
   ],
   description:
     "List the JSONL session files of a sessions directory with readable titles " +
     "(derived from the first operator message), envelope counts and the " +
-    "last-modified time. Mostly read-only: listing, show, search and export " +
-    "never change a file; `sessions pin` and `sessions unpin` update session " +
-    "metadata, `sessions fork` creates a new session file (the " +
+    "last-modified time. Mostly read-only: listing, show, search, export and " +
+    "lock never change a file; `sessions pin` and `sessions unpin` update " +
+    "session metadata, `sessions fork` creates a new session file (the " +
     "source is never modified), `sessions rewind` rewrites one, dropping the " +
     "removed runs' tool/approval history sidecar while keeping the transcript " +
     "that remains, `sessions import` validates and writes one exported " +
-    "session into the store, and `sessions repair <name>` repairs exactly one " +
+    "session into the store, `sessions repair <name>` repairs exactly one " +
     "repairable corruption: a torn trailing JSONL record (the last non-empty " +
-    "line fails to parse and every earlier line parses). Repair acquires the " +
-    "store writer lock, re-checks file identity before rename, and refuses " +
-    "interior corruption, multiple bad lines, no good prefix, ambiguity, read " +
-    "errors, unknown names, concurrent write, and writer locks it cannot " +
-    "acquire; `--dry-run` reports the planned repair without writing. " +
-    "Subcommands: `sessions show <name>` prints one session's summary and its " +
-    "protocol envelopes, `sessions search <query>` full-text searches every " +
-    "session (title and envelope text), `sessions export <name>` renders one " +
-    "session as a Markdown, JSON or self-contained HTML document, `sessions " +
-    "fork <name>` copies a session (or a prefix) into a new session file with a " +
-    "local lineage link, `sessions rewind <name> --turns <n>` drops the last n " +
-    "operator turns from a session, `sessions import <file>` brings one " +
-    "exported session into the store (strict validation, dense seq renumbering, " +
-    "atomic write; no metadata sidecar), `sessions repair <name>` repairs a " +
-    "torn trailing record, and `sessions pin <name>` / `sessions unpin <name>` " +
-    "set the session's pinned metadata flag (idempotent). `sessions undo <name>` " +
-    "previews/apply/discards a workspace-bound run's captured file mutations " +
-    "through the session's linked workspace. `sessions migrate` moves flat " +
-    "`<sessions-dir>/<name>.jsonl` files into the project/session directory " +
-    "layout (`<project>/<name>/session.jsonl` plus `meta.json` and " +
-    "`events.jsonl`), preserving bytes and sidecars; `--dry-run` reports the " +
-    "plan. `sessions backup` takes a quiescent local snapshot of the sessions " +
-    "store into `--out`, writing `backup-manifest.json` last (no remote " +
-    "upload). `--compress` gzips each file and writes a v2 manifest (plain " +
-    "backups stay v1). `--dry-run` reports what would be copied. " +
-    "`sessions restore` verifies a backup manifest and restores it atomically " +
-    "into `--sessions-dir`; stored hashes/sizes are verified first, compressed " +
-    "entries are decompressed with a bounded output, and uncompressed hashes " +
-    "are verified before anything replaces the target. Verification or lock " +
-    "refusal writes nothing, and `--force` replaces a non-empty target but " +
-    "preserves the previous target on failure. Session names resolve with or " +
-    "without the .jsonl suffix.",
+    "line fails to parse and every earlier line parses), and `sessions unlock` " +
+    "removes only the inspected `.writer.json` lock file after an identity " +
+    "check. Repair acquires the store writer lock, re-checks file identity " +
+    "before rename, and refuses interior corruption, multiple bad lines, no " +
+    "good prefix, ambiguity, read errors, unknown names, concurrent write, " +
+    "and writer locks it cannot acquire; `--dry-run` reports the planned " +
+    "repair without writing. `sessions lock` reports the writer lock as " +
+    "absent/live/stale/unknown/malformed with owner/pid/created and a bounded " +
+    "human line (exit 0); `sessions unlock` removes only a provably stale " +
+    "lock (dead pid on this host), refuses a live lock, requires `--force` " +
+    "for malformed/unknown-shape or unknown-liveness locks, and never deletes " +
+    "anything but `.writer.json`. Subcommands: `sessions show <name>` prints " +
+    "one session's summary and its protocol envelopes, `sessions search " +
+    "<query>` full-text searches every session (title and envelope text), " +
+    "`sessions export <name>` renders one session as a Markdown, JSON or " +
+    "self-contained HTML document, `sessions fork <name>` copies a session " +
+    "(or a prefix) into a new session file with a local lineage link, " +
+    "`sessions rewind <name> --turns <n>` drops the last n operator turns " +
+    "from a session, `sessions import <file>` brings one exported session " +
+    "into the store (strict validation, dense seq renumbering, atomic write; " +
+    "no metadata sidecar), `sessions repair <name>` repairs a torn trailing " +
+    "record, `sessions lock` reports writer-lock status, `sessions unlock` " +
+    "safely removes a stale lock, and `sessions pin <name>` / `sessions " +
+    "unpin <name>` set the session's pinned metadata flag (idempotent). " +
+    "`sessions undo <name>` previews/apply/discards a workspace-bound run's " +
+    "captured file mutations through the session's linked workspace. " +
+    "`sessions migrate` moves flat `<sessions-dir>/<name>.jsonl` files into " +
+    "the project/session directory layout (`<project>/<name>/session.jsonl` " +
+    "plus `meta.json` and `events.jsonl`), preserving bytes and sidecars; " +
+    "`--dry-run` reports the plan. `sessions backup` takes a quiescent local " +
+    "snapshot of the sessions store into `--out`, writing " +
+    "`backup-manifest.json` last (no remote upload). `--compress` gzips each " +
+    "file and writes a v2 manifest (plain backups stay v1). `--dry-run` " +
+    "reports what would be copied. `sessions restore` verifies a backup " +
+    "manifest and restores it atomically into `--sessions-dir`; stored " +
+    "hashes/sizes are verified first, compressed entries are decompressed " +
+    "with a bounded output, and uncompressed hashes are verified before " +
+    "anything replaces the target. Verification or lock refusal writes " +
+    "nothing, and `--force` replaces a non-empty target but preserves the " +
+    "previous target on failure. Session names resolve with or without the " +
+    ".jsonl suffix.",
   flags: [
     "sessions-dir",
     "json",
@@ -1059,7 +1070,7 @@ defineCommand({
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/migrate/import/backup/restore result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/migrate/import/backup/restore/lock/unlock result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",
@@ -1075,7 +1086,7 @@ defineCommand({
     discard: "undo: drop the record and collect unreferenced blobs (cannot combine with --apply)",
     "dry-run": "repair/migrate/import/backup/restore: report the plan without writing",
     force:
-      "migrate/import/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); import may replace an existing session atomically; backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure",
+      "migrate/import/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); import may replace an existing session atomically; backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure; unlock: remove a malformed/unknown-shape or unknown-liveness lock (live locks are still refused)",
   },
   details: [
     "Subcommands:",
@@ -1093,6 +1104,8 @@ defineCommand({
     "  restore         verify and atomically restore a backup into --sessions-dir",
     "  pin <name>      mark a session as pinned in its metadata",
     "  unpin <name>    clear a session's pinned metadata flag",
+    "  lock            show writer-lock status (absent/live/stale/unknown/malformed)",
+    "  unlock          safely remove a stale writer lock (identity-checked)",
   ],
   examples: [
     "two-brothers sessions",
@@ -1122,6 +1135,10 @@ defineCommand({
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --dry-run --json",
     "two-brothers sessions restore --from sessions-backup --sessions-dir sessions-restored",
     "two-brothers sessions restore --from sessions-backup --sessions-dir sessions --force --json",
+    "two-brothers sessions lock --sessions-dir sessions",
+    "two-brothers sessions lock --json --sessions-dir sessions",
+    "two-brothers sessions unlock --sessions-dir sessions",
+    "two-brothers sessions unlock --force --json --sessions-dir sessions",
   ],
 });
 

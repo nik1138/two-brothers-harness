@@ -15,6 +15,7 @@ import "./relaxedparse.test.ts";
 import "./graph.test.ts";
 import "./session.test.ts";
 import "./sessionlayout.test.ts";
+import "./sessionlock.test.ts";
 import "./serverlayout.test.ts";
 import "./sessionsmigrate.test.ts";
 import "./sessionbackup.test.ts";

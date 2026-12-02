@@ -131,6 +131,10 @@ import {
   SessionLayoutLockedError,
 } from "./sessionlayout.ts";
 import {
+  inspectSessionWriterLock,
+  unlockSessionWriterLock,
+} from "./sessionlock.ts";
+import {
   RUNS_LIST_DEFAULT_LIMIT,
   RUNS_LIST_MAX_LIMIT,
   RUNS_SHOW_DEFAULT_LIMIT,
@@ -3710,6 +3714,61 @@ function rewindSessionCommand(
 }
 
 /**
+ * `sessions lock [--sessions-dir D] [--json]`: read-only writer-lock status.
+ * Reports absent/live/stale/unknown/malformed with owner/pid/created and a
+ * bounded human line. Exit 0 always (status is diagnostic, not an error).
+ */
+function lockSessionCommand(
+  sessionsDir: string,
+  args: string[],
+  jsonMode: boolean,
+  io: CliIO,
+): number {
+  if (args.length > 0) {
+    return sessionsUsageError(`unexpected argument: ${args.join(" ")}`, io);
+  }
+  const status = inspectSessionWriterLock(sessionsDir);
+  if (jsonMode) {
+    io.log(JSON.stringify(status));
+  } else {
+    io.log(status.detail);
+  }
+  return 0;
+}
+
+/**
+ * `sessions unlock [--sessions-dir D] [--force] [--json]`: remove only the
+ * exact inspected `.writer.json` lock file, identity-checked before unlink.
+ * Live locks are refused (exit 1). Malformed/unknown-shape/unknown-liveness
+ * locks require --force. Absent lock is an honest no-op (exit 0).
+ */
+function unlockSessionCommand(
+  sessionsDir: string,
+  args: string[],
+  force: boolean,
+  jsonMode: boolean,
+  io: CliIO,
+): number {
+  if (args.length > 0) {
+    return sessionsUsageError(`unexpected argument: ${args.join(" ")}`, io);
+  }
+  const result = unlockSessionWriterLock(sessionsDir, { force });
+  if (jsonMode) {
+    io.log(JSON.stringify(result));
+  } else if (result.action === "removed") {
+    const r = result.removed;
+    io.log(
+      `removed ${result.status.state} writer lock: owner=${r?.owner ?? "unknown"} pid=${r?.pid ?? "unknown"} created=${r?.created ?? "unknown"}`,
+    );
+  } else if (result.action === "absent") {
+    io.log("no writer lock");
+  } else {
+    io.error(`[error] ${result.detail}`);
+  }
+  return result.ok ? 0 : 1;
+}
+
+/**
  * `sessions repair <name> [--dry-run] [--json]`: repair one repairable session
  * corruption (a torn trailing JSONL record). Unknown name, live writer lock,
  * interior corruption, multiple bad lines or any ambiguity are refusals: exit 1,
@@ -4404,10 +4463,22 @@ async function doSessions(
   if (subcommand === "unpin") {
     return setSessionPinnedCommand(sessionsDir, positionals.slice(1), false, jsonMode, io);
   }
+  if (subcommand === "lock") {
+    return lockSessionCommand(sessionsDir, positionals.slice(1), jsonMode, io);
+  }
+  if (subcommand === "unlock") {
+    return unlockSessionCommand(
+      sessionsDir,
+      positionals.slice(1),
+      values.force === true,
+      jsonMode,
+      io,
+    );
+  }
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin' or 'unpin')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin', 'unpin', 'lock' or 'unlock')`,
   );
 }
 
