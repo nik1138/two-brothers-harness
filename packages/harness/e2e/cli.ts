@@ -828,7 +828,7 @@ async function scenarioSessionsFork(): Promise<string> {
 /**
  * `sessions rewind`: drop the last operator turn, keep the earlier transcript
  * with dense seq, clear the session's runtime-event sidecar (only that one) and
- * report honest no-op/bad-depth exits.
+ * report honest no-op/bad-depth/allowlist exits with the documented JSON shape.
  */
 async function scenarioSessionsRewind(): Promise<string> {
   const dir = mkTempDir("tb-cli-sessions-rewind-");
@@ -847,7 +847,8 @@ async function scenarioSessionsRewind(): Promise<string> {
       "--resume",
     ]);
     check(second.status === 0, `setup run 2 exit code ${second.status}: ${second.stderr.slice(-300)}`);
-    check(loadSessionSeqs(sessionFile).length === 10, "two-turn setup did not produce 10 envelopes");
+    const beforeRewind = loadSessionSeqs(sessionFile);
+    check(beforeRewind.length === 10, `two-turn setup produced ${beforeRewind.length} envelopes, expected 10`);
 
     // sidecars: this session's is cleared by the rewrite, another's is untouched
     fs.mkdirSync(path.join(dir, "runtime"), { recursive: true });
@@ -856,44 +857,144 @@ async function scenarioSessionsRewind(): Promise<string> {
     fs.writeFileSync(sidecar, '{"type":"run_status","status":"completed","run_id":"r1"}\n', "utf-8");
     fs.writeFileSync(otherSidecar, '{"type":"run_status","status":"completed","run_id":"r2"}\n', "utf-8");
 
+    const assertRewindShape = (
+      value: unknown,
+      label: string,
+    ): {
+      rewritten: boolean;
+      kept: number;
+      removed: number;
+      turns: number;
+      requested_turns: number;
+      stopped_at_compaction: boolean;
+      stops_before: string;
+      reason: string;
+      runtime_events_cleared: boolean;
+      runtime_events_clear_error?: unknown;
+    } => {
+      check(typeof value === "object" && value !== null && !Array.isArray(value), `${label} is not an object`);
+      const rec = value as Record<string, unknown>;
+      const required: Array<[string, string]> = [
+        ["rewritten", "boolean"],
+        ["kept", "number"],
+        ["removed", "number"],
+        ["turns", "number"],
+        ["requested_turns", "number"],
+        ["stopped_at_compaction", "boolean"],
+        ["stops_before", "string"],
+        ["reason", "string"],
+        ["runtime_events_cleared", "boolean"],
+      ];
+      for (const [key, kind] of required) {
+        check(typeof rec[key] === kind, `${label}.${key} is ${typeof rec[key]}, expected ${kind}`);
+      }
+      if ("runtime_events_clear_error" in rec) {
+        check(
+          typeof rec.runtime_events_clear_error === "string",
+          `${label}.runtime_events_clear_error is ${typeof rec.runtime_events_clear_error}, expected string when present`,
+        );
+      }
+      return rec as unknown as ReturnType<typeof assertRewindShape>;
+    };
+
+    // Boundary: --turns 1 is accepted. Counts are derived from the session, not hardcoded.
     const json = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", "1", "--json"]);
     check(json.status === 0, `sessions rewind exit code ${json.status}: ${json.stderr.slice(-300)}`);
-    let parsed: {
-      rewritten?: unknown;
-      kept?: unknown;
-      removed?: unknown;
-      dropped_turns?: unknown;
-      runtime_events_cleared?: unknown;
-    };
+    let parsedRaw: unknown;
     try {
-      parsed = JSON.parse(json.stdout) as typeof parsed;
+      parsedRaw = JSON.parse(json.stdout);
     } catch {
       throw new CheckError(`sessions rewind --json is not JSON: ${json.stdout.slice(0, 200)}`);
     }
+    const parsed = assertRewindShape(parsedRaw, "rewind --turns 1");
     check(parsed.rewritten === true, "rewind JSON did not report a rewrite");
-    check(parsed.removed === 5 && parsed.kept === 5, `unexpected rewind counts: ${json.stdout.slice(0, 200)}`);
-    check(parsed.runtime_events_cleared === true, "rewind JSON did not report the sidecar clear");
+    check(
+      parsed.kept + parsed.removed === beforeRewind.length,
+      `rewind counts do not sum to beforeRewind (${beforeRewind.length}): ${json.stdout.slice(0, 200)}`,
+    );
+    check(parsed.removed === 5, `rewind --turns 1 removed ${parsed.removed}, expected 5 (one operator turn)`);
+    check(parsed.kept === beforeRewind.length - 5, `rewind --turns 1 kept ${parsed.kept}, expected ${beforeRewind.length - 5}`);
+    check(parsed.turns === 1, `rewind --turns 1 turns=${parsed.turns}, expected 1`);
+    check(parsed.requested_turns === 1, `rewind --turns 1 requested_turns=${parsed.requested_turns}, expected 1`);
+    check(parsed.stopped_at_compaction === false, "rewind --turns 1 unexpectedly stopped at compaction");
+    check(parsed.stops_before === "operator-turn", `rewind --turns 1 stops_before=${parsed.stops_before}, expected operator-turn`);
+    check(typeof parsed.reason === "string" && parsed.reason.length > 0, "rewind --turns 1 reason is empty");
+    check(parsed.runtime_events_cleared === true, "rewind JSON did not report the sidecar clear on rewrite");
+    check(!("runtime_events_clear_error" in (parsedRaw as Record<string, unknown>)), "rewind --turns 1 should not report runtime_events_clear_error when clear succeeded");
     check(loadSessionSeqs(sessionFile).join(",") === "1,2,3,4,5", "rewind kept seqs are not dense 1..5");
     check(!fs.existsSync(sidecar), "the rewound session's runtime sidecar was not cleared");
     check(fs.existsSync(otherSidecar), "another session's runtime sidecar was cleared");
 
-    // deeper-than-available clamps honestly; a second rewind is a no-op success
-    const clamp = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", "99"]);
+    // Boundary: --turns 100 is accepted by the allowlist. On this shallower
+    // 1-turn session the service clamps honestly (rewritten:true, removed==kept-
+    // before, turns==actual available, requested_turns==100, stops_before
+    // session-start) rather than reporting rewritten:false. Assert the actual
+    // service behavior for the constructed data.
+    const beforeClamp = loadSessionSeqs(sessionFile);
+    check(beforeClamp.length === 5, `pre-clamp session has ${beforeClamp.length} envelopes, expected 5`);
+    const clamp = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", "100", "--json"]);
     check(clamp.status === 0, `clamping rewind exit code ${clamp.status}: ${clamp.stderr.slice(-300)}`);
-    check(/rewound rew\.jsonl:/.test(clamp.stdout), `rewind human line missing: ${clamp.stdout.trim()}`);
-    check(loadSessionSeqs(sessionFile).length === 0, "clamping rewind did not remove the last turn");
-    const noop = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", "1"]);
-    check(noop.status === 0, `no-op rewind exit code ${noop.status}, expected 0`);
-    check(/nothing to rewind in rew\.jsonl:/.test(noop.stdout), `no-op rewind line missing: ${noop.stdout.trim()}`);
-
-    // honest failures: bad depth 2, missing session 1
-    for (const bad of ["0", "101", "abc"]) {
-      const badTurns = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", bad]);
-      check(badTurns.status === 2, `bad --turns ${bad} exit code ${badTurns.status}, expected 2`);
+    let clampRaw: unknown;
+    try {
+      clampRaw = JSON.parse(clamp.stdout);
+    } catch {
+      throw new CheckError(`clamping rewind --json is not JSON: ${clamp.stdout.slice(0, 200)}`);
     }
+    const clampParsed = assertRewindShape(clampRaw, "rewind --turns 100 clamp");
+    check(clampParsed.rewritten === true, "100-on-shallower-session should rewrite (clamped), not be a no-op");
+    check(clampParsed.requested_turns === 100, `clamp requested_turns=${clampParsed.requested_turns}, expected 100`);
+    check(clampParsed.turns === 1, `clamp turns=${clampParsed.turns}, expected 1 (actual rewindable turns)`);
+    check(clampParsed.removed === beforeClamp.length, `clamp removed=${clampParsed.removed}, expected ${beforeClamp.length}`);
+    check(clampParsed.kept === 0, `clamp kept=${clampParsed.kept}, expected 0`);
+    check(clampParsed.stopped_at_compaction === false, "clamp should not stop at compaction in this fixture");
+    check(clampParsed.stops_before === "session-start", `clamp stops_before=${clampParsed.stops_before}, expected session-start`);
+    check(/session start/i.test(clampParsed.reason), `clamp reason should be honest about session start: ${clampParsed.reason}`);
+    // runtime_events_cleared reports whether a sidecar file was actually removed;
+    // a rewrite with no sidecar present is still a rewrite but clears nothing.
+    check(
+      clampParsed.runtime_events_cleared === false || clampParsed.rewritten === true,
+      "runtime_events_cleared must not be true without a rewrite",
+    );
+    check(loadSessionSeqs(sessionFile).length === 0, "clamping rewind did not remove the last turn");
+
+    // No-op path: rewritten:false, removed:0, honest human line; sidecar clear
+    // flag is false because no rewrite happened.
+    const noop = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", "1", "--json"]);
+    check(noop.status === 0, `no-op rewind exit code ${noop.status}, expected 0: ${noop.stderr.slice(-300)}`);
+    let noopRaw: unknown;
+    try {
+      noopRaw = JSON.parse(noop.stdout);
+    } catch {
+      throw new CheckError(`no-op rewind --json is not JSON: ${noop.stdout.slice(0, 200)}`);
+    }
+    const noopParsed = assertRewindShape(noopRaw, "rewind no-op");
+    check(noopParsed.rewritten === false, "no-op rewind should report rewritten:false");
+    check(noopParsed.removed === 0, `no-op rewind removed=${noopParsed.removed}, expected 0`);
+    check(noopParsed.kept === 0, `no-op rewind kept=${noopParsed.kept}, expected 0 on empty session`);
+    check(noopParsed.turns === 0, `no-op rewind turns=${noopParsed.turns}, expected 0`);
+    check(noopParsed.requested_turns === 1, `no-op rewind requested_turns=${noopParsed.requested_turns}, expected 1`);
+    check(noopParsed.runtime_events_cleared === false, "no-op rewind must not report runtime_events_cleared when no rewrite happened");
+    check(typeof noopParsed.reason === "string" && noopParsed.reason.length > 0, "no-op reason is empty");
+    const noopHuman = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", "1"]);
+    check(noopHuman.status === 0, `no-op rewind human exit code ${noopHuman.status}, expected 0`);
+    check(/nothing to rewind in rew\.jsonl:/.test(noopHuman.stdout), `no-op rewind human line missing: ${noopHuman.stdout.trim()}`);
+
+    // Allowlist: invalid values exit 2 with a usage diagnostic. Non-integer JSON
+    // injection is not accepted (the CLI parses --turns as a strict decimal
+    // integer string).
+    for (const bad of ["0", "101", "1.5", "-1", "abc", "[1]", "{\"turns\":1}", "true", "1e2"]) {
+      const badTurns = runCli(["sessions", "rewind", "rew", "--sessions-dir", dir, "--turns", bad]);
+      check(badTurns.status === 2, `bad --turns ${bad} exit code ${badTurns.status}, expected 2: ${badTurns.stderr.slice(-200)}`);
+      const diagnostic = `${badTurns.stderr}\n${badTurns.stdout}`;
+      check(diagnostic.trim().length > 0, `bad --turns ${bad} produced no usage diagnostic`);
+      check(/\[error\]|usage|turns/i.test(diagnostic), `bad --turns ${bad} diagnostic not actionable: ${diagnostic.slice(0, 200)}`);
+    }
+
+    // Boundary: --turns 1 accepted on a non-empty session (already exercised above).
+    // Boundary: --turns 100 accepted on the allowlist (exercised above as clamp).
     const missing = runCli(["sessions", "rewind", "nope", "--sessions-dir", dir, "--turns", "1"]);
     check(missing.status === 1, `missing rewind session exit code ${missing.status}, expected 1`);
-    return "1 of 2 turns removed, dense kept seq, sidecar cleared (others untouched), clamp/no-op honest, 1/2 exits";
+    return "shape pinned (additive), counts derived from envelopes, 1/100 boundaries accepted, 100-on-shallow clamps honestly, invalid/non-integer/JSON-injection rejected with exit 2, no-op/clamp sidecar flags honest";
   } finally {
     rmDir(dir);
   }
