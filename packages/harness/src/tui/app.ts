@@ -369,6 +369,16 @@ import {
   searchHistoryKey,
   type HistorySearchState,
 } from "./view/historysearch.ts";
+import { renderRunsOverlay } from "./view/runshistory.ts";
+import {
+  closeRunHistoryDetail,
+  createRunHistoryState,
+  moveRunHistorySelection,
+  openRunHistoryDetail,
+  selectedRun,
+  type RunHistoryState,
+} from "./runshistory.ts";
+import { listRuns, showRun } from "../runhistory.ts";
 import {
   createPaletteState,
   handlePaletteKey,
@@ -1619,6 +1629,7 @@ type Overlay =
   | { kind: "palette"; state: PaletteState }
   | { kind: "help"; state: HelpState }
   | { kind: "history-search"; state: HistorySearchState }
+  | { kind: "runs"; state: RunHistoryState }
   | {
       kind: "picker";
       title: string;
@@ -2881,6 +2892,15 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       }).lines;
       return renderBox(lines, { width: boxW, title: "HISTORY", theme });
     }
+    if (overlay.kind === "runs") {
+      const boxW = Math.max(40, Math.min(Math.max(columns - 4, 40), 96));
+      const boxH = Math.max(10, Math.min(Math.max(rows - 4, 10), 28));
+      return renderRunsOverlay(overlay.state, {
+        width: boxW,
+        height: boxH,
+        nowSec: Math.floor(Date.now() / 1000),
+      });
+    }
     if (overlay.kind === "picker") {
       const boxW = Math.max(30, Math.min(Math.max(columns - 8, 30), 72));
       const boxH = Math.max(8, Math.min(Math.max(rows - 6, 8), 18));
@@ -3067,6 +3087,167 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   };
 
   /** Open the HELPERS list (or toggle it closed through the same chord). */
+  const currentRunsSessionName = (): string | null => {
+    if (sessionCfg.sessionFile === "") return null;
+    return sessionSidecarKey(sessionCfg.sessionFile, sessionsDir);
+  };
+
+  const runsSidecarPaths = (sessionName: string): string[] => {
+    const paths = new Set<string>();
+    try {
+      const resolved = layout.resolve(sessionName);
+      if (resolved) paths.add(resolved.eventsPath);
+    } catch {
+      // ignore layout resolution errors
+    }
+    paths.add(path.join(sessionsDir, "runtime", sessionName + ".events.jsonl"));
+    return [...paths];
+  };
+
+  const loadRunsState = async (selected = 0): Promise<RunHistoryState> => {
+    if (sessionCfg.sessionFile === "") {
+      return createRunHistoryState({ runs: [], emptyKind: "no-session" });
+    }
+    let sessionsDirStat: fs.Stats | null = null;
+    try {
+      sessionsDirStat = fs.statSync(sessionsDir);
+    } catch {
+      sessionsDirStat = null;
+    }
+    if (!sessionsDirStat || !sessionsDirStat.isDirectory()) {
+      return createRunHistoryState({
+        runs: [],
+        emptyKind: "no-sessions-dir",
+        emptyDetail: sessionsDir,
+      });
+    }
+    const sessionName = currentRunsSessionName();
+    if (!sessionName) {
+      return createRunHistoryState({ runs: [], emptyKind: "no-session" });
+    }
+    let result;
+    try {
+      result = await listRuns({ sessionsDir, session: sessionName });
+    } catch (err) {
+      return createRunHistoryState({
+        runs: [],
+        emptyKind: "unreadable-sidecar",
+        emptyDetail: err instanceof Error ? err.message : String(err),
+      });
+    }
+    if (result.runs.length === 0) {
+      const sidecars = runsSidecarPaths(sessionName);
+      let anyExists = false;
+      let anyUnreadable = false;
+      for (const sp of sidecars) {
+        try {
+          const st = fs.statSync(sp);
+          if (st.isFile()) {
+            anyExists = true;
+            fs.accessSync(sp, fs.constants.R_OK);
+          }
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | undefined)?.code;
+          if (code !== "ENOENT") anyUnreadable = true;
+        }
+      }
+      if (result.skipped_files > 0 || result.limited || anyUnreadable) {
+        return createRunHistoryState({
+          runs: [],
+          scan: { limited: result.limited, skipped_files: result.skipped_files },
+          emptyKind: "unreadable-sidecar",
+          emptyDetail: result.skipped_files > 0 ? `skipped ${result.skipped_files} sidecar file(s)` : undefined,
+        });
+      }
+      if (!anyExists) {
+        return createRunHistoryState({
+          runs: [],
+          scan: { limited: result.limited, skipped_files: result.skipped_files },
+          emptyKind: "missing-sidecar",
+        });
+      }
+      return createRunHistoryState({
+        runs: [],
+        scan: { limited: result.limited, skipped_files: result.skipped_files },
+        emptyKind: "no-runs",
+      });
+    }
+    return createRunHistoryState({
+      runs: result.runs,
+      scan: { limited: result.limited, skipped_files: result.skipped_files },
+      selected,
+    });
+  };
+
+  const openRunsOverlay = async (): Promise<void> => {
+    const state = await loadRunsState(0);
+    overlay = { kind: "runs", state };
+    render();
+  };
+
+  const refreshRunsOverlay = async (): Promise<void> => {
+    if (overlay?.kind !== "runs") return;
+    const prev = overlay.state;
+    const selectedId = prev.detailRunId ?? selectedRun(prev)?.run_id ?? null;
+    const next = await loadRunsState(prev.selected);
+    if (overlay?.kind !== "runs") return;
+    let selectedIdx = next.selected;
+    if (selectedId) {
+      const idx = next.runs.findIndex((r) => r.run_id === selectedId);
+      if (idx >= 0) selectedIdx = idx;
+    }
+    const base = createRunHistoryState({
+      runs: next.runs,
+      scan: next.scan,
+      emptyKind: next.emptyKind ?? undefined,
+      emptyDetail: next.emptyDetail,
+      selected: selectedIdx,
+    });
+    if (prev.view === "detail" && selectedId) {
+      try {
+        const sessionName = currentRunsSessionName();
+        const detail = sessionName
+          ? await showRun({ sessionsDir, runId: selectedId, session: sessionName })
+          : await showRun({ sessionsDir, runId: selectedId });
+        if (overlay?.kind !== "runs") return;
+        if (detail) {
+          overlay = { kind: "runs", state: openRunHistoryDetail(base, detail) };
+          render();
+          return;
+        }
+      } catch {
+        // fall back to list view
+      }
+      if (overlay?.kind !== "runs") return;
+    }
+    overlay = { kind: "runs", state: base };
+    render();
+  };
+
+  const openRunsDetail = async (): Promise<void> => {
+    if (overlay?.kind !== "runs") return;
+    const run = selectedRun(overlay.state);
+    if (!run) return;
+    try {
+      const sessionName = currentRunsSessionName();
+      const detail = sessionName
+        ? await showRun({ sessionsDir, runId: run.run_id, session: sessionName })
+        : await showRun({ sessionsDir, runId: run.run_id });
+      if (overlay?.kind !== "runs") return;
+      if (!detail) {
+        pushToast("warn", "Run not found");
+        render();
+        return;
+      }
+      overlay = { kind: "runs", state: openRunHistoryDetail(overlay.state, detail) };
+      render();
+    } catch (err) {
+      if (overlay?.kind !== "runs") return;
+      pushToast("warn", err instanceof Error ? err.message : String(err));
+      render();
+    }
+  };
+
   const openHelpersOverlay = (): void => {
     if (overlay?.kind === "subagents") {
       overlay = null;
@@ -4943,6 +5124,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "rewind":
         dispatchRewind("");
         break;
+      case "runs":
+        openRunsOverlay();
+        break;
       case "theme":
         cycleTheme();
         break;
@@ -5601,6 +5785,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "agents":
         openHelpersOverlay();
         return true;
+      case "runs":
+        openRunsOverlay();
+        return true;
       default:
         return false;
     }
@@ -5738,6 +5925,39 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       } else {
         overlay = { ...overlay, state: result.state };
       }
+      return;
+    }
+    if (overlay.kind === "runs") {
+      if (key.name === "escape") {
+        if (overlay.state.view === "detail") {
+          overlay = { ...overlay, state: closeRunHistoryDetail(overlay.state) };
+        } else {
+          overlay = null;
+        }
+        render();
+        return;
+      }
+      if (key.name === "r" && !key.ctrl && !key.alt) {
+        refreshRunsOverlay();
+        return;
+      }
+      if (overlay.state.view === "list") {
+        if (key.name === "up") {
+          overlay = { ...overlay, state: moveRunHistorySelection(overlay.state, -1) };
+          render();
+          return;
+        }
+        if (key.name === "down") {
+          overlay = { ...overlay, state: moveRunHistorySelection(overlay.state, 1) };
+          render();
+          return;
+        }
+        if (key.name === "return" || key.name === "enter") {
+          openRunsDetail();
+          return;
+        }
+      }
+      render();
       return;
     }
     if (overlay.kind === "picker") {
@@ -5940,6 +6160,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         return true;
       case "agents":
         openHelpersOverlay();
+        return true;
+      case "runs":
+        openRunsOverlay();
         return true;
       case "copy":
         copyLastReply();

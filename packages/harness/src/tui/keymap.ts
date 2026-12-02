@@ -582,6 +582,15 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
     idleOnly: true,
   },
   {
+    id: "runs",
+    title: "Runs",
+    description: "View persisted run history for the current session.",
+    group: "Session",
+    slash: "runs",
+    keys: [],
+    when: "always",
+  },
+  {
     id: "theme",
     title: "Theme",
     description: "Switch the terminal theme between dark, light and system.",
