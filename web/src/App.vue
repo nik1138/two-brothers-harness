@@ -199,7 +199,7 @@ import TodoPanel from './components/TodoPanel.vue'
 import UsageFooter from './components/UsageFooter.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
-import SessionStatusDialog from './components/SessionStatusDialog.vue'
+import SessionStatusDialog from './components/SessionStatusDialog.vue'\nimport RunHistoryDialog from './components/RunHistoryDialog.vue'
 import PermissionInfoDialog from './components/PermissionInfoDialog.vue'
 import AppIcon from './components/AppIcon.vue'
 import WelcomeHero from './components/WelcomeHero.vue'
@@ -222,7 +222,7 @@ import {
 const sessions = ref<SessionInfo[]>([])
 const workspaces = ref<Workspace[]>([])
 const workspaceFilter = ref<string>('all')
-const selected = ref<string | null>(null)
+const selected = ref<string | null>(null)\nconst runHistorySession = ref<SessionInfo | null>(null)
 /**
  * Workspace picked in the in-place "select a workspace to start" prompt. Kept
  * visible while a bind request is in flight and after it fails (an error never
@@ -3933,6 +3933,15 @@ onUnmounted(() => {
     </div>
     </n-message-provider>
   </n-config-provider>
+
+    <RunHistoryDialog
+      v-if="runHistorySession"
+      :show="!!runHistorySession"
+      :session-name="runHistorySession.name"
+      :session-title="runHistorySession.title || runHistorySession.name"
+      @update:show="(v) => { if (!v) runHistorySession = null }"
+      @close="runHistorySession = null"
+    />
 </template>
 
 <style scoped>

@@ -35,9 +35,7 @@ const emit = defineEmits<{
   deleted: [name: string]
   /** A fork was created under this name; the parent refreshes and opens it. */
   forked: [name: string]
-  /** Pin or unpin this session (optimistic update handled by the parent). */
-  setPinned: [name: string, pinned: boolean]
-}>()
+  /** Pin or unpin this session (optimistic update handled by the parent). */\n  setPinned: [name: string, pinned: boolean]\n  /** Open run history dialog for this session. */\n  openRunHistory: [session: SessionInfo]\n}>()
 
 const message = useMessage()
 

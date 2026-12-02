@@ -1142,3 +1142,23 @@ export interface MetricsSnapshot {
   counters: MetricsCounters
   gauges: MetricsGauges
 }
+
+/** Persisted run history listing for a session (GET /api/sessions/{name}/runs). */
+export interface SessionRunsListResponse {
+  runs: RunRecord[]
+  limited?: boolean
+  skipped_files?: number
+  scanned_bytes?: number
+  [key: string]: unknown
+}
+
+/** Persisted run history detail for a session (GET /api/sessions/{name}/runs/{run_id}). */
+export interface SessionRunDetailResponse {
+  run: RunRecord
+  events: RunEvent[]
+  total_events?: number
+  truncated?: boolean
+  limited?: boolean
+  skipped_files?: number
+  [key: string]: unknown
+}

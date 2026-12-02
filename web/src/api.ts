@@ -1039,6 +1039,28 @@ export async function answerRunQuestion(
   )
 }
 
+
+// -- session run history -------------------------------------------------------
+
+/** List persisted runs for a session (newest-first). Write-tolerant: 404 => older backend. */
+export async function listSessionRuns(session: string, limit?: number): Promise<SessionRunsListResponse> {
+  const q = typeof limit === 'number' && Number.isFinite(limit) ? ?limit= : ''
+  return requestTimed<SessionRunsListResponse>(
+    /api/sessions//runs,
+    READ_TIMEOUT_MS,
+    { validate: (b) => b !== null && typeof b === 'object' && Array.isArray((b as any).runs) },
+  )
+}
+
+/** Get one persisted run detail for a session. Write-tolerant: 404 => older backend. */
+export async function getSessionRun(session: string, runId: string, limit?: number): Promise<SessionRunDetailResponse> {
+  const q = typeof limit === 'number' && Number.isFinite(limit) ? ?limit= : ''
+  return requestTimed<SessionRunDetailResponse>(
+    /api/sessions//runs/,
+    READ_TIMEOUT_MS,
+    { validate: (b) => b !== null && typeof b === 'object' && typeof (b as any).run === 'object' && (b as any).run !== null },
+  )
+}
 // -- run event stream (SSE) -----------------------------------------------------
 
 /** SSE URL for a run; `after` is the last SSE event id already seen. */
