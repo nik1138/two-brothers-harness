@@ -162,6 +162,14 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 | Settings saves fail with `settings.json exists but cannot be read (...); refusing to overwrite it` | The file exists but a permission/sharing violation, antivirus lock or I/O error prevented reading it. Reads fail soft (`GET /api/settings` reports `schema.writable: false`, `readable: false`, `reason`), and every write is refused so the uninspected document is never replaced. | Close whatever holds the file, fix its permissions, then retry. Check the `schema.reason` in `GET /api/settings` for the underlying OS error. Do not delete the file to "fix" it unless you intend to reset settings. |
 | `engine` fails: `Node ... is below the required >= 22.19` | `engine` | Upgrade Node to 22.19 or newer. |
 
+## Session store storage growth
+
+| Symptom | Why | Fix |
+|---|---|---|
+| The sessions directory grows over time even when old sessions are not needed | Derived artifacts accumulate under `undo/`, `spill/`, `runtime/`, and `subagents/`; session JSONL and metadata are kept separately. | Inspect with `two-brothers doctor --sessions-dir <dir>` (`storage` check). Prune old derived artifacts with `two-brothers sessions gc --sessions-dir <dir> --older-than-days <n>`; use `--dry-run --json` first to review counts/bytes. GC never touches session JSONL, `meta.json`, `settings.json`, `workspaces.json`, `.layout.json`, `.writer.json`, or `trash/`. |
+| `sessions gc` refuses with a live writer lock | GC acquires the store writer lock around scan+delete and refuses to delete under a running `serve`/TUI writer. | Stop the live writer, then rerun gc. Use `two-brothers sessions lock --sessions-dir <dir>` to inspect the lock; remove only a provably stale lock with `sessions unlock`. |
+| `sessions gc` exits 1 after reporting failures | Deletions are fail-soft per file; any failed deletion is counted and reported. | Inspect the reported file paths/errors, fix permissions or file locks, and rerun. Use `--json` for machine-readable per-file errors. |
+
 ## A session disappears after a crash
 
 | Symptom | Why | Fix |

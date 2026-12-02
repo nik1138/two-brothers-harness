@@ -190,6 +190,7 @@ import {
   type SessionSearchDoc,
 } from "./sessionsearch.ts";
 import { repairSession, sanitizeRepairResult } from "./sessionrepair.ts";
+import { formatSessionsGcHuman, runSessionsGc, SessionsGcError, validateOlderThanDays } from "./sessionsgc.ts";
 import { rewindSession, validateRewindTurns } from "./sessionrewind.ts";
 import { discoverSkills, type SkillCatalog } from "./skills.ts";
 import {
@@ -3141,6 +3142,7 @@ const SESSIONS_OPTIONS = {
   name: { type: "string" as const },
   turns: { type: "string" as const },
   run: { type: "string" as const },
+  "older-than-days": { type: "string" as const },
   apply: { type: "boolean" as const, default: false },
   discard: { type: "boolean" as const, default: false },
   "dry-run": { type: "boolean" as const, default: false },
@@ -4377,6 +4379,50 @@ async function restoreSessionsCommand(
   return 0;
 }
 
+function gcSessionsCommand(
+  sessionsDir: string,
+  olderThanDaysRaw: unknown,
+  dryRun: boolean,
+  jsonMode: boolean,
+  io: CliIO,
+): number {
+  try {
+    const report = runSessionsGc({
+      sessionsDir,
+      olderThanDays: validateOlderThanDays(olderThanDaysRaw),
+      dryRun,
+    });
+    if (jsonMode) {
+      io.log(JSON.stringify(report));
+    } else {
+      io.log(formatSessionsGcHuman(report));
+    }
+    return report.totals.failed > 0 ? 1 : 0;
+  } catch (exc) {
+    if (exc instanceof SessionsGcError) {
+      if (jsonMode) {
+        io.log(
+          JSON.stringify({
+            ok: false,
+            error: exc.message,
+            exitCode: exc.exitCode,
+          }),
+        );
+      } else {
+        io.error(`[error] ${exc.message}`);
+      }
+      return exc.exitCode;
+    }
+    const msg = exc instanceof Error ? exc.message : String(exc);
+    if (jsonMode) {
+      io.log(JSON.stringify({ ok: false, error: msg, exitCode: 1 }));
+    } else {
+      io.error(`[error] ${msg}`);
+    }
+    return 1;
+  }
+}
+
 async function doSessions(
   argv: string[],
   io: CliIO,
@@ -4503,6 +4549,15 @@ async function doSessions(
       io,
     );
   }
+  if (subcommand === "gc") {
+    return gcSessionsCommand(
+      sessionsDir,
+      values["older-than-days"],
+      values["dry-run"] === true,
+      jsonMode,
+      io,
+    );
+  }
   if (subcommand === "pin") {
     return setSessionPinnedCommand(sessionsDir, positionals.slice(1), true, jsonMode, io);
   }
@@ -4530,7 +4585,7 @@ async function doSessions(
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'lock' or 'unlock')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'gc', 'pin', 'unpin', 'archive', 'unarchive', 'lock' or 'unlock')`,
   );
 }
 

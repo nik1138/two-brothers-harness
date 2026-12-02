@@ -1102,6 +1102,44 @@ Restore preserves `.layout.json` and every top-level entry included in the backu
 so both flat and directory session layouts round-trip through backup/restore,
 including compressed v2 backups.
 
+#### `sessions gc [--sessions-dir <dir>] --older-than-days <n> [--dry-run] [--json]`
+
+Prune old derived artifacts from the sessions store. `sessions gc` only touches
+derived subtrees under the sessions directory:
+
+- `undo/` - workspace undo images
+- `spill/` - tool-result spill files
+- `runtime/` - runtime-event sidecars (`*.events.jsonl`)
+- `subagents/` - helper logs
+
+It never touches session JSONL, `meta.json`, `settings.json`,
+`workspaces.json`, `.layout.json`, `.writer.json`, or `trash/`.
+
+```powershell
+node dist/cli.js sessions gc --sessions-dir sessions --older-than-days 30
+node dist/cli.js sessions gc --sessions-dir sessions --older-than-days 7 --dry-run --json
+```
+
+- **Age threshold:** `--older-than-days <n>` is required. `n` must be a positive
+  integer; `0`, negative, fractional, empty, and non-integer values are refused
+  with exit `2`.
+- **Selection:** a regular file is eligible when its mtime is older than `n`
+  days. Scanning recurses with hard bounds (max entries/depth), never follows
+  symlinks or reparse points, and counts skipped entries. The report includes
+  per-category file counts and bytes, totals, and honest partial/unreadable
+  notes.
+- **Dry run:** `--dry-run` reports what would be removed without deleting files
+  or cleaning directories.
+- **Safety:** gc acquires the store writer lock around scan+delete and refuses a
+  live writer with exit `1` rather than deleting under a running `serve`. A
+  missing sessions directory is reported as an honest empty result. Deletion is
+  fail-soft per file but counted; the command exits `1` if any deletion failed
+  and reports which files failed. Empty directories may be removed only when
+  empty, and category roots are never removed.
+- **Output:** `--json` emits one machine-readable report with `sessionsDir`,
+  `olderThanDays`, `cutoffMs`, `dryRun`, `partial`, `notes`, per-category
+  `files`/`bytes`/`removed`/`failed`/`skipped`/`notes`/`errors`, and `totals`.
+
 ### `runs`
 
 Read-only run history over session runtime sidecars
