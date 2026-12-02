@@ -1002,14 +1002,21 @@ interface PluginInfo {
   description: string;
   roles: string[];
   kind?: string;
+  file?: string;
+  version?: string;
   configSchema?: unknown;
   options?: Record<string, unknown>;
   toolsByScope?: { shared: string[]; senior: string[]; junior: string[] };
+  hooks?: string[];
+  mcpServers?: string[];
+  surfaces?: { commands: boolean; skills: boolean };
 }
 
 interface PluginsView {
+  directory?: string;
   plugins: PluginInfo[];
   errors: Array<{ plugin: string; error: string }>;
+  diagnostics?: string[];
 }
 
 test("GET /api/plugins lists discovered plugins and load errors", async () => {
@@ -1026,13 +1033,19 @@ test("GET /api/plugins lists discovered plugins and load errors", async () => {
       assert.deepEqual(Object.keys(entry ?? {}).sort(), [
         "configSchema",
         "description",
+        "file",
+        "hooks",
         "kind",
+        "mcpServers",
         "name",
         "options",
         "roles",
         "toolsByScope",
       ]);
       assert.equal(entry?.kind, "code");
+      assert.equal(entry?.file, path.join(dir.root, "good.ts"));
+      assert.deepEqual(entry?.hooks, []);
+      assert.deepEqual(entry?.mcpServers, []);
       // additive options/scope surface: no schema -> null, no options -> {},
       // and per-tool scopes come from effectiveToolScope (legacy positional
       // roles stay shared, so both fixture tools land in the shared bucket)
@@ -1043,6 +1056,7 @@ test("GET /api/plugins lists discovered plugins and load errors", async () => {
         senior: [],
         junior: [],
       });
+      assert.equal(res.body.directory, dir.root);
     } finally {
       await srv.close();
     }
@@ -1058,7 +1072,7 @@ test("GET /api/plugins with no plugins dir answers the empty view", async () => 
   try {
     const res = await api<PluginsView>(srv.base, "GET", "/api/plugins");
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { plugins: [], errors: [] });
+    assert.deepEqual(res.body, { directory: missing, plugins: [], errors: [] });
   } finally {
     await srv.close();
   }
@@ -1443,5 +1457,276 @@ test("PUT /api/plugins/{name}/options: 404 unknown, 400 bundle, 409 broken", asy
   } finally {
     dir.cleanup();
     sessions.cleanup();
+  }
+});
+
+test("describe() reports absolute directory/file, code manifest version, bundle file+surfaces, and hook/mcp metadata", async () => {
+  const dir = makePluginsDir({
+    "versioned.ts": [
+      'export const manifest = { name: "versioned", version: "1.2.3" };',
+      "export function register(ctx) {",
+      '  ctx.add_tool("noop", () => "ok");',
+      "}",
+      "",
+    ].join("\n"),
+    "noversion.ts": [
+      'export const manifest = { name: "noversion", version: "" };',
+      "export function register(ctx) {",
+      '  ctx.add_tool("noop", () => "ok");',
+      "}",
+      "",
+    ].join("\n"),
+    "hooked.ts": [
+      'export const mcpServers = { declared: { command: "node", args: ["-e", ""] } };',
+      "export function register(ctx) {",
+      '  ctx.on_hook("before_tool_call", () => {});',
+      '  ctx.on_hook("before_tool_call", () => {});',
+      '  ctx.on_hook("after_tool_call", () => {});',
+      '  ctx.add_mcp_server("runtime", { command: "node", args: ["-e", ""] });',
+      '  ctx.add_mcp_server("runtime", { command: "node", args: ["-e", ""] });',
+      '  ctx.add_tool("noop", () => "ok");',
+      "}",
+      "",
+    ].join("\n"),
+  });
+  // Declarative bundles: commands+skills, commands-only, skills-only, neither.
+  const mkBundle = (name: string, manifest: Record<string, unknown>, dirs: string[]) => {
+    const bdir = path.join(dir.root, name);
+    fs.mkdirSync(bdir, { recursive: true });
+    for (const d of dirs) fs.mkdirSync(path.join(bdir, d), { recursive: true });
+    fs.writeFileSync(path.join(bdir, "plugin.json"), JSON.stringify(manifest), "utf-8");
+  };
+  mkBundle(
+    "both",
+    { name: "both", version: "0.1.0", description: "both", commands: "./commands", skills: "./skills" },
+    ["commands", "skills"],
+  );
+  mkBundle(
+    "cmdonly",
+    { name: "cmdonly", version: "0.2.0", commands: "./commands", skills: "./skills" },
+    ["commands"],
+  );
+  mkBundle(
+    "skillonly",
+    { name: "skillonly", version: "0.3.0", commands: "./commands", skills: "./skills" },
+    ["skills"],
+  );
+  mkBundle("neither", { name: "neither", version: "0.4.0" }, []);
+  try {
+    const manager = await PluginManager.create(dir.root);
+    const view = manager.describe();
+    assert.equal(view.directory, dir.root);
+
+    const versioned = view.plugins.find((p) => p.name === "versioned");
+    assert.ok(versioned);
+    assert.equal(versioned.kind, "code");
+    assert.equal(versioned.file, path.join(dir.root, "versioned.ts"));
+    assert.equal(path.isAbsolute(versioned.file), true);
+    assert.equal(versioned.version, "1.2.3");
+    assert.deepEqual(versioned.hooks, []);
+    assert.deepEqual(versioned.mcpServers, []);
+
+    const noversion = view.plugins.find((p) => p.name === "noversion");
+    assert.ok(noversion);
+    assert.equal(noversion.kind, "code");
+    assert.equal(noversion.file, path.join(dir.root, "noversion.ts"));
+    assert.equal(Object.hasOwn(noversion, "version"), false);
+
+    const hooked = view.plugins.find((p) => p.name === "hooked");
+    assert.ok(hooked);
+    assert.deepEqual(hooked.hooks, ["before_tool_call", "after_tool_call"]);
+    assert.deepEqual(hooked.mcpServers, ["runtime", "declared"]);
+
+    const both = view.plugins.find((p) => p.name === "both");
+    assert.ok(both);
+    assert.equal(both.kind, "bundle");
+    assert.equal(both.file, path.join(dir.root, "both"));
+    assert.equal(both.version, "0.1.0");
+    assert.deepEqual(both.surfaces, { commands: true, skills: true });
+    assert.deepEqual(both.hooks, []);
+    assert.deepEqual(both.mcpServers, []);
+
+    const cmdonly = view.plugins.find((p) => p.name === "cmdonly");
+    assert.ok(cmdonly);
+    assert.deepEqual(cmdonly.surfaces, { commands: true, skills: false });
+
+    const skillonly = view.plugins.find((p) => p.name === "skillonly");
+    assert.ok(skillonly);
+    assert.deepEqual(skillonly.surfaces, { commands: false, skills: true });
+
+    const neither = view.plugins.find((p) => p.name === "neither");
+    assert.ok(neither);
+    assert.deepEqual(neither.surfaces, { commands: false, skills: false });
+  } finally {
+    dir.cleanup();
+  }
+});
+
+test("POST /api/plugins/reload picks up an on-disk edit and keeps selection", async () => {
+  const dir = makePluginsDir({
+    "editable.ts": [
+      'export const description = "v1";',
+      "export function register(ctx) {",
+      '  ctx.add_tool("t1", () => "one");',
+      "}",
+      "",
+    ].join("\n"),
+  });
+  const sessions = tmpdir("tb-sessions-");
+  try {
+    const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
+    try {
+      const seed = await api(srv.base, "PUT", "/api/settings", { plugins: ["editable"] });
+      assert.equal(seed.status, 200);
+
+      const before = await api<PluginsView>(srv.base, "GET", "/api/plugins");
+      assert.equal(before.status, 200);
+      const old = before.body.plugins.find((p) => p.name === "editable");
+      assert.equal(old?.description, "v1");
+      assert.deepEqual(old?.toolsByScope?.shared, ["t1"]);
+
+      fs.writeFileSync(
+        path.join(dir.root, "editable.ts"),
+        [
+          'export const description = "v2";',
+          "export function register(ctx) {",
+          '  ctx.add_tool("t2", () => "two");',
+          "}",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+
+      const reloaded = await api<PluginsView>(srv.base, "POST", "/api/plugins/reload");
+      assert.equal(reloaded.status, 200);
+      const fresh = reloaded.body.plugins.find((p) => p.name === "editable");
+      assert.equal(fresh?.description, "v2");
+      assert.deepEqual(fresh?.toolsByScope?.shared, ["t2"]);
+      assert.equal(reloaded.body.directory, dir.root);
+
+      const after = await api<PluginsView>(srv.base, "GET", "/api/plugins");
+      assert.equal(after.status, 200);
+      const agreed = after.body.plugins.find((p) => p.name === "editable");
+      assert.equal(agreed?.description, "v2");
+      assert.deepEqual(agreed?.toolsByScope?.shared, ["t2"]);
+
+      const settings = await api<{ plugins: unknown }>(srv.base, "GET", "/api/settings");
+      assert.deepEqual(settings.body.plugins, ["editable"]);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    dir.cleanup();
+    sessions.cleanup();
+  }
+});
+
+test("POST /api/plugins/reload clears a fixed plugin error", async () => {
+  const dir = makePluginsDir({ "broken.ts": BROKEN_PLUGIN });
+  const sessions = tmpdir("tb-sessions-");
+  try {
+    const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
+    try {
+      const before = await api<PluginsView>(srv.base, "GET", "/api/plugins");
+      assert.deepEqual(
+        before.body.errors.map((e) => e.plugin),
+        ["broken"],
+      );
+
+      fs.writeFileSync(
+        path.join(dir.root, "broken.ts"),
+        [
+          "export function register(ctx) {",
+          '  ctx.add_tool("ok", () => "ok");',
+          "}",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+
+      const reloaded = await api<PluginsView>(srv.base, "POST", "/api/plugins/reload");
+      assert.equal(reloaded.status, 200);
+      assert.deepEqual(reloaded.body.errors, []);
+      assert.ok(reloaded.body.plugins.some((p) => p.name === "broken"));
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    dir.cleanup();
+    sessions.cleanup();
+  }
+});
+
+test("POST /api/plugins/reload reports diagnostics when present and omits when none", async () => {
+  const withDiag = makePluginsDir({
+    "legacy.ts": [
+      "export function register(ctx) {",
+      '  ctx.add_tool("t", () => "ok", "", {}, "junior");',
+      "}",
+      "",
+    ].join("\n"),
+  });
+  try {
+    const srv = await startServer({ pluginsDir: withDiag.root });
+    try {
+      const res = await api<PluginsView>(srv.base, "POST", "/api/plugins/reload");
+      assert.equal(res.status, 200);
+      assert.ok(Array.isArray(res.body.diagnostics));
+      assert.ok(
+        res.body.diagnostics?.some((line) => line.includes("legacy") && line.includes("deprecated")),
+      );
+
+      // Replace with a clean plugin; diagnostics should be omitted.
+      fs.writeFileSync(
+        path.join(withDiag.root, "legacy.ts"),
+        [
+          "export function register(ctx) {",
+          '  ctx.add_tool("t", () => "ok", { description: "ok" });',
+          "}",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      const clean = await api<PluginsView>(srv.base, "POST", "/api/plugins/reload");
+      assert.equal(clean.status, 200);
+      assert.equal(Object.hasOwn(clean.body, "diagnostics"), false);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    withDiag.cleanup();
+  }
+});
+
+test("concurrent POST /api/plugins/reload return 200 and GET is consistent", async () => {
+  const dir = makePluginsDir({
+    "good.ts": GOOD_PLUGIN,
+  });
+  try {
+    const srv = await startServer({ pluginsDir: dir.root });
+    try {
+      const [a, b] = await Promise.all([
+        api<PluginsView>(srv.base, "POST", "/api/plugins/reload"),
+        api<PluginsView>(srv.base, "POST", "/api/plugins/reload"),
+      ]);
+      assert.equal(a.status, 200);
+      assert.equal(b.status, 200);
+      const after = await api<PluginsView>(srv.base, "GET", "/api/plugins");
+      assert.equal(after.status, 200);
+      assert.deepEqual(
+        after.body.plugins.map((p) => p.name).sort(),
+        ["good"],
+      );
+      assert.deepEqual(after.body.errors, []);
+      // Both reload responses are consistent with the final state shape.
+      for (const res of [a.body, b.body]) {
+        assert.deepEqual(res.plugins.map((p) => p.name).sort(), ["good"]);
+        assert.deepEqual(res.errors, []);
+      }
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    dir.cleanup();
   }
 });
