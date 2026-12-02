@@ -227,7 +227,9 @@ async function applyOptions(descriptor: PluginDescriptor) {
     <section class="plugin-code-section" aria-label="Code plugins">
       <div class="plugin-section-head">
         <h3 class="plugin-section-title">Code plugins</h3>
-        <span class="plugin-section-count">{{ codePlugins.length }}</span>
+        <span class="plugin-section-count">
+          {{ codePlugins.length }} plugin{{ codePlugins.length === 1 ? '' : 's' }}
+        </span>
       </div>
 
       <p v-if="codePlugins.length === 0" class="plugin-empty">
@@ -248,6 +250,12 @@ async function applyOptions(descriptor: PluginDescriptor) {
             <div class="plugin-card-heading">
               <h4 class="plugin-card-title">{{ descriptor.name }}</h4>
               <span class="plugin-kind">code</span>
+              <span
+                class="plugin-state"
+                :class="isEnabled(descriptor.name) ? 'plugin-state-on' : 'plugin-state-off'"
+              >
+                {{ isEnabled(descriptor.name) ? 'enabled' : 'disabled' }}
+              </span>
               <span v-if="descriptor.version" class="plugin-card-version">{{ descriptor.version }}</span>
             </div>
             <label class="plugin-enable-label">
@@ -347,7 +355,9 @@ async function applyOptions(descriptor: PluginDescriptor) {
     <section v-if="bundles.length" class="bundle-list" aria-label="Always-on bundles">
       <div class="plugin-section-head">
         <h3 class="plugin-section-title">Always on</h3>
-        <span class="plugin-section-count">{{ bundles.length }}</span>
+        <span class="plugin-section-count">
+          {{ bundles.length }} bundle{{ bundles.length === 1 ? '' : 's' }}
+        </span>
       </div>
       <p class="bundle-list-lead">Bundles cannot be disabled and take no options.</p>
       <div class="bundle-list-items">
@@ -575,6 +585,26 @@ async function applyOptions(descriptor: PluginDescriptor) {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   padding: 1px 5px;
+  background: var(--surface-raised);
+}
+
+.plugin-state {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-radius: var(--radius-sm);
+  padding: 1px 5px;
+  border: 1px solid var(--border-subtle);
+}
+
+.plugin-state-on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.plugin-state-off {
+  color: var(--text-secondary);
   background: var(--surface-raised);
 }
 
