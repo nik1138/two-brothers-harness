@@ -1,6 +1,6 @@
 /**
- * File-configured rebinding for the allowlisted global and transcript TUI
- * commands.
+ * File-configured rebinding for the allowlisted global, app-namespace and
+ * transcript TUI commands.
  *
  * The configuration surface is a plain, versioned JSON document written by the
  * operator or by the in-TUI editor (`/keys edit`, which captures a chord and
@@ -14,13 +14,16 @@
  * { "version": 1, "bindings": { "palette": ["ctrl+g"], "help": ["f2"], "stash": ["ctrl+u"] } }
  * ```
  *
- * `version: 2` adds the transcript read-side actions in an explicit
- * `transcript` section while `bindings` keeps the same three globals:
+ * `version: 2` keeps the same shape and adds two extension points: the
+ * `transcript` section for transcript read-side actions, and extra app-namespace
+ * command ids in `bindings` (the app namespace covers `app`, `composer`,
+ * `transcript` and `always` scopes — commands that stay dead inside modal
+ * scopes). v1 documents may only name the three globals in `bindings`.
  *
  * ```json
  * {
  *   "version": 2,
- *   "bindings": { "palette": ["ctrl+g"] },
+ *   "bindings": { "palette": ["ctrl+g"], "find": ["ctrl+shift+f"] },
  *   "transcript": { "tool-expand": ["ctrl+y"], "copy": ["ctrl+k"], "panel": ["ctrl+b"] }
  * }
  * ```
@@ -61,17 +64,25 @@
  *   from whichever chord the command carries);
  * - `stash` — stash/restore the composer draft (a one-slot, non-typing global
  *   action; no mutation of the workspace or the session);
+ * - `find` — open transcript find (app scope; dead inside modal scopes);
+ * - `agents` — open the helpers list (app scope; dead inside modal scopes);
+ * - `steer` — steer the running turn (composer scope; dead inside modal scopes);
+ * - `external-edit` — open the draft in $VISUAL/$EDITOR (composer scope,
+ *   idle-only; dead inside modal scopes; its refusal rules stay unchanged);
  * - `tool-expand` — expand/collapse the newest tool result (app scope);
  * - `copy` — copy the newest committed reply (app scope);
  * - `panel` — show or hide the status panel (app scope).
  *
- * The three globals live in the top-level `bindings` section (v1 and v2); the
- * transcript read-side actions live in `transcript` (v2 only). The first slice
- * keeps the conflict model global-app-safe: a rebound chord is rejected if it
- * is printable/typing, already bound to any fixed chord in the app-resolvable
- * set, duplicated across rebound commands, or held by another rebindable
- * command unless that command moves/resets. Modal surfaces (approval, find,
- * mention picker, composer, overlays) stay fixed.
+ * `bindings` is the app namespace (composer + transcript + always): v1 allows
+ * only the three globals (`palette`, `help`, `stash`); v2 additionally allows
+ * the app-namespace openers/actions above (`find`, `agents`, `steer`,
+ * `external-edit`). Transcript read-side actions live in `transcript` (v2 only).
+ * The conflict model stays global-app-safe: a rebound chord is rejected if it is
+ * printable/typing, already bound to any fixed chord in the app-resolvable set,
+ * duplicated across rebound commands, or held by another rebindable command
+ * unless that command moves/resets. Modal surfaces (approval, find bar, mention
+ * picker, overlays) stay fixed; co-live cross-namespace reuse (R6) is not
+ * enabled.
  *
  * Everything else is intentionally fixed: typing/prompt-insertion keys and
  * newline/submit (`submit`, `newline`, `complete`), Escape/quit layering
@@ -143,8 +154,19 @@ export const TUI_KEYS_MAX_BYTES = 16 * 1024;
 /** Upper bound on chords for one command (e.g. the help overlay has two). */
 export const TUI_KEYS_MAX_CHORDS_PER_COMMAND = 4;
 
-/** The three global chords rebindable in v1 and v2 (top-level `bindings`). */
+/**
+ * Global chords rebindable in every keys-document version (top-level
+ * `bindings`). These are the original v1 allowlist and must stay legal in v1.
+ */
 export const REBINDABLE_GLOBAL_COMMAND_IDS = ["palette", "help", "stash"] as const;
+
+/**
+ * App-namespace openers/actions rebindable in v2 `bindings` (S2/S3): they live
+ * in the app scope (composer + transcript + always) and stay dead inside modal
+ * scopes (find/mention/approval) exactly like their defaults. v1 documents may
+ * not name them; v2 extends the `bindings` allowlist to include them.
+ */
+export const REBINDABLE_APP_COMMAND_IDS = ["find", "agents", "steer", "external-edit"] as const;
 
 /** Transcript read-side actions rebindable in v2 (`transcript` section). */
 export const REBINDABLE_TRANSCRIPT_COMMAND_IDS = ["tool-expand", "copy", "panel"] as const;
@@ -152,11 +174,15 @@ export const REBINDABLE_TRANSCRIPT_COMMAND_IDS = ["tool-expand", "copy", "panel"
 /** Every command id a keys file may rebind. */
 export const REBINDABLE_TUI_COMMAND_IDS = [
   ...REBINDABLE_GLOBAL_COMMAND_IDS,
+  ...REBINDABLE_APP_COMMAND_IDS,
   ...REBINDABLE_TRANSCRIPT_COMMAND_IDS,
 ] as const;
 
 /** One rebindable global command id. */
 export type RebindableGlobalCommandId = (typeof REBINDABLE_GLOBAL_COMMAND_IDS)[number];
+
+/** One rebindable app-namespace command id (v2 `bindings`). */
+export type RebindableAppCommandId = (typeof REBINDABLE_APP_COMMAND_IDS)[number];
 
 /** One rebindable transcript command id. */
 export type RebindableTranscriptCommandId =
@@ -406,6 +432,7 @@ function parseBindingsSection(
   raw: unknown,
   section: "bindings" | "transcript",
   source: string,
+  version: 1 | 2,
 ): { bindings: Record<string, readonly KeyChord[]>; diagnostics: string[] } {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return {
@@ -413,15 +440,24 @@ function parseBindingsSection(
       diagnostics: [`${source}: "${section}" must be an object mapping command ids to chord arrays`],
     };
   }
-  const allowed =
-    section === "bindings" ? REBINDABLE_GLOBAL_COMMAND_IDS : REBINDABLE_TRANSCRIPT_COMMAND_IDS;
-  const other =
-    section === "bindings" ? REBINDABLE_TRANSCRIPT_COMMAND_IDS : REBINDABLE_GLOBAL_COMMAND_IDS;
+  const allowed: readonly string[] =
+    section === "bindings"
+      ? version === 2
+        ? [...REBINDABLE_GLOBAL_COMMAND_IDS, ...REBINDABLE_APP_COMMAND_IDS]
+        : REBINDABLE_GLOBAL_COMMAND_IDS
+      : REBINDABLE_TRANSCRIPT_COMMAND_IDS;
+  // v1 has no transcript section, so non-global ids are simply unknown in v1.
+  const other: readonly string[] =
+    version === 1
+      ? []
+      : section === "bindings"
+        ? REBINDABLE_TRANSCRIPT_COMMAND_IDS
+        : [...REBINDABLE_GLOBAL_COMMAND_IDS, ...REBINDABLE_APP_COMMAND_IDS];
   const bindings: Record<string, readonly KeyChord[]> = {};
   const diagnostics: string[] = [];
   for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!(allowed as readonly string[]).includes(id)) {
-      if ((other as readonly string[]).includes(id)) {
+    if (!allowed.includes(id)) {
+      if (other.includes(id)) {
         diagnostics.push(`${source}: "${id}" does not belong in "${section}"`);
       } else {
         diagnostics.push(`${source}: unknown or non-rebindable command id "${id}"`);
@@ -497,7 +533,7 @@ export function parseTuiKeysDocument(text: string, source: string): TuiKeysParse
     if (rawBindings === undefined) {
       return { version: 1, bindings: {}, transcript: {}, diagnostics: [] };
     }
-    const parsed = parseBindingsSection(rawBindings, "bindings", source);
+    const parsed = parseBindingsSection(rawBindings, "bindings", source, 1);
     if (parsed.diagnostics.length > 0) {
       return { version: null, bindings: {}, transcript: {}, diagnostics: parsed.diagnostics };
     }
@@ -516,12 +552,12 @@ export function parseTuiKeysDocument(text: string, source: string): TuiKeysParse
   let transcript: Record<string, readonly KeyChord[]> = {};
   const diagnostics: string[] = [];
   if (record.bindings !== undefined) {
-    const parsed = parseBindingsSection(record.bindings, "bindings", source);
+    const parsed = parseBindingsSection(record.bindings, "bindings", source, 2);
     diagnostics.push(...parsed.diagnostics);
     bindings = parsed.bindings;
   }
   if (record.transcript !== undefined) {
-    const parsed = parseBindingsSection(record.transcript, "transcript", source);
+    const parsed = parseBindingsSection(record.transcript, "transcript", source, 2);
     diagnostics.push(...parsed.diagnostics);
     transcript = parsed.bindings;
   }
@@ -631,6 +667,11 @@ export function readTuiKeysFile(
 }
 
 const GLOBAL_SET: ReadonlySet<string> = new Set(REBINDABLE_GLOBAL_COMMAND_IDS);
+const APP_SET: ReadonlySet<string> = new Set(REBINDABLE_APP_COMMAND_IDS);
+const BINDINGS_SET: ReadonlySet<string> = new Set([
+  ...REBINDABLE_GLOBAL_COMMAND_IDS,
+  ...REBINDABLE_APP_COMMAND_IDS,
+]);
 const TRANSCRIPT_SET: ReadonlySet<string> = new Set(REBINDABLE_TRANSCRIPT_COMMAND_IDS);
 
 function validateBindingSection(
@@ -717,7 +758,7 @@ export function resolveTuiCommands(
 
   const seen = new Map<string, { commandId: string; chord: KeyChord }>();
   const overridden = new Map<string, readonly KeyChord[]>();
-  validateBindingSection("bindings", GLOBAL_SET, bindingEntries, knownIds, seen, overridden, diagnostics);
+  validateBindingSection("bindings", BINDINGS_SET, bindingEntries, knownIds, seen, overridden, diagnostics);
   validateBindingSection("transcript", TRANSCRIPT_SET, transcriptEntries, knownIds, seen, overridden, diagnostics);
 
   // A rebinding must never shadow a fixed registry chord (the operator has no
@@ -876,7 +917,7 @@ export function tuiKeyBindingsFromCommands(
 ): TuiKeysBindingsDocument {
   const bindings: Record<string, readonly KeyChord[]> = {};
   const transcript: Record<string, readonly KeyChord[]> = {};
-  for (const id of REBINDABLE_GLOBAL_COMMAND_IDS) {
+  for (const id of [...REBINDABLE_GLOBAL_COMMAND_IDS, ...REBINDABLE_APP_COMMAND_IDS]) {
     const current = commands.find((command) => command.id === id);
     const fallback = TUI_COMMANDS.find((command) => command.id === id);
     const currentKeys = current?.keys ?? [];
@@ -963,23 +1004,23 @@ function nonEmptyBindings(
  * The versioned document for a validated binding set. Chords are written in
  * the parser's canonical spec form (`[ctrl+][shift+][alt+]key`) and commands in
  * the allowlist's fixed order, so the same bindings always produce the same
- * bytes. Writes v1 when only globals are overridden, v2 when transcript
- * overrides are present.
+ * bytes. Writes v1 when only the three global chords are overridden; writes v2
+ * when any app-namespace binding or transcript override is present.
  */
 export function serializeTuiKeysDocument(
   bindings: TuiKeysBindings,
   transcript: TuiKeysBindings = {},
 ): string {
-  const writtenBindings = nonEmptyBindings(REBINDABLE_GLOBAL_COMMAND_IDS, bindings);
+  const writtenGlobals = nonEmptyBindings(REBINDABLE_GLOBAL_COMMAND_IDS, bindings);
+  const writtenApp = nonEmptyBindings(REBINDABLE_APP_COMMAND_IDS, bindings);
+  const writtenBindings = { ...writtenGlobals, ...writtenApp };
   const writtenTranscript = nonEmptyBindings(REBINDABLE_TRANSCRIPT_COMMAND_IDS, transcript);
-  if (Object.keys(writtenTranscript).length > 0) {
-    return `${JSON.stringify(
-      { version: 2, bindings: writtenBindings, transcript: writtenTranscript },
-      null,
-      2,
-    )}\n`;
+  if (Object.keys(writtenApp).length > 0 || Object.keys(writtenTranscript).length > 0) {
+    const doc: Record<string, unknown> = { version: 2, bindings: writtenBindings };
+    if (Object.keys(writtenTranscript).length > 0) doc.transcript = writtenTranscript;
+    return `${JSON.stringify(doc, null, 2)}\n`;
   }
-  return `${JSON.stringify({ version: 1, bindings: writtenBindings }, null, 2)}\n`;
+  return `${JSON.stringify({ version: 1, bindings: writtenGlobals }, null, 2)}\n`;
 }
 
 /** Outcome of one keys-file write: `ok` or one honest, actionable error. */
@@ -1328,7 +1369,7 @@ export function resolvedTuiKeysWatchState(
   return watch ?? "off";
 }
 
-/** The three effective global chords as `palette Ctrl+P · help ? / F1 · stash Ctrl+O`. */
+/** The effective chords for one rebindable command group. */
 function keySummary(
   ids: readonly RebindableTuiCommandId[],
   commands: readonly TuiCommand[],
@@ -1345,6 +1386,11 @@ function keySummary(
 /** The three effective global chords as `palette Ctrl+P · help ? / F1 · stash Ctrl+O`. */
 export function globalKeySummary(commands: readonly TuiCommand[]): string {
   return keySummary(REBINDABLE_GLOBAL_COMMAND_IDS, commands);
+}
+
+/** The effective app-namespace opener/action chords (v2 `bindings`). */
+export function appKeySummary(commands: readonly TuiCommand[]): string {
+  return keySummary(REBINDABLE_APP_COMMAND_IDS, commands);
 }
 
 /** The effective transcript read-side chords. */
@@ -1374,17 +1420,18 @@ export function boundTuiKeysNotice(text: string): string {
 }
 
 /**
- * The `/keys show` lines: effective global and transcript chords, the captured
- * source (resolved path, origin, schema version, last load state), the honest
- * watch state and the last diagnostics. The source line never claims overrides
- * are active when the defaults are in force, and distinguishes "loaded" from
- * absence/failure.
+ * The `/keys show` lines: effective global, app-namespace and transcript
+ * chords, the captured source (resolved path, origin, schema version, last load
+ * state), the honest watch state and the last diagnostics. The source line never
+ * claims overrides are active when the defaults are in force, and distinguishes
+ * "loaded" from absence/failure.
  */
 export function describeTuiKeys(
   commands: readonly TuiCommand[],
   status: TuiKeysStatus,
 ): string[] {
   const lines = [`keys: ${globalKeySummary(commands)}`];
+  lines.push(`app keys: ${appKeySummary(commands)}`);
   lines.push(`transcript keys: ${transcriptKeySummary(commands)}`);
   const overrides = hasOverrides(REBINDABLE_TUI_COMMAND_IDS, commands);
   if (status.source === null) {
