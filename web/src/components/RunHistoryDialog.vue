@@ -29,7 +29,13 @@ const listNotes = ref('')
 const selectedRunId = ref<string | null>(null)
 const detail = ref<SessionRunDetailResponse | null>(null)
 
+/** Monotonic tokens: a stale response must never write the current dialog state. */
+let listRequest = 0
+let detailRequest = 0
+
 function resetState() {
+  listRequest += 1
+  detailRequest += 1
   loading.value = false
   loadingDetail.value = false
   error.value = null
@@ -42,11 +48,14 @@ function resetState() {
 
 async function loadList() {
   if (!props.sessionName) return
+  const session = props.sessionName
+  const request = (listRequest += 1)
   loading.value = true
   error.value = null
   unsupported.value = false
   try {
-    const res: SessionRunsListResponse = await listSessionRuns(props.sessionName, 100)
+    const res: SessionRunsListResponse = await listSessionRuns(session, 100)
+    if (request !== listRequest || props.sessionName !== session || !props.show) return
     runs.value = Array.isArray(res.runs) ? res.runs : []
     listNotes.value = formatLimitedNotes({
       limited: res.limited,
@@ -58,6 +67,7 @@ async function loadList() {
       if (first?.run_id) await selectRun(first.run_id)
     }
   } catch (e) {
+    if (request !== listRequest) return
     if (e instanceof ApiError && e.status === 404) {
       unsupported.value = true
       runs.value = []
@@ -67,19 +77,25 @@ async function loadList() {
       runs.value = []
     }
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
 async function selectRun(runId: string) {
   if (!props.sessionName || !runId) return
+  const session = props.sessionName
+  const request = (detailRequest += 1)
   selectedRunId.value = runId
   loadingDetail.value = true
   detail.value = null
   try {
-    const res = await getSessionRun(props.sessionName, runId, 500)
+    const res = await getSessionRun(session, runId, 500)
+    if (request !== detailRequest || props.sessionName !== session || selectedRunId.value !== runId) {
+      return
+    }
     detail.value = res
   } catch (e) {
+    if (request !== detailRequest) return
     if (e instanceof ApiError && e.status === 404) {
       error.value = 'Run details not available (older backend).'
     } else {
@@ -87,7 +103,7 @@ async function selectRun(runId: string) {
     }
     detail.value = null
   } finally {
-    loadingDetail.value = false
+    if (request === detailRequest) loadingDetail.value = false
   }
 }
 

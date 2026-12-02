@@ -497,7 +497,7 @@ onUnmounted(() => {
           data-testid="toggle-archived"
           @click="showArchived = !showArchived"
         >
-          <AppIcon :name="showArchived ? 'archive' : 'archive'" class="icon" />
+          <AppIcon name="archive" class="icon" />
           <span>{{ showArchived ? 'Hide archived' : 'Show archived' }} ({{ archivedTotalCount }})</span>
         </button>
       </div>
