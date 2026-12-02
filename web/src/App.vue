@@ -31,11 +31,9 @@ import {
   listCommands,
   listRuns,
   listSessionSubagents,
-  listSessionTrash,
   listSessions,
   listWorkspaces,
   previewRunUndo,
-  purgeSessionTrashEntry,
   reorderWorkspaces,
   restoreSessionTrash,
   setSessionArchived,
@@ -62,7 +60,6 @@ import type {
   RunUsageByRole,
   SessionInfo,
   SessionRewindResult,
-  SessionTrashEntry,
   SessionTrashRef,
   SettingsView,
   SubagentDetail,
@@ -110,17 +107,9 @@ import {
 } from './sessionFork'
 import type { ForkAvailability } from './sessionFork'
 import {
-  formatTrashBytes,
-  formatTrashDeletedAt,
-  normalizeTrashEntry,
-  sortTrashEntriesNewestFirst,
-  trashListLoadFailureMessage,
-  trashPurgeFailureMessage,
   trashRestoreFailureMessage,
   trashRestoredNotice,
-  trashUnsupportedMessage,
 } from './trashView'
-import type { TrashViewEntry } from './trashView'
 import {
   UNDO_ACTION_LABEL,
   undoActionHint,

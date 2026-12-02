@@ -13,6 +13,7 @@ import {
   formatTrashDeletedAt,
   normalizeTrashEntry,
   sortTrashEntriesNewestFirst,
+  trashEntryMissingMessage,
   trashListLoadFailureMessage,
   trashPurgeFailureMessage,
   trashRestoreFailureMessage,
@@ -85,8 +86,8 @@ async function restore(entry: TrashViewEntry): Promise<void> {
     const status = errStatus(e)
     const detail = errDetail(e)
     if (status === 404) {
-      unsupported.value = true
-      error.value = trashUnsupportedMessage()
+      await refresh()
+      if (!unsupported.value) error.value = trashEntryMissingMessage()
     } else {
       error.value = trashRestoreFailureMessage(status, detail)
     }
@@ -114,8 +115,8 @@ async function purge(entry: TrashViewEntry): Promise<void> {
     const status = errStatus(e)
     const detail = errDetail(e)
     if (status === 404) {
-      unsupported.value = true
-      error.value = trashUnsupportedMessage()
+      await refresh()
+      if (!unsupported.value) error.value = trashEntryMissingMessage()
     } else {
       error.value = trashPurgeFailureMessage(status, detail)
     }

@@ -76,10 +76,15 @@ export function trashListLoadFailureMessage(status?: number): string {
   return `Could not load recently deleted sessions (HTTP ${status ?? 'error'}).`
 }
 
+/** Copy when a trash entry is gone on a backend that supports trash. */
+export function trashEntryMissingMessage(): string {
+  return 'This deleted session is no longer available.'
+}
+
 /** Copy for restoring a trashed session. */
 export function trashRestoreFailureMessage(status?: number, detail?: string): string {
   const d = typeof detail === 'string' ? detail.trim() : ''
-  if (status === 404) return trashUnsupportedMessage()
+  if (status === 404) return trashEntryMissingMessage()
   if (status === 409) return d || 'A session with that name already exists.'
   if (status === 0) return 'The backend is unreachable — nothing was restored.'
   return d || `Could not restore session (HTTP ${status ?? 'error'}).`
@@ -88,7 +93,7 @@ export function trashRestoreFailureMessage(status?: number, detail?: string): st
 /** Copy for permanently deleting one trash entry. */
 export function trashPurgeFailureMessage(status?: number, detail?: string): string {
   const d = typeof detail === 'string' ? detail.trim() : ''
-  if (status === 404) return trashUnsupportedMessage()
+  if (status === 404) return trashEntryMissingMessage()
   if (status === 0) return 'The backend is unreachable — nothing was deleted.'
   return d || `Could not delete permanently (HTTP ${status ?? 'error'}).`
 }

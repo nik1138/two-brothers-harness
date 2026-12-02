@@ -10,6 +10,7 @@ import {
   formatTrashDeletedAt,
   normalizeTrashEntry,
   sortTrashEntriesNewestFirst,
+  trashEntryMissingMessage,
   trashListLoadFailureMessage,
   trashPurgeFailureMessage,
   trashRestoreFailureMessage,
@@ -56,11 +57,19 @@ test('formatTrashDeletedAt handles empty/invalid gracefully', () => {
   assert.equal(formatTrashDeletedAt('not-a-date'), 'not-a-date')
 })
 
-test('failure messages are honest', () => {
+test('failure messages are honest and distinguish 404 contexts', () => {
   assert.match(trashUnsupportedMessage(), /not available/)
+  // List 404 means the backend does not support trash routes.
   assert.match(trashListLoadFailureMessage(404), /not available/)
+  assert.doesNotMatch(trashListLoadFailureMessage(404), /no longer available/)
+
+  // Restore/purge 404 on a supporting backend means the entry is gone/stale.
+  assert.match(trashEntryMissingMessage(), /no longer available/)
+  assert.match(trashRestoreFailureMessage(404), /no longer available/)
+  assert.doesNotMatch(trashRestoreFailureMessage(404), /not available on this backend/)
+  assert.match(trashPurgeFailureMessage(404), /no longer available/)
+  assert.doesNotMatch(trashPurgeFailureMessage(404), /not available on this backend/)
+
   assert.match(trashRestoreFailureMessage(409), /already exists/)
-  assert.match(trashRestoreFailureMessage(404), /not available/)
-  assert.match(trashPurgeFailureMessage(404), /not available/)
   assert.equal(trashRestoredNotice('foo.jsonl'), 'Restored "foo.jsonl" to the session list.')
 })
