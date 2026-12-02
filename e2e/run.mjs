@@ -8151,10 +8151,12 @@ async function scenarioSessionPin(runner) {
       async () => (await rowA.locator('.pin-indicator').count()) > 0,
       { desc: 'pin indicator on the pinned session' },
     )
-    assert.deepEqual(
-      (await groupRows().allTextContents()).slice(0, 2),
-      [SESSION_A, other],
-      'pinned session sorts first within its workspace group',
+    await waitFor(
+      async () => {
+        const order = (await groupRows().allTextContents()).slice(0, 2)
+        return order.length === 2 && order[0] === SESSION_A && order[1] === other
+      },
+      { desc: 'pinned session sorts first within its workspace group' },
     )
     assert.equal(
       await rowA.locator('.pin-indicator').isVisible(),
@@ -8179,10 +8181,12 @@ async function scenarioSessionPin(runner) {
       true,
       'pin indicator survives reload',
     )
-    assert.deepEqual(
-      (await groupRows().allTextContents()).slice(0, 2),
-      [SESSION_A, SESSION_B],
-      'pinned-first ordering survives reload',
+    await waitFor(
+      async () => {
+        const order = (await groupRows().allTextContents()).slice(0, 2)
+        return order.length === 2 && order[0] === SESSION_A && order[1] === SESSION_B
+      },
+      { desc: 'pinned-first ordering survives reload' },
     )
     const reloaded = await (await fetch(`${be.base}/api/sessions`)).json()
     const metaA = reloaded.find((s) => s.title === SESSION_A)
@@ -8196,10 +8200,12 @@ async function scenarioSessionPin(runner) {
       async () => (await rowByTitle(SESSION_A).locator('.pin-indicator').count()) === 0,
       { desc: 'pin indicator removed after unpin' },
     )
-    assert.deepEqual(
-      (await groupRows().allTextContents()).slice(0, 2),
-      initialOrder,
-      'order returns after unpin',
+    await waitFor(
+      async () => {
+        const order = (await groupRows().allTextContents()).slice(0, 2)
+        return order.length === 2 && order[0] === initialOrder[0] && order[1] === initialOrder[1]
+      },
+      { desc: 'order returns after unpin' },
     )
 
     consoleGuard.assertClean()
