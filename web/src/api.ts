@@ -30,6 +30,8 @@ import type {
   SessionForkResult,
   SessionInfo,
   SessionRewindResult,
+  SessionRunDetailResponse,
+  SessionRunsListResponse,
   SessionRuntimeEvents,
   SettingsView,
   SkillInfo,

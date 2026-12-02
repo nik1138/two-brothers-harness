@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, watch } from 'vue'
 import { NButton } from 'naive-ui'
 import { ApiError, getSessionRun, listSessionRuns } from '../api'
@@ -119,7 +119,7 @@ function close() {
     :show="show"
     size="lg"
     title="Run history"
-    :description="sessionTitle ? Session:  : (sessionName ? Session:  : undefined)"
+    :description="sessionTitle ? `Session: ${sessionTitle}` : (sessionName ? `Session: ${sessionName}` : undefined)"
     @update:show="(v) => emit('update:show', v)"
     @close="close"
   >

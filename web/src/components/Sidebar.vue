@@ -102,10 +102,6 @@ const hiddenArchivedMatches = computed(() =>
 )
 const archivedTotalCount = computed(() => archivedSessionCount(props.sessions))
 const archivedToggleVisible = computed(() => archivedTotalCount.value > 0)
-const visibleSessionTotal = computed(() =>
-  showArchived.value ? props.sessions.length : props.sessions.length - hiddenArchivedCount.value,
-)
-
 const filteredWorkspaceName = computed(() => {
   if (props.workspaceFilter === 'all') return null
   return props.workspaces.find((w) => w.id === props.workspaceFilter)?.name ?? 'this workspace'
