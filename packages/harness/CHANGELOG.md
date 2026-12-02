@@ -494,6 +494,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the bundles in a read-only "Always on" list. No backend change. Tests:
   `web/tests/pluginSelection.test.ts`; docs: `docs/plugins.md`.
 
+- **Web: Run history dialog** — Session row menu action "Run history…" opens a read-only dialog for the current session: lists persisted runs (newest-first) with status/age/duration/usage when present, loads a bounded timeline on selection, shows honest empty/loading/error and limited/truncated/skipped notes; tolerant of older backends (404 shows an unsupported/empty state). Pure formatting in web/src/runHistoryView.ts with unit tests.
+
 ### Changed
 
 - **Serve run admission is workspace-gated:** an unbound `POST /api/run` /

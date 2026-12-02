@@ -202,6 +202,7 @@ import UsageFooter from './components/UsageFooter.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
 import SessionStatusDialog from './components/SessionStatusDialog.vue'
+import RunHistoryDialog from './components/RunHistoryDialog.vue'
 import PermissionInfoDialog from './components/PermissionInfoDialog.vue'
 import AppIcon from './components/AppIcon.vue'
 import WelcomeHero from './components/WelcomeHero.vue'
@@ -225,6 +226,7 @@ const sessions = ref<SessionInfo[]>([])
 const workspaces = ref<Workspace[]>([])
 const workspaceFilter = ref<string>('all')
 const selected = ref<string | null>(null)
+const runHistorySession = ref<SessionInfo | null>(null)
 /**
  * Workspace picked in the in-place "select a workspace to start" prompt. Kept
  * visible while a bind request is in flight and after it fails (an error never
@@ -3126,6 +3128,11 @@ function onStopShortcut(e: KeyboardEvent): void {
   }
 }
 
+/** Open the read-only persisted run-history dialog for one session. */
+function openRunHistory(session: SessionInfo): void {
+  runHistorySession.value = session
+}
+
 /** Pin/unpin a session optimistically; roll back and report one bounded error on failure. */
 async function onSessionPinned(name: string, pinned: boolean): Promise<void> {
   const before = sessions.value.find((session) => session.name === name)?.pinned === true
@@ -3470,6 +3477,7 @@ onUnmounted(() => {
       @forked="onSessionForked"
       @set-pinned="onSessionPinned"
       @set-archived="onSessionArchived"
+      @open-run-history="openRunHistory"
       @rename-workspace="openWorkspaceRename"
       @move-workspace="onMoveWorkspace"
       :theme-mode="themeMode"
@@ -3955,6 +3963,14 @@ onUnmounted(() => {
       v-if="permissionOpen"
       @close="permissionOpen = false"
       @open-settings="permissionOpen = false; openSettings('permissions')"
+    />
+    <RunHistoryDialog
+      v-if="runHistorySession"
+      :show="!!runHistorySession"
+      :session-name="runHistorySession.name"
+      :session-title="runHistorySession.title || runHistorySession.name"
+      @update:show="(v) => { if (!v) runHistorySession = null }"
+      @close="runHistorySession = null"
     />
     </div>
     </n-message-provider>

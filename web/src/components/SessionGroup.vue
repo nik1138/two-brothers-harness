@@ -57,6 +57,8 @@ const emit = defineEmits<{
   setPinned: [name: string, pinned: boolean]
   /** Archive or unarchive a session (optimistic update handled by the shell). */
   setArchived: [name: string, archived: boolean]
+  /** Open the read-only run-history dialog for a session. */
+  openRunHistory: [session: SessionInfo]
   /** Header actions menu: rename this workspace. */
   renameWorkspace: [id: string]
   /** Header actions menu: move this workspace by `delta` slots (-1/+1). */
@@ -428,6 +430,7 @@ onUnmounted(removeMenuListeners)
         @forked="emit('forked', $event)"
         @set-pinned="(name: string, pinned: boolean) => emit('setPinned', name, pinned)"
         @set-archived="(name: string, archived: boolean) => emit('setArchived', name, archived)"
+        @open-run-history="(s: SessionInfo) => emit('openRunHistory', s)"
       />
     </ul>
 

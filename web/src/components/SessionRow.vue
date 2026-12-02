@@ -39,6 +39,8 @@ const emit = defineEmits<{
   setPinned: [name: string, pinned: boolean]
   /** Archive or unarchive this session (optimistic update handled by the parent). */
   setArchived: [name: string, archived: boolean]
+  /** Open run history dialog for this session. */
+  openRunHistory: [session: SessionInfo]
 }>()
 
 const message = useMessage()
@@ -231,6 +233,11 @@ function togglePin() {
 function toggleArchive() {
   closeMenu(false)
   emit('setArchived', props.session.name, !(props.session.archived === true))
+}
+
+function openRunHistory() {
+  closeMenu(false)
+  emit('openRunHistory', props.session)
 }
 
 /** Leave the inline editor and put focus back on the row's menu trigger. */
@@ -483,6 +490,18 @@ onUnmounted(() => {
           >
             <AppIcon name="archive" class="icon" />
             <span>{{ session.archived ? 'Unarchive' : 'Archive' }}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="row-menu-item"
+            aria-label="Run history"
+            data-menu-action="run-history"
+            :disabled="busy"
+            @click="openRunHistory"
+          >
+            <AppIcon name="panel" class="icon" />
+            <span>Run history…</span>
           </button>
           <button
             type="button"
