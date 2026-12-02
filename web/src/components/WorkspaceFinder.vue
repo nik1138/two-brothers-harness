@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import type { InputInst } from 'naive-ui'
-import { ApiError, browseFs, listWorkspaces, pickDirectory } from '../api'
+import { ApiError, browseFs, cancelPickDirectory, listWorkspaces, pickDirectory } from '../api'
 import { readRecentWorkspaces, recordRecentWorkspace } from '../recents'
 import { pathCrumbs, separatorFor } from '../fsPath'
 import type { FsEntry, Workspace } from '../types'
@@ -71,6 +71,8 @@ const recentWorkspaces = ref<Workspace[]>([])
 const lastRequested = ref<string | null>(null)
 /** Native folder dialog in flight (the in-app listing stays usable). */
 const picking = ref(false)
+/** A cancel request for the native dialog is in flight. */
+const cancelling = ref(false)
 /** Outcome of the last system folder dialog action; cleared on navigation. */
 const systemNotice = ref<string | null>(null)
 const systemNoticeAlert = ref(false)
@@ -78,6 +80,8 @@ const systemNoticeAlert = ref(false)
 const listEl = ref<HTMLElement | null>(null)
 const crumbsEl = ref<HTMLElement | null>(null)
 const pathInput = ref<InputInst | null>(null)
+const pickButtonEl = ref<HTMLButtonElement | null>(null)
+const cancelPickEl = ref<HTMLButtonElement | null>(null)
 
 /** Monotonic request token: a slow response from an earlier navigation must
  * never overwrite the listing of a newer one (double-click / Enter spam). */
@@ -161,6 +165,10 @@ async function onSystemPick(): Promise<void> {
   picking.value = true
   systemNotice.value = null
   systemNoticeAlert.value = false
+  await nextTick()
+  // The Choose button disables while the dialog is open, so hand focus to the
+  // action that is still available.
+  cancelPickEl.value?.focus()
   try {
     const result = await pickDirectory(selectedPath.value ?? (displayPath.value || undefined))
     if (!alive || seq !== pickSeq) return
@@ -190,7 +198,59 @@ async function onSystemPick(): Promise<void> {
     }
     systemNoticeAlert.value = true
   } finally {
-    if (alive) picking.value = false
+    if (alive) {
+      // The cancel button (the focused element while pending) leaves the DOM
+      // with the pending state; hand focus back to Choose instead of <body>.
+      const cancelHadFocus =
+        cancelPickEl.value !== null && document.activeElement === cancelPickEl.value
+      picking.value = false
+      if (cancelHadFocus) {
+        await nextTick()
+        pickButtonEl.value?.focus()
+      }
+    }
+  }
+}
+
+/**
+ * Abort the open system dialog instead of waiting for the 4-minute timeout.
+ * The monotonic pick token makes a late pick result stale, so a cancelled
+ * dialog can never navigate or overwrite the current folder. A 409 means the
+ * dialog already closed on its own: settle quietly and refresh nothing.
+ */
+async function onSystemCancel(): Promise<void> {
+  if (props.busy || !picking.value || cancelling.value) return
+  cancelling.value = true
+  // This is now the newest system-picker action: any in-flight result is stale.
+  pickSeq += 1
+  try {
+    await cancelPickDirectory()
+    if (!alive) return
+    picking.value = false
+    systemNotice.value = 'System folder dialog cancelled.'
+    systemNoticeAlert.value = false
+    await nextTick()
+    pickButtonEl.value?.focus()
+  } catch (e) {
+    if (!alive) return
+    if (e instanceof ApiError && e.status === 409) {
+      // The dialog already closed (dismissed, answered or timed out): the
+      // current folder stays intact and there is nothing to refresh.
+      picking.value = false
+      systemNotice.value = 'The system folder dialog already closed.'
+      systemNoticeAlert.value = false
+      await nextTick()
+      pickButtonEl.value?.focus()
+      return
+    }
+    // The cancel request itself failed: the dialog may still be open, so keep
+    // the pending state and let the operator retry.
+    systemNotice.value = errText(e)
+    systemNoticeAlert.value = true
+    await nextTick()
+    cancelPickEl.value?.focus()
+  } finally {
+    if (alive) cancelling.value = false
   }
 }
 
@@ -381,6 +441,7 @@ onMounted(() => {
     <div class="wsf-system">
       <div class="wsf-system-main">
         <button
+          ref="pickButtonEl"
           type="button"
           class="wsf-system-pick"
           :disabled="busy || loading || picking"
@@ -397,9 +458,21 @@ onMounted(() => {
           </svg>
           <span>{{ picking ? 'Waiting for the dialog…' : 'Choose folder…' }}</span>
         </button>
+        <button
+          v-if="picking"
+          ref="cancelPickEl"
+          type="button"
+          class="wsf-system-cancel"
+          :disabled="busy || cancelling"
+          @click="onSystemCancel"
+        >
+          Cancel the system folder dialog
+        </button>
         <p class="wsf-system-hint">Opens the system folder dialog — you can create a new folder there.</p>
       </div>
-      <p v-if="picking" class="wsf-system-notice" role="status">Waiting for the dialog…</p>
+      <p v-if="picking" class="wsf-system-notice" role="status">
+        Waiting for the system folder dialog… Cancel stops waiting without changing the current folder.
+      </p>
       <p
         v-else-if="systemNotice"
         class="wsf-system-notice"
@@ -746,6 +819,31 @@ onMounted(() => {
   flex: none;
   width: 1rem;
   height: 1rem;
+}
+
+.wsf-system-cancel {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wsf-system-cancel:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.wsf-system-cancel:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .wsf-system-hint {

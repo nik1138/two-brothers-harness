@@ -164,12 +164,15 @@ interface RunResult {
   stderr: string;
   error?: NodeJS.ErrnoException;
   timedOut: boolean;
+  /** The caller's AbortSignal fired: this is a cancellation, not a timeout. */
+  cancelled: boolean;
 }
 
 function spawnCapture(
   spawnImpl: SpawnLike,
   command: PickCommand,
   timeoutMs: number,
+  abortSignal?: AbortSignal,
 ): Promise<RunResult> {
   return new Promise((resolve) => {
     let stdout = "";
@@ -177,15 +180,100 @@ function spawnCapture(
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let timedOut = false;
+    let cancelled = false;
     let settled = false;
+    let child: ChildProcess | null = null;
+    let timer: NodeJS.Timeout | null = null;
+    let killTimer: NodeJS.Timeout | null = null;
+    let settleTimer: NodeJS.Timeout | null = null;
+    let onAbort: (() => void) | null = null;
+
+    const clearTimers = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      timer = null;
+      killTimer = null;
+      settleTimer = null;
+    };
+
+    const detachAbort = (): void => {
+      if (onAbort !== null && abortSignal !== undefined) {
+        abortSignal.removeEventListener("abort", onAbort);
+      }
+      onAbort = null;
+    };
 
     const finish = (result: RunResult): void => {
       if (settled) return;
       settled = true;
+      clearTimers();
+      detachAbort();
       resolve(result);
     };
 
-    let child: ChildProcess;
+    const result = (
+      code: number | null,
+      signal: NodeJS.Signals | null,
+      error?: NodeJS.ErrnoException,
+    ): RunResult => ({
+      code,
+      signal,
+      stdout,
+      stderr,
+      ...(error === undefined ? {} : { error }),
+      timedOut,
+      cancelled,
+    });
+
+    const unrefTimer = (value: NodeJS.Timeout): void => {
+      (value as unknown as { unref?: () => void }).unref?.();
+    };
+
+    /** SIGTERM now, SIGKILL when the child ignores it (~2 s), like the timeout path. */
+    const killChild = (): void => {
+      try {
+        child?.kill();
+      } catch {
+        // Best effort: never leave the child running.
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }, 2_000);
+      unrefTimer(killTimer);
+    };
+
+    /**
+     * A killed child can, in principle, never emit `close` (stuck stdio or a
+     * hostile fake). Settle the promise anyway so the endpoint's single-flight
+     * guard is released instead of wedging until restart.
+     */
+    const settleFallback = (): void => {
+      settleTimer = setTimeout(() => {
+        finish(result(null, null));
+      }, 3_000);
+      unrefTimer(settleTimer);
+    };
+
+    /** Abort: mark the run cancelled, kill the dialog, settle bounded. */
+    const beginCancel = (): void => {
+      if (settled || timedOut || cancelled) return;
+      cancelled = true;
+      // The caller already gave up on this dialog; the 4-minute timeout is moot.
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      killChild();
+      // A synchronous close (hostile fake) may already have settled us.
+      if (settled) return;
+      settleFallback();
+    };
+
     try {
       child = spawnImpl(command.command, command.args, {
         windowsHide: true,
@@ -193,15 +281,12 @@ function spawnCapture(
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {
-      const error = err as NodeJS.ErrnoException;
-      finish({ code: null, signal: null, stdout: "", stderr: "", error, timedOut: false });
+      finish(result(null, null, err as NodeJS.ErrnoException));
       return;
     }
+    const spawned = child;
 
-    let settleTimer: NodeJS.Timeout | null = null;
-    let killTimer: NodeJS.Timeout | null = null;
-
-    child.stdout?.on("data", (chunk: Buffer | string) => {
+    spawned.stdout?.on("data", (chunk: Buffer | string) => {
       if (stdoutBytes >= OUTPUT_CAP_BYTES) return;
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
       stdoutBytes += Buffer.byteLength(text, "utf8");
@@ -210,7 +295,7 @@ function spawnCapture(
         stdout = Buffer.from(stdout, "utf8").subarray(0, OUTPUT_CAP_BYTES).toString("utf8");
       }
     });
-    child.stderr?.on("data", (chunk: Buffer | string) => {
+    spawned.stderr?.on("data", (chunk: Buffer | string) => {
       if (stderrBytes >= OUTPUT_CAP_BYTES) return;
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
       stderrBytes += Buffer.byteLength(text, "utf8");
@@ -220,58 +305,32 @@ function spawnCapture(
       }
     });
 
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
+      if (settled || cancelled) return;
       timedOut = true;
-      try {
-        child.kill();
-      } catch {
-        // Best effort: never leave the child running on timeout.
-      }
-      // Escalate on stubborn processes.
-      killTimer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
-      }, 2_000);
-      (killTimer as unknown as { unref?: () => void }).unref?.();
-      // A killed child can, in principle, never emit `close` (stuck stdio or
-      // a hostile fake). Settle the promise anyway so the endpoint's
-      // single-flight guard is released instead of wedging until restart.
-      settleTimer = setTimeout(() => {
-        finish({
-          code: null,
-          signal: null,
-          stdout,
-          stderr,
-          timedOut: true,
-        });
-      }, 3_000);
-      (settleTimer as unknown as { unref?: () => void }).unref?.();
+      killChild();
+      if (settled) return;
+      settleFallback();
     }, timeoutMs);
-    (timer as unknown as { unref?: () => void }).unref?.();
+    unrefTimer(timer);
 
-    child.once("error", (err) => {
-      clearTimeout(timer);
-      if (killTimer !== null) clearTimeout(killTimer);
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      finish({
-        code: null,
-        signal: null,
-        stdout,
-        stderr,
-        error: err as NodeJS.ErrnoException,
-        timedOut,
-      });
+    spawned.once("error", (err) => {
+      finish(result(null, null, err as NodeJS.ErrnoException));
     });
 
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      if (killTimer !== null) clearTimeout(killTimer);
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      finish({ code, signal, stdout, stderr, timedOut });
+    spawned.once("close", (code, signal) => {
+      finish(result(code, signal));
     });
+
+    if (abortSignal !== undefined) {
+      if (abortSignal.aborted) {
+        // The signal was already aborted between the entry check and here.
+        beginCancel();
+      } else {
+        onAbort = beginCancel;
+        abortSignal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
   });
 }
 
@@ -282,6 +341,8 @@ function isEnoent(err: NodeJS.ErrnoException | undefined): boolean {
 export async function pickDirectory(options?: {
   initialPath?: string;
   timeoutMs?: number;
+  /** Cancels the OS dialog (the HTTP route aborts it for `.../cancel`). */
+  signal?: AbortSignal;
   deps?: {
     platform?: NodeJS.Platform;
     spawn?: typeof import("node:child_process").spawn;
@@ -293,6 +354,10 @@ export async function pickDirectory(options?: {
     typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
       ? Math.floor(options.timeoutMs)
       : DEFAULT_TIMEOUT_MS;
+  const signal = options?.signal;
+
+  // An already-cancelled request never opens (or falls back to another) dialog.
+  if (signal?.aborted) return { cancelled: true };
 
   const initial = validInitialPath(options?.initialPath);
   const commands = pickDirectoryCommands(platform, initial);
@@ -304,9 +369,12 @@ export async function pickDirectory(options?: {
   let lastFailure = "";
 
   for (let i = 0; i < commands.length; i++) {
+    if (signal?.aborted) return { cancelled: true };
     const command = commands[i];
-    const result = await spawnCapture(spawnImpl, command, timeoutMs);
+    const result = await spawnCapture(spawnImpl, command, timeoutMs, signal);
 
+    // Cancellation is an operator action, never a timeout or a failure.
+    if (result.cancelled) return { cancelled: true };
     if (result.timedOut) {
       throw new PickDirectoryError("timeout", "the system folder dialog timed out");
     }

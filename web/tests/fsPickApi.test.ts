@@ -3,6 +3,8 @@
  * `pickDirectory` posts to `/api/fs/pick-directory`, sends `initial_path` only
  * when provided, normalizes the 200 picked/cancelled shapes tolerantly, and
  * propagates backend failures as `ApiError` with the original status.
+ * `cancelPickDirectory` posts to `/api/fs/pick-directory/cancel`, normalizes
+ * the 200 cancellation, and surfaces the 409 "no dialog" as `ApiError`.
  *
  * `fetch` is stubbed — no network, no backend.
  *
@@ -11,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { ApiError, pickDirectory } from '../src/api'
+import { ApiError, cancelPickDirectory, pickDirectory } from '../src/api'
 
 interface CapturedCall {
   url: string
@@ -114,5 +116,58 @@ test('pickDirectory propagates ApiError status for 501/409/408', async () => {
     } finally {
       stub.restore()
     }
+  }
+})
+
+test('cancelPickDirectory posts an empty body to /api/fs/pick-directory/cancel', async () => {
+  const stub = stubFetch([{ body: { cancelled: true } }])
+  try {
+    const result = await cancelPickDirectory()
+    assert.deepEqual(result, { cancelled: true })
+    assert.equal(stub.calls.length, 1)
+    assert.equal(stub.calls[0].url, '/api/fs/pick-directory/cancel')
+    assert.equal(stub.calls[0].method, 'POST')
+    assert.deepEqual(stub.calls[0].body, {})
+  } finally {
+    stub.restore()
+  }
+})
+
+test('cancelPickDirectory tolerates a malformed 200 body as a no-op', async () => {
+  const stub = stubFetch([{ body: {} }])
+  try {
+    assert.deepEqual(await cancelPickDirectory(), {})
+  } finally {
+    stub.restore()
+  }
+})
+
+test('cancelPickDirectory propagates the 409 no-dialog detail as ApiError', async () => {
+  const stub = stubFetch([{ status: 409, body: { detail: 'no system folder dialog is open' } }])
+  try {
+    await assert.rejects(cancelPickDirectory(), (e: unknown) => {
+      assert.ok(e instanceof ApiError)
+      assert.equal(e.status, 409)
+      assert.equal(e.message, 'no system folder dialog is open')
+      return true
+    })
+  } finally {
+    stub.restore()
+  }
+})
+
+test('cancelPickDirectory propagates an unreachable backend as ApiError status 0', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = (async () => {
+    throw new Error('connect ECONNREFUSED')
+  }) as typeof fetch
+  try {
+    await assert.rejects(cancelPickDirectory(), (e: unknown) => {
+      assert.ok(e instanceof ApiError)
+      assert.equal(e.status, 0)
+      return true
+    })
+  } finally {
+    globalThis.fetch = original
   }
 })

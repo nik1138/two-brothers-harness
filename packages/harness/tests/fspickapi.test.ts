@@ -15,7 +15,10 @@ interface RunningServer {
 }
 
 async function startServer(
-  pickDirectory: (options: { initialPath?: string }) => Promise<PickDirectoryOutcome>,
+  pickDirectory: (options: {
+    initialPath?: string;
+    signal?: AbortSignal;
+  }) => Promise<PickDirectoryOutcome>,
 ): Promise<RunningServer & { root: string }> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-fspick-api-"));
   const sessionsDir = path.join(root, "sessions");
@@ -56,7 +59,7 @@ async function api<T = unknown>(
 }
 
 test("POST /api/fs/pick-directory: 200 path and forwards initial_path", async () => {
-  const seen: Array<{ initialPath?: string }> = [];
+  const seen: Array<{ initialPath?: string; signal?: AbortSignal }> = [];
   const server = await startServer(async (options) => {
     seen.push(options);
     return { path: "C:\\picked\\workspace" };
@@ -67,7 +70,9 @@ test("POST /api/fs/pick-directory: 200 path and forwards initial_path", async ()
     });
     assert.equal(res.status, 200);
     assert.deepEqual(res.body, { path: "C:\\picked\\workspace" });
-    assert.deepEqual(seen, [{ initialPath: "C:\\start\\here" }]);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].initialPath, "C:\\start\\here");
+    assert.ok(seen[0].signal !== undefined, "the route must pass an AbortSignal");
   } finally {
     await server.close();
   }
@@ -105,6 +110,86 @@ test("POST /api/fs/pick-directory: 409 concurrent while dialog in flight", async
     assert.deepEqual(firstRes.body, { path: "C:\\first" });
   } finally {
     try { resolveFirst({ cancelled: true }); } catch { /* ignore */ }
+    await server.close();
+  }
+});
+
+test("POST /api/fs/pick-directory/cancel: 200 aborts the active pick and releases single-flight", async () => {
+  let resolveAborted!: (value: PickDirectoryOutcome) => void;
+  const aborted = new Promise<PickDirectoryOutcome>((resolve) => {
+    resolveAborted = resolve;
+  });
+  let firstSignal: AbortSignal | undefined;
+  let calls = 0;
+  const server = await startServer(async (options) => {
+    calls += 1;
+    if (calls > 1) return { path: "C:\\after-cancel" };
+    firstSignal = options.signal;
+    if (options.signal === undefined) {
+      // Without a signal the route could not cancel, so park forever.
+      return aborted;
+    }
+    if (options.signal.aborted) {
+      resolveAborted({ cancelled: true });
+    } else {
+      options.signal.addEventListener("abort", () => resolveAborted({ cancelled: true }), {
+        once: true,
+      });
+    }
+    return aborted;
+  });
+  try {
+    // No dialog yet: cancel is a 409, not a crash.
+    const idle = await api<{ detail: string }>(
+      server.base,
+      "/api/fs/pick-directory/cancel",
+      "POST",
+    );
+    assert.equal(idle.status, 409);
+    assert.equal(idle.body.detail, "no system folder dialog is open");
+
+    const pending = api<{ cancelled: boolean }>(
+      server.base,
+      "/api/fs/pick-directory",
+      "POST",
+      {},
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(calls, 1);
+    assert.ok(firstSignal !== undefined, "the pick route must pass an AbortSignal");
+
+    const cancel = await api<{ cancelled: boolean }>(
+      server.base,
+      "/api/fs/pick-directory/cancel",
+      "POST",
+    );
+    assert.equal(cancel.status, 200);
+    assert.deepEqual(cancel.body, { cancelled: true });
+    assert.equal(firstSignal?.aborted, true, "cancel aborts the in-flight pick");
+
+    const picked = await pending;
+    assert.equal(picked.status, 200);
+    assert.deepEqual(picked.body, { cancelled: true });
+
+    // The single-flight guard is released and the dialog is gone.
+    const again = await api<{ detail: string }>(
+      server.base,
+      "/api/fs/pick-directory/cancel",
+      "POST",
+    );
+    assert.equal(again.status, 409);
+    assert.equal(again.body.detail, "no system folder dialog is open");
+
+    const next = await api<{ path: string }>(
+      server.base,
+      "/api/fs/pick-directory",
+      "POST",
+      {},
+    );
+    assert.equal(next.status, 200);
+    assert.deepEqual(next.body, { path: "C:\\after-cancel" });
+  } finally {
+    resolveAborted({ cancelled: true });
     await server.close();
   }
 });
