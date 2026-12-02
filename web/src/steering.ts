@@ -49,6 +49,29 @@ export function isSteerableStatus(status: string | null | undefined): boolean {
   return typeof status === 'string' && (STEERABLE_RUN_STATUSES as readonly string[]).includes(status)
 }
 
+/** True when a queued task can be forced into the current run (current run is running/waiting). */
+export function canForceQueued(status: string | null | undefined): boolean {
+  return isSteerableStatus(status)
+}
+
+/** Notice shown after requesting to force a queued task into the current run. */
+export function queuedForceNotice(position: number): string {
+  const n = Number.isFinite(position) ? Math.max(1, Math.floor(position)) : 1
+  return `Send requested — task #${n} is applied at the current run's next step.`
+}
+
+/** Bounded, honest notice for a failed force request. */
+export function forceQueueFailureNotice(
+  input: { status?: number; detail?: string } | null | undefined,
+): string {
+  const status = typeof input?.status === 'number' ? input.status : 0
+  const detail = typeof input?.detail === 'string' ? input.detail.trim() : ''
+  if (status === 0) return 'The backend is unreachable — the request was not sent.'
+  if (status === 404) return 'That queued task is no longer known — it may have already run or been removed.'
+  if (status === 409) return detail || 'That queued task cannot be sent now.'
+  return detail || `Could not send the queued task (HTTP ${status}).`
+}
+
 /**
  * Where a steer lands for one run status. `running` applies at the next step;
  * `waiting` is parked on an operator approval, so it applies at the next step
