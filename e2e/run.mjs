@@ -6749,6 +6749,174 @@ async function scenarioWorkspaceDrag(runner) {
   }
 }
 
+// -- scenario: workspace system folder picker ----------------------------------
+//
+// The OS folder dialog cannot be opened in CI, so the scenario intercepts
+// POST /api/fs/pick-directory with Playwright route fulfillment and proves the
+// WorkspaceFinder UI uses the endpoint, handles cancel, handles an unsupported
+// platform, and selects/adds a workspace from the returned path.
+
+async function scenarioWorkspaceSystemPicker(runner) {
+  const be = await startBackend({ kind: 'mock' })
+  const { context, page, consoleGuard } = await newScenarioPage()
+  const pickedDir = tmpDir('tb-e2e-ws-system-picker')
+  fs.mkdirSync(pickedDir, { recursive: true })
+  const requests = []
+  const plan = []
+  const routePattern = '**/api/fs/pick-directory'
+  const handler = async (route) => {
+    const req = route.request()
+    let body = null
+    try {
+      body = req.postDataJSON()
+    } catch {
+      body = req.postData()
+    }
+    requests.push({ method: req.method(), body })
+    const next = plan.shift()
+    if (!next) {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'unexpected pick-directory request' }),
+      })
+      return
+    }
+    if (next.status && next.status !== 200) {
+      await route.fulfill({
+        status: next.status,
+        contentType: 'application/json',
+        body: JSON.stringify(next.body ?? {}),
+      })
+      return
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(next.body ?? {}),
+    })
+  }
+  await page.route(routePattern, handler)
+
+  const openAddWorkspaceDialog = async () => {
+    await page.click('button[aria-label="Add workspace"]')
+    const dialog = page.locator('[role="dialog"][aria-label="Add workspace"]')
+    await dialog.waitFor({ state: 'visible' })
+    return dialog
+  }
+
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    const dialog = await openAddWorkspaceDialog()
+
+    // Phase 1 — cancel: no selection, path unchanged, confirm stays disabled.
+    const pathBeforeCancel = (await dialog.locator('.wsf-current-path').innerText()).trim()
+    assert.ok(pathBeforeCancel.length > 0, 'the finder must show a current path before picking')
+    const expectedInitialBody =
+      pathBeforeCancel && pathBeforeCancel !== 'Choose a drive' ? { initial_path: pathBeforeCancel } : {}
+    plan.push({ body: { cancelled: true } })
+    await dialog.locator('.wsf-system-pick').click()
+    await waitFor(
+      async () => (await dialog.locator('.wsf-system-notice').innerText()).trim() === 'No folder selected.',
+      { desc: 'cancel notice after system picker cancel' },
+    )
+    assert.equal(requests.length, 1, 'cancel phase should issue one pick-directory request')
+    assert.equal(requests[0].method, 'POST')
+    assert.deepEqual(
+      requests[0].body,
+      expectedInitialBody,
+      'cancel pick request should carry the current initial path',
+    )
+    const pathAfterCancel = (await dialog.locator('.wsf-current-path').innerText()).trim()
+    assert.equal(pathAfterCancel, pathBeforeCancel, 'cancel must not change the current path')
+    assert.equal(
+      await dialog.getByRole('button', { name: 'Add workspace', exact: true }).isDisabled(),
+      true,
+      'Add workspace must remain disabled when no folder was selected',
+    )
+
+    // Phase 2 — success: selects returned path, enables confirm, adds workspace.
+    plan.push({ body: { path: pickedDir } })
+    await dialog.locator('.wsf-system-pick').click()
+    await waitFor(
+      async () => (await dialog.locator('.wsf-current-path').innerText()).trim() === pickedDir,
+      { desc: 'picked path to become the current path' },
+    )
+    await waitFor(
+      async () => (await dialog.locator('.wsf-system-notice').innerText()).includes('Selected with the system dialog'),
+      { desc: 'success notice after system picker selection' },
+    )
+    assert.equal(requests.length, 2, 'success phase should issue a second pick-directory request')
+    assert.equal(requests[1].method, 'POST')
+    assert.deepEqual(
+      requests[1].body,
+      expectedInitialBody,
+      'success pick request should carry the initial path current before the pick',
+    )
+    assert.equal(
+      await dialog.getByRole('button', { name: 'Add workspace', exact: true }).isDisabled(),
+      false,
+      'Add workspace must be enabled after a successful system pick',
+    )
+
+    await dialog.getByRole('button', { name: 'Add workspace', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden', timeout: 10000 })
+    const pickedName = path.basename(pickedDir)
+    await waitFor(
+      async () => (await workspaceOptions(page)).includes(pickedName),
+      { desc: `workspace filter to include "${pickedName}"` },
+    )
+    const workspaces = await apiCall(be.base, 'GET', '/api/workspaces')
+    assert.equal(workspaces.status, 200, `GET /api/workspaces -> HTTP ${workspaces.status}`)
+    assert.ok(
+      (workspaces.json ?? []).some((workspace) => workspace.path === pickedDir),
+      'GET /api/workspaces must contain the picked path',
+    )
+    await page.unroute(routePattern, handler)
+
+    // Phase 3 — unsupported: 501 shows notice, in-app controls still work.
+    await page.route(routePattern, async (route) => {
+      const req = route.request()
+      let body = null
+      try {
+        body = req.postDataJSON()
+      } catch {
+        body = req.postData()
+      }
+      requests.push({ method: req.method(), body })
+      await route.fulfill({
+        status: 501,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'the system folder dialog is not available on this platform' }),
+      })
+    })
+    const dialog2 = await openAddWorkspaceDialog()
+    await dialog2.locator('.wsf-system-pick').click()
+    await waitFor(
+      async () => (await dialog2.locator('.wsf-system-notice').innerText()).includes('not available here'),
+      { desc: 'unsupported notice after 501 response' },
+    )
+    await dialog2.locator('button[aria-label="Edit path"]').waitFor({ state: 'visible' })
+    assert.equal(
+      await dialog2.locator('button[aria-label="Edit path"]').isVisible(),
+      true,
+      'in-app path controls must remain usable after a 501',
+    )
+    await dialog2.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await dialog2.waitFor({ state: 'hidden', timeout: 10000 })
+    await page.unroute(routePattern)
+
+    consoleGuard.assertClean([/Failed to load resource/])
+    runner.pass('workspace-system-picker')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(pickedDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: persisted reasoning replay ----------------------------------------------
 //
 // The backend persists the model's streamed thinking as ONE bounded `reasoning`
@@ -11206,6 +11374,13 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('workspace-drag')),
           scenarioWorkspaceDrag(currentRunner)
+        ),
+      },
+      {
+        label: 'workspace-system-picker',
+        run: () => (
+          (currentRunner = makeRunner('workspace-system-picker')),
+          scenarioWorkspaceSystemPicker(currentRunner)
         ),
       },
       {
