@@ -493,6 +493,11 @@ import {
   type RegisteredWorkspace,
 } from "./workspace.ts";
 import {
+  PickDirectoryError,
+  pickDirectory as pickDirectoryDefault,
+  type PickDirectoryOutcome,
+} from "./fspick.ts";
+import {
   applyUndo,
   beginUndoCapture,
   collectOrphanBlobs,
@@ -1093,6 +1098,10 @@ export interface ServerOptions {
    */
   beforeRewindRewrite?: (name: string) => void;
   /**
+   * Test seam: native folder picker. Defaults to the real OS dialog.
+   */
+  pickDirectory?: (options: { initialPath?: string }) => Promise<PickDirectoryOutcome>;
+  /**
    * Pinned approval mode for every run this server starts (the `serve`
    * `--approval-mode` flag / `TWO_BROTHERS_APPROVAL_MODE` env). Takes
    * precedence over the persisted `approval_policy` setting and is never
@@ -1421,6 +1430,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   // the session writer lock. A bad boundary value is a startup programming
   // error, never a silently weakened gate.
   const acceptanceOverride = normalizeServerAcceptanceOptions(options.acceptance);
+  const pickDirectoryImpl = options.pickDirectory ?? pickDirectoryDefault;
+  let pickDirectoryInFlight = false;
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : path.join(process.cwd(), "sessions");
@@ -4996,6 +5007,41 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     }),
   );
 
+  routes.push(
+    compileRoute("POST", "/api/fs/pick-directory", async (ctx) => {
+      const remote = ctx.req.socket.remoteAddress ?? "";
+      const loopback =
+        remote === "::1" ||
+        remote.startsWith("127.") ||
+        remote.startsWith("::ffff:127.");
+      if (!loopback) {
+        throw new HttpError(403, "the system folder dialog is only available to local requests");
+      }
+      const body = await ctx.json();
+      if (body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new HttpError(400, "invalid request body");
+      }
+      const rawInitial = (body as Record<string, unknown>).initial_path;
+      if (rawInitial !== undefined && typeof rawInitial !== "string") {
+        throw new HttpError(400, "invalid request body");
+      }
+      const initialPath = typeof rawInitial === "string" ? rawInitial : undefined;
+      if (pickDirectoryInFlight) {
+        throw new HttpError(409, "a system folder dialog is already open");
+      }
+      pickDirectoryInFlight = true;
+      try {
+        const outcome = await pickDirectoryImpl(
+          initialPath === undefined ? {} : { initialPath },
+        );
+        if ("cancelled" in outcome) return { cancelled: true as const };
+        return { path: outcome.path };
+      } finally {
+        pickDirectoryInFlight = false;
+      }
+    }),
+  );
+
   // -- routes: background runs ------------------------------------------------------
 
   routes.push(
@@ -5670,6 +5716,22 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     // answer 409, never a generic 500.
     if (exc instanceof SettingsWriteRefusedError) {
       writeJson(res, 409, { detail: exc.message });
+      return;
+    }
+    if (exc instanceof PickDirectoryError) {
+      if (exc.code === "invalid_initial") {
+        writeJson(res, 400, { detail: exc.message });
+        return;
+      }
+      if (exc.code === "unsupported") {
+        writeJson(res, 501, { detail: "the system folder dialog is not available on this platform" });
+        return;
+      }
+      if (exc.code === "timeout") {
+        writeJson(res, 408, { detail: "the system folder dialog timed out" });
+        return;
+      }
+      writeJson(res, 500, { detail: exc.message });
       return;
     }
     writeJson(res, 500, { detail: errorDetail(exc) });

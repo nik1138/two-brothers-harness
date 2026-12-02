@@ -751,6 +751,7 @@ export {
   type ServerState,
   type ServerHandle,
 } from "./server.ts";
+export { PickDirectoryError, type PickDirectoryOutcome } from "./fspick.ts";
 export * from "./sessionsearch.ts";
 export * from "./subagent.ts";
 export * from "./mentions.ts";
