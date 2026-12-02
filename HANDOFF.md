@@ -27,9 +27,9 @@ Edge headless.
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
 | This session | **Program 13** (2026-12-03): queue **Run next** + additive `queue_position`; loopback native-dialog **Cancel** via `AbortSignal`; plugin `scaffold`/`install` + read-only TUI `/plugins`; `workspaces list|add|remove|rename` + TUI `/workspace` picker; TUI app-namespace keybindings (`find`/`agents`/`steer`/`external-edit`, v2 `bindings`); 30-day trash retention default + list summary; rewind E2E shape/allowlist hardening. Docs refreshed; no dependencies, packaging or version change. **Nothing removed; no branch deleted.** |
 | CI | Results **not observed** (no `gh` CLI). Last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Full package suite **PASS**: **3 449 tests / 3 435 pass / 0 fail / 14 skipped**, exact `node` exit **0**; typecheck/build PASS. Web suite **928/928**, `vue-tsc`/Vite build PASS. Browser matrix **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s** over **55 registry labels / 56 result names**. CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist files) |
-| Linux / WSL | **Not re-run** this program (Windows gates above). Program 12's WSL pass remains the last Linux evidence |
-| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; release rehearsal not run for this wave |
+| Merged-tree package gate | Full package suite **PASS**: **3 449 tests / 3 435 pass / 0 fail / 14 skipped**, exact `node` exit **0**; typecheck/build PASS. Web suite **928/928**, `vue-tsc`/Vite build PASS. Browser matrix **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s** over **55 registry labels / 56 result names**. CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist files). **Release rehearsal PASS 7/7 in 785.5 s** (clean tree → build/check → smoke → tarball 7/7 → pack:check → browser **379.3 s / 0 failures** → clean tree) |
+| Linux / WSL | **PASS** on the merged tree (WSL Ubuntu-24.04, Node v24.16.0): full suite **3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** in **327.8 s**, and `tsc --noEmit` PASS (`.tmp/wsl-final.log` / `/tmp/wsl-run2.log`) |
+| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; the full release rehearsal passed 7/7 (no publish/tag) |
 | Live serve | **Running**: `127.0.0.1:8600`, pid 209216 (started 2026-12-02T11:50:23.927Z), holding a **live** writer lock. Do not `sessions unlock` it; stop the process first. `doctor` warns about the live lock by design |
 | Provider settings | Shape audit 2026-12-03: roles `lmstudio` + `http://localhost:1234/v1` + `lfm3-1.7b`; one encrypted `opencode-go` key and the `lmstudio` provider (including `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`, `ternary-bonsai-2.5-27b`) are stored. The owner should confirm these are the intended live-app settings |
 | Worktrees | **166** registered (158 pre-existing + 8 program-13 lanes); **nothing removed**. Read-only audit `.tmp/d1-inventory-2026-12-03.md` found 5 worktrees/branches with unmerged commits and the old `dev` branch (75), contradicting the 2026-12-02 "no unique work" claim — re-audit before D1 cleanup |
@@ -70,7 +70,8 @@ Edge headless.
 - `queue-run-next` uses a delayed executable-acceptance fixture so the mock
   work run stays `running` while waiters queue; it asserts the promoted run
   starts next after the active stop.
-- WSL/Linux and the release rehearsal were not run this wave; the live serve
+- WSL/Linux re-ran on the merged tree: **3 449 / 3 445 pass / 0 fail / 4
+  Windows-only skips** in 327.8 s plus typecheck PASS. The live serve
   prevented a real-store `sessions gc`/`sessions unlock` (a copy was used for
   the dry-run).
 
