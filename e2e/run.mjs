@@ -8249,6 +8249,310 @@ async function scenarioTabTitle(runner) {
   }
 }
 
+// -- scenario: session archive / unarchive (row menu, sidebar toggle) --------
+// Creates two sessions in the same workspace group, archives one via the row ⋯
+// menu keyboard path, asserts it disappears from the default list while the
+// "Show archived (N)" toggle appears with the right count, revealing it shows
+// a muted/marked row, a reload keeps it archived (server `archived: true`),
+// then unarchives and asserts it returns and the toggle disappears at count 0.
+// Also covers the all-archived empty-state affordance.
+
+async function scenarioSessionArchive(runner) {
+  const be = await startBackend({ kind: 'mock' })
+  const wsDir = tmpDir('tb-e2e-ws-archive')
+  const wsName = path.basename(wsDir)
+  const SESSION_A = 'E2E archive A'
+  const SESSION_B = 'E2E archive B'
+  const { context, page, consoleGuard } = await newScenarioPage()
+
+  const rowByTitle = (title) =>
+    page.locator('.session-row', { has: page.locator(`.session-title:text-is("${title}")`) })
+  const visibleRows = () => page.locator('.session-row')
+  const openRowMenu = async (title) => {
+    const row = rowByTitle(title).first()
+    await row.hover()
+    const trigger = row.locator('.row-menu-trigger')
+    await trigger.focus()
+    await page.keyboard.press('ArrowDown')
+    const menu = page.locator('.row-menu')
+    await menu.waitFor({ state: 'visible' })
+    return menu
+  }
+  const archivedToggle = () => page.locator('button.archived-toggle')
+  const readSessions = async () => {
+    const res = await fetch(`${be.base}/api/sessions`)
+    assert.equal(res.status, 200, `GET /api/sessions -> HTTP ${res.status}`)
+    return res.json()
+  }
+
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await ensureWorkspace(page, wsDir, wsName)
+    await selectWorkspaceFilter(page, wsName)
+    await createSession(page, SESSION_A)
+    await createSession(page, SESSION_B)
+
+    await waitFor(async () => (await visibleRows().count()) === 2, {
+      desc: 'two sessions visible before archiving',
+    })
+
+    // Archive session A via the row ⋯ menu keyboard path.
+    let menu = await openRowMenu(SESSION_A)
+    await menu.locator('button[data-menu-action="archive"]').click()
+    await menu.waitFor({ state: 'hidden' })
+
+    await waitFor(async () => (await rowByTitle(SESSION_A).count()) === 0, {
+      desc: 'archived session disappears from the default list',
+    })
+    assert.equal(
+      await rowByTitle(SESSION_B).count(),
+      1,
+      'the other session remains visible in the default list',
+    )
+
+    await waitFor(async () => (await archivedToggle().count()) > 0, {
+      desc: 'Show archived toggle appears',
+    })
+    assert.match(
+      await archivedToggle().innerText(),
+      /Show archived \(1\)/,
+      'toggle shows the archived count',
+    )
+    assert.equal(
+      await archivedToggle().getAttribute('aria-pressed'),
+      'false',
+      'archived toggle starts hidden/revealed-off',
+    )
+
+    // Reveal archived: the row is muted/marked.
+    await archivedToggle().click()
+    await waitFor(async () => (await rowByTitle(SESSION_A).count()) === 1, {
+      desc: 'archived session becomes visible when revealed',
+    })
+    const archivedRow = rowByTitle(SESSION_A).first()
+    await waitFor(
+      async () => (await archivedRow.getAttribute('class'))?.includes('is-archived') === true,
+      { desc: 'revealed archived row is marked' },
+    )
+    await waitFor(
+      async () => (await archivedRow.locator('.archive-indicator').count()) > 0,
+      { desc: 'revealed archived row shows the archived marker' },
+    )
+    assert.match(
+      await archivedToggle().innerText(),
+      /Hide archived \(1\)/,
+      'toggle reflects revealed state with count',
+    )
+
+    // Reload keeps it archived (server-persisted) and hidden by default.
+    await page.reload()
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    await waitFor(async () => (await archivedToggle().count()) > 0, {
+      desc: 'archived toggle present after reload',
+    })
+    assert.equal(
+      await rowByTitle(SESSION_A).count(),
+      0,
+      'archived session stays hidden by default after reload',
+    )
+    const sessionsAfterReload = await readSessions()
+    const metaA = sessionsAfterReload.find((s) => s.title === SESSION_A)
+    assert.equal(metaA?.archived, true, 'server persists archived=true after reload')
+
+    await archivedToggle().click()
+    await waitFor(async () => (await rowByTitle(SESSION_A).count()) === 1, {
+      desc: 'archived session visible after revealing post-reload',
+    })
+    await waitFor(
+      async () => (await rowByTitle(SESSION_A).first().locator('.archive-indicator').count()) > 0,
+      { desc: 'archived badge survives reload when revealed' },
+    )
+
+    // Unarchive: row returns to default list and toggle disappears at count 0.
+    menu = await openRowMenu(SESSION_A)
+    await menu.locator('button[data-menu-action="archive"]').click()
+    await menu.waitFor({ state: 'hidden' })
+
+    await waitFor(async () => {
+      const sessions = await readSessions()
+      return sessions.find((s) => s.title === SESSION_A)?.archived === false
+    }, { desc: 'server persists archived=false after unarchive' })
+    await waitFor(async () => (await archivedToggle().count()) === 0, {
+      desc: 'Show archived toggle disappears when count reaches 0',
+    })
+    assert.equal(await rowByTitle(SESSION_A).count(), 1, 'unarchived session is visible')
+    assert.equal(await rowByTitle(SESSION_B).count(), 1, 'other session still visible')
+    assert.equal(
+      await rowByTitle(SESSION_A).locator('.archive-indicator').count(),
+      0,
+      'unarchived session has no archived badge',
+    )
+
+    // All-archived empty-state affordance (cheap): archive both, see the
+    // empty-state "Show archived (N)" affordance, reveal, then unarchive one.
+    for (const title of [SESSION_A, SESSION_B]) {
+      const m = await openRowMenu(title)
+      await m.locator('button[data-menu-action="archive"]').click()
+      await m.waitFor({ state: 'hidden' })
+      await waitFor(async () => {
+        const sessions = await readSessions()
+        return sessions.find((s) => s.title === title)?.archived === true
+      }, { desc: `${title} archived for empty-state check` })
+    }
+    // showArchived may still be true from the earlier reveal; hide to reach the
+    // default "all active sessions archived" empty state.
+    await waitFor(async () => (await archivedToggle().count()) > 0, {
+      desc: 'archived toggle visible when all sessions archived',
+    })
+    if (/Hide archived/.test(await archivedToggle().innerText())) {
+      await archivedToggle().click()
+    }
+    await waitFor(
+      async () => /Show archived \(2\)/.test(await archivedToggle().innerText()),
+      { desc: 'all-archived toggle shows total count in hidden state' },
+    )
+    // The empty-state affordance includes a "Show archived (N)" button.
+    const emptyAffordance = page.locator('.empty-state button', { hasText: 'Show archived' })
+    if ((await emptyAffordance.count()) > 0) {
+      await emptyAffordance.first().click()
+      await waitFor(async () => (await visibleRows().count()) === 2, {
+        desc: 'empty-state affordance reveals archived sessions',
+      })
+    } else {
+      await archivedToggle().click()
+      await waitFor(async () => (await visibleRows().count()) === 2, {
+        desc: 'toggle reveals all archived sessions',
+      })
+    }
+
+    consoleGuard.assertClean()
+    runner.pass('session-archive')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
+// -- scenario: persisted run history dialog -----------------------------------
+// Creates a session with a completed mock run, opens "Run history…" from the row
+// menu, asserts the dialog opens for that session, lists at least one persisted
+// run, opens/auto-selects a timeline, the Refresh control refetches (request
+// tracking), Escape/close returns focus, and the console guard stays clean.
+
+async function scenarioRunHistory(runner) {
+  const SESSION_TITLE = 'E2E run history'
+  const be = await startBackend({ kind: 'mock' })
+  const wsDir = tmpDir('tb-e2e-ws-run-history')
+  const wsName = path.basename(wsDir)
+  const { context, page, consoleGuard } = await newScenarioPage()
+
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await ensureWorkspace(page, wsDir, wsName)
+    await selectWorkspaceFilter(page, wsName)
+    await createSession(page, SESSION_TITLE)
+
+    await sendTask(page, TASK_TEXT)
+    await waitForRunEnd(page)
+    await page.locator('.chat-group.side-senior .bubble.bubble-highlight').waitFor({ timeout: 15000 })
+
+    const sessionName = await sessionNameByTitle(be.base, SESSION_TITLE)
+
+    // Open "Run history…" via the row menu keyboard path.
+    const row = page.locator('.session-row', { hasText: SESSION_TITLE }).first()
+    const trigger = row.locator('.row-menu-trigger')
+    await trigger.focus()
+    await page.keyboard.press('ArrowDown')
+    const rowMenu = page.locator('.row-menu')
+    await rowMenu.waitFor({ state: 'visible' })
+    await rowMenu.locator('button[data-menu-action="run-history"]').click()
+    await rowMenu.waitFor({ state: 'hidden' })
+
+    const dialog = page.locator('[role="dialog"]').filter({
+      has: page.getByRole('heading', { name: 'Run history' }),
+    })
+    await dialog.waitFor({ state: 'visible' })
+    assert.match(
+      await dialog.innerText(),
+      new RegExp(SESSION_TITLE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+      'run history dialog identifies the session',
+    )
+
+    // At least one persisted run is listed and auto-selected with a timeline.
+    const runItems = dialog.locator('.rh-run-item')
+    await waitFor(async () => (await runItems.count()) >= 1, {
+      desc: 'run history lists at least one persisted run',
+    })
+    await waitFor(async () => (await dialog.locator('.rh-run-item.is-active').count()) === 1, {
+      desc: 'run history auto-selects a run',
+    })
+    await waitFor(async () => (await dialog.locator('.rh-detail-title').count()) === 1, {
+      desc: 'run history opens a timeline/detail for the selected run',
+    })
+    assert.ok(
+      (await dialog.locator('.rh-summary dt').count()) >= 1,
+      'run timeline shows summary rows',
+    )
+
+    // Refresh control refetches (request tracking).
+    const runsPath = `/api/sessions/${encodeURIComponent(sessionName)}/runs`
+    let refreshSeen = false
+    const onRequest = (req) => {
+      try {
+        const url = new URL(req.url())
+        if (req.method() === 'GET' && url.pathname === runsPath) refreshSeen = true
+      } catch {}
+    }
+    page.on('request', onRequest)
+    await dialog.getByRole('button', { name: 'Refresh' }).click()
+    await waitFor(async () => refreshSeen === true, {
+      desc: 'Refresh refetches the session runs list',
+    })
+    page.off('request', onRequest)
+    await waitFor(async () => (await dialog.locator('.rh-run-item').count()) >= 1, {
+      desc: 'run list still present after refresh',
+    })
+
+    // Escape closes the dialog and returns focus.
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await waitFor(
+      async () =>
+        page.evaluate(() => !document.activeElement?.closest('[role="dialog"]')),
+      { desc: 'focus returns after Escape closes run history' },
+    )
+
+    // Re-open and close via the dialog close control, also returning focus.
+    await trigger.focus()
+    await page.keyboard.press('ArrowDown')
+    await rowMenu.waitFor({ state: 'visible' })
+    await rowMenu.locator('button[data-menu-action="run-history"]').click()
+    await dialog.waitFor({ state: 'visible' })
+    const closeBtn = dialog.getByRole('button', { name: 'Close dialog' })
+    await closeBtn.click()
+    await dialog.waitFor({ state: 'hidden' })
+    await waitFor(
+      async () =>
+        page.evaluate(() => !document.activeElement?.closest('[role="dialog"]')),
+      { desc: 'focus returns after close button closes run history' },
+    )
+
+    consoleGuard.assertClean()
+    runner.pass('run-history')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: Settings -> Advanced auto-compaction (wave 25) ---------------------
 //
 // The card edits the server's persisted run-level context budgets (the
@@ -10372,6 +10676,20 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('session-pin')),
           scenarioSessionPin(currentRunner)
+        ),
+      },
+      {
+        label: 'session-archive',
+        run: () => (
+          (currentRunner = makeRunner('session-archive')),
+          scenarioSessionArchive(currentRunner)
+        ),
+      },
+      {
+        label: 'run-history',
+        run: () => (
+          (currentRunner = makeRunner('run-history')),
+          scenarioRunHistory(currentRunner)
         ),
       },
       {

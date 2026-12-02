@@ -42,6 +42,8 @@ export const HERMETIC_LABELS = Object.freeze([
   'tab-title',
   'session-delete-recreate',
   'session-pin',
+  'session-archive',
+  'run-history',
   'settings-advanced',
   'settings-telemetry',
   'settings-acceptance',
