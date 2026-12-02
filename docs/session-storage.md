@@ -231,16 +231,40 @@ store layout (`.layout.json` selects dirs; absent marker means flat). No
 metadata/title sidecars are created. See
 [`docs/cli-reference.md`](cli-reference.md#sessions-import-file---name-name---sessions-dir-dir---force---dry-run---json).
 
+## Retention
+
+Derived session-store artifacts can grow over time. `sessions gc` prunes only
+derived subtrees under the sessions directory:
+
+- `undo/` - workspace undo images
+- `spill/` - tool-result spill files
+- `runtime/` - runtime-event sidecars (`*.events.jsonl`)
+- `subagents/` - helper logs
+
+It never touches session JSONL, `meta.json`, `settings.json`,
+`workspaces.json`, `.layout.json`, `.writer.json`, or `trash/`.
+
+```powershell
+two-brothers sessions gc --sessions-dir sessions --older-than-days 30
+two-brothers sessions gc --sessions-dir sessions --older-than-days 7 --dry-run --json
+```
+
+`--older-than-days` is a required positive integer. GC acquires the store writer
+lock around scan+delete, refuses a live writer, reports per-category counts and
+bytes, and notes partial/unreadable scans honestly. Deletions are fail-soft per
+file but counted; the command exits `1` if any deletion failed. `--dry-run`
+reports without deleting. Empty directories may be removed only when empty.
+
 ## Operational checks
 
-- `two-brothers doctor --sessions-dir <dir>` checks writability, session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic), and session-store footprint (`storage`: read-only session count/bytes split by layout and bounded `spill`/`undo`/`subagents`/`runtime` bytes; useful for disk-usage inspection).
+- `two-brothers doctor --sessions-dir <dir>` checks writability, session-store integrity (`sessions-integrity`, a warn-only pre-restore diagnostic), and session-store footprint (`storage`: read-only session count/bytes split by layout and bounded `spill`/`undo`/`subagents`/`runtime` bytes; useful for disk-usage inspection). Use `sessions gc` to prune old derived `undo`/`spill`/`runtime`/`subagents` artifacts.
 - `two-brothers sessions repair <name> [--sessions-dir <dir>] [--dry-run] [--json]` repairs exactly one torn trailing JSONL record (the last non-empty line fails to parse and every earlier line parses). It acquires the store writer lock around the read-classify-write window, refuses no good prefix to keep (`no-good-lines`), interior corruption, multiple bad lines, ambiguity, read errors, unknown names, concurrent writes detected by identity recheck (size/mtime/dev/ino), and writer locks it cannot acquire (live holders; stale locks are reclaimed; recent malformed locks may refuse). The repair truncates to the last complete good line, keeps one trailing newline, rewrites atomically in the same directory, and never touches sidecars, metadata, the layout marker, or other sessions. CLI `run`/`chat` bypass the advisory store lock, so exclusion is with lock-honoring writers plus a best-effort identity recheck, not an OS-level CAS.
 - `two-brothers sessions --sessions-dir <dir>` lists both layouts.
-- `serve`/TUI hold `<sessions-dir>/.writer.json` while running; migration and
-  `spill gc` briefly take the same lock and refuse while it names a live pid.
-  `run` and `chat` do not take the store lock, so stop them before migrating
-  or pruning. A crash leaves a stale lock that the next writer reclaims
-  automatically. Operators can inspect the lock with
+- `serve`/TUI hold `<sessions-dir>/.writer.json` while running; migration,
+  `spill gc`, and `sessions gc` briefly take the same lock and refuse while it
+  names a live pid. `run` and `chat` do not take the store lock, so stop them
+  before migrating or pruning. A crash leaves a stale lock that the next writer
+  reclaims automatically. Operators can inspect the lock with
   `two-brothers sessions lock --sessions-dir <dir>` and remove a provably
   stale lock with `two-brothers sessions unlock --sessions-dir <dir>`
   (identity-checked; live locks are refused; malformed/unknown-shape or

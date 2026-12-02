@@ -18,6 +18,7 @@ import "./sessionlayout.test.ts";
 import "./sessionlock.test.ts";
 import "./serverlayout.test.ts";
 import "./sessionsmigrate.test.ts";
+import "./sessionsgc.test.ts";
 import "./sessionbackup.test.ts";
 import "./sessionrestore.test.ts";
 import "./sessionimport.test.ts";

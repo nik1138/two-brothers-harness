@@ -398,6 +398,12 @@ export const FLAGS: Record<string, FlagHelp> = {
       "spill gc: required age threshold as a positive integer with m (minutes), " +
       "h (hours) or d (days)",
   },
+  "older-than-days": {
+    name: "older-than-days",
+    value: "<n>",
+    description:
+      "sessions gc: required age threshold in whole days (positive integer)",
+  },
   "spill-retention-days": {
     name: "spill-retention-days",
     value: "<n>",
@@ -978,7 +984,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, inspect lock and unlock stored sessions",
+  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, gc, inspect lock and unlock stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -993,6 +999,7 @@ defineCommand({
     "sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]",
     "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]",
     "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
+    "sessions gc [--sessions-dir <dir>] --older-than-days <n> [--dry-run] [--json]",
     "sessions pin <name> [--sessions-dir <dir>] [--json]",
     "sessions unpin <name> [--sessions-dir <dir>] [--json]",
     "sessions archive <name> [--sessions-dir <dir>] [--json]",
@@ -1050,8 +1057,14 @@ defineCommand({
     "entries are decompressed with a bounded output, and uncompressed hashes " +
     "are verified before anything replaces the target. Verification or lock " +
     "refusal writes nothing, and `--force` replaces a non-empty target but " +
-    "preserves the previous target on failure. Session names resolve with or " +
-    "without the .jsonl suffix.",  flags: [
+    "preserves the previous target on failure. `sessions gc` prunes derived " +
+    "store artifacts (`undo/`, `spill/`, `runtime/`, `subagents/`) older than " +
+    "`--older-than-days` N (positive integer). It holds the store writer lock " +
+    "around scan+delete, refuses a live writer, never touches session JSONL, " +
+    "metadata, settings, layout/lock markers, or `trash/`, and reports " +
+    "per-category counts/bytes with honest partial/unreadable notes; " +
+    "`--dry-run` reports only. Session names resolve with or without the " +
+    ".jsonl suffix.",  flags: [
     "sessions-dir",
     "json",
     "limit",
@@ -1063,6 +1076,7 @@ defineCommand({
     "name",
     "turns",
     "run",
+    "older-than-days",
     "apply",
     "discard",
     "dry-run",
@@ -1071,7 +1085,7 @@ defineCommand({
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/migrate/import/backup/restore/lock/unlock result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/migrate/import/backup/restore/gc/lock/unlock result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",
@@ -1083,9 +1097,11 @@ defineCommand({
     name: "fork/import: explicit session name (fork default <source>-fork-<k>; import default export name or input file stem; never overwrites without --force on import)",
     turns: "rewind: number of operator turns to remove (strict integer 1-100)",
     run: "undo: run id (default: the session's newest undo record)",
+    "older-than-days":
+      "gc: required positive integer age threshold in days; files older than N days are eligible",
     apply: "undo: restore/delete the reversible files instead of previewing",
     discard: "undo: drop the record and collect unreferenced blobs (cannot combine with --apply)",
-    "dry-run": "repair/migrate/import/backup/restore: report the plan without writing",
+    "dry-run": "repair/migrate/import/backup/restore/gc: report the plan without writing",
     force:
       "migrate/import/backup/restore: bypass the sessions-store single-writer lock where allowed (unsafe; stop the writer first); import may replace an existing session atomically; backup may replace a non-empty --out, restore may replace a non-empty target but never overrides a live target lock and preserves the previous target on failure; unlock: remove a malformed/unknown-shape or unknown-liveness lock (live locks are still refused)",
   },
@@ -1103,6 +1119,7 @@ defineCommand({
     "  import <file>   validate and import one exported session into the store",
     "  backup          snapshot the sessions store into --out (quiescent, local)",
     "  restore         verify and atomically restore a backup into --sessions-dir",
+    "  gc              prune old derived artifacts (undo/spill/runtime/subagents)",
     "  pin <name>      mark a session as pinned in its metadata",
     "  unpin <name>    clear a session's pinned metadata flag",
     "  archive <name>  mark a session as archived in its metadata",
@@ -1138,6 +1155,8 @@ defineCommand({
     "two-brothers sessions backup --sessions-dir sessions --out sessions-backup --dry-run --json",
     "two-brothers sessions restore --from sessions-backup --sessions-dir sessions-restored",
     "two-brothers sessions restore --from sessions-backup --sessions-dir sessions --force --json",
+    "two-brothers sessions gc --older-than-days 30",
+    "two-brothers sessions gc --older-than-days 7 --dry-run --json --sessions-dir sessions",
     "two-brothers sessions lock --sessions-dir sessions",
     "two-brothers sessions lock --json --sessions-dir sessions",
     "two-brothers sessions unlock --sessions-dir sessions",
