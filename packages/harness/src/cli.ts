@@ -170,6 +170,12 @@ import {
 } from "./plugins.ts";
 import { bundleSkillRoots, mergeBundleCommands, mergeBundleSkills } from "./pluginbundle.ts";
 import {
+  installPlugin,
+  scaffoldPlugin,
+  scaffoldErrorExitCode,
+  PluginScaffoldError,
+} from "./pluginscaffold.ts";
+import {
   buildProvider,
   ANTHROPIC_MIN_THINKING_BUDGET,
   DEFAULT_PROVIDER_KIND,
@@ -5210,6 +5216,9 @@ function doSpill(
 const PLUGINS_OPTIONS = {
   "plugins-dir": { type: "string" as const },
   "sessions-dir": { type: "string" as const },
+  name: { type: "string" as const },
+  force: { type: "boolean" as const, default: false },
+  "dry-run": { type: "boolean" as const, default: false },
   json: { type: "boolean" as const, default: false },
   all: { type: "boolean" as const, default: false },
   ...HELP_OPTIONS,
@@ -5431,6 +5440,17 @@ function renderPluginsCheckHuman(report: PluginsListReport, style: CliStyle, all
   return lines;
 }
 
+function pluginsScaffoldError(err: unknown, io: CliIO): number {
+  if (err instanceof PluginScaffoldError) {
+    const code = scaffoldErrorExitCode(err.code);
+    io.error(`[error] ${err.message}`);
+    return code;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  io.error(`[error] ${message}`);
+  return 1;
+}
+
 async function doPlugins(
   argv: string[],
   io: CliIO,
@@ -5445,16 +5465,87 @@ async function doPlugins(
   }
   const subcommand = positionals[0];
   if (subcommand === undefined) {
-    return pluginsUsageError("no subcommand: plugins <list|check> [flags]", io);
-  }
-  if (positionals.length > 1) {
-    return pluginsUsageError(`unexpected argument: ${positionals.slice(1).join(" ")}`, io);
-  }
-  if (subcommand !== "list" && subcommand !== "check") {
     return pluginsUsageError(
-      `unexpected argument '${subcommand}' (plugins takes 'list' or 'check')`,
+      "no subcommand: plugins <list|check|scaffold|install> [flags]",
       io,
     );
+  }
+  if (
+    subcommand !== "list" &&
+    subcommand !== "check" &&
+    subcommand !== "scaffold" &&
+    subcommand !== "install"
+  ) {
+    return pluginsUsageError(
+      `unexpected argument '${subcommand}' (plugins takes 'list', 'check', 'scaffold', or 'install')`,
+      io,
+    );
+  }
+
+  if (subcommand === "scaffold") {
+    if (positionals.length < 2) {
+      return pluginsUsageError("plugins scaffold requires <name>", io);
+    }
+    if (positionals.length > 2) {
+      return pluginsUsageError(`unexpected argument: ${positionals.slice(2).join(" ")}`, io);
+    }
+    const name = positionals[1];
+    try {
+      const result = scaffoldPlugin({
+        name,
+        pluginsDir: typeof values["plugins-dir"] === "string" ? values["plugins-dir"] : undefined,
+        cwd: process.cwd(),
+        force: values.force === true,
+      });
+      if (values.json === true) {
+        io.log(JSON.stringify({ path: result.path, kind: "code", created: result.created }));
+      } else {
+        io.log(`created plugin scaffold: ${result.path}`);
+      }
+      return 0;
+    } catch (err) {
+      return pluginsScaffoldError(err, io);
+    }
+  }
+
+  if (subcommand === "install") {
+    if (positionals.length < 2) {
+      return pluginsUsageError("plugins install requires <source>", io);
+    }
+    if (positionals.length > 2) {
+      return pluginsUsageError(`unexpected argument: ${positionals.slice(2).join(" ")}`, io);
+    }
+    const source = positionals[1];
+    try {
+      const result = installPlugin({
+        source,
+        pluginsDir: typeof values["plugins-dir"] === "string" ? values["plugins-dir"] : undefined,
+        cwd: process.cwd(),
+        name: typeof values.name === "string" ? values.name : undefined,
+        force: values.force === true,
+        dryRun: values["dry-run"] === true,
+      });
+      if (values.json === true) {
+        io.log(
+          JSON.stringify({
+            target: result.target,
+            kind: result.kind,
+            copied: result.copied,
+          }),
+        );
+      } else {
+        const verb = result.copied ? "installed" : "would install";
+        const kindLabel = result.kind === "bundle" ? "bundle" : "plugin";
+        io.log(`${verb} ${kindLabel}: ${result.target}`);
+      }
+      return 0;
+    } catch (err) {
+      return pluginsScaffoldError(err, io);
+    }
+  }
+
+  if (positionals.length > 1) {
+    return pluginsUsageError(`unexpected argument: ${positionals.slice(1).join(" ")}`, io);
   }
   if (subcommand === "list" && values.all === true) {
     return pluginsUsageError("plugins list does not accept --all (use plugins check --all)", io);
