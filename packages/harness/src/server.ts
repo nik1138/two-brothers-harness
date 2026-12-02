@@ -2331,6 +2331,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     injections?: string[],
     onToken?: LiveTokenHook,
     steering?: () => string[],
+    onSteerApplied?: (text: string) => void,
     runIdOf?: () => string | null,
     projectPath?: string | null,
     subagentEndpoint?: RoleEndpoint | null,
@@ -2523,6 +2524,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       // appended as a normal user->senior `message` envelope at the next node
       // boundary / tool-loop iteration. Never an early/faked event.
       ...(steering ? { steering } : {}),
+      ...(onSteerApplied ? { onSteerApplied } : {}),
       // Live thinking/text deltas are only requested when the caller supplied
       // a token sink (the server does that solely for background runs with
       // `stream_tokens: true`): the harness requires both options together,
@@ -2587,6 +2589,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     broker: RunApprovalBroker,
     injections: string[] = [],
     steering?: () => string[],
+    onSteerApplied?: (text: string) => void,
     runIdOf?: () => string | null,
   ): RunJob {
     // The config is built inside the job so a run picks up settings current
@@ -2622,6 +2625,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         // other run leaves the harness on its non-streaming provider path.
         req.stream_tokens === true ? onToken : undefined,
         steering,
+        onSteerApplied,
         runIdOf,
         undefined,
         subagentEndpoint,
@@ -3444,6 +3448,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
             workspace,
             cfg.endpoints,
             prepared.injections,
+            undefined,
             undefined,
             undefined,
             undefined,
@@ -5054,6 +5059,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           broker,
           prepared.injections,
           () => record?.drainSteering() ?? [],
+          (text) => record?.noteSteeringApplied(text),
           () => record?.runId ?? null,
         ),
         effectiveMode(runReq),
@@ -5142,6 +5148,64 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const accepted = result.record;
       if (accepted === null) throw new HttpError(404, "not found");
       return { run_id: accepted.runId, status: accepted.status, pending: result.pending };
+    }),
+  );
+
+  /**
+   * Force a queued run's task into the active (running/waiting) run of the same
+   * session as operator steering. The queued run is cancelled only when the
+   * harness actually applies the steered text; if the active run ends before
+   * applying it, the queued run stays queued and runs normally. No request body,
+   * no fake events, no settings/state mutation beyond the manager call.
+   */
+  routes.push(
+    compileRoute("POST", "/api/runs/{run_id}/force", (ctx) => {
+      const result = state.runs.forceQueued(ctx.params.run_id);
+      if (!result.accepted) {
+        const record = result.record;
+        if (result.reason === "unknown_run" || record === null) {
+          throw new HttpError(404, "not found");
+        }
+        if (result.reason === "not_queued") {
+          throw new HttpError(
+            409,
+            `run is ${record.status}; only a queued run can be forced into the chat`,
+          );
+        }
+        if (result.reason === "invalid_text") {
+          const trimmed = record.task.trim();
+          if (trimmed === "") {
+            throw new HttpError(
+              409,
+              "queued task is empty; only a non-empty queued task can be forced into the chat",
+            );
+          }
+          throw new HttpError(
+            409,
+            `queued task is too long to force (${trimmed.length} chars; max ${STEER_TEXT_MAX_CHARS})`,
+          );
+        }
+        if (result.reason === "no_active_run") {
+          throw new HttpError(
+            409,
+            "no running or approval-parked run in this session to force into",
+          );
+        }
+        if (result.reason === "queue_full") {
+          throw new HttpError(
+            409,
+            `steering queue is full (${result.pending} pending); retry after the run's next step`,
+          );
+        }
+        if (result.reason === "already_forced") {
+          throw new HttpError(409, "this queued task was already sent to the current run");
+        }
+        throw new HttpError(409, "cannot force queued run");
+      }
+      const record = result.record;
+      const into = result.into;
+      if (record === null || into === null) throw new HttpError(404, "not found");
+      return { run_id: record.runId, into: into.runId, pending: result.pending };
     }),
   );
 

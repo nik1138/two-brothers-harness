@@ -1285,6 +1285,13 @@ export interface HarnessOptions {
    */
   steering?: () => string[];
   /**
+   * Called after a drained steering text is actually appended to the run
+   * context. Receives the raw trimmed text (no {@link STEERING_PREFIX}).
+   * Fail-soft: a throwing hook must never break the run. Not called for texts
+   * dropped by the per-run steering cap.
+   */
+  onSteerApplied?: (text: string) => void;
+  /**
    * Per-attempt-timeout diagnostics (`provider.ts`): called at most once per
    * timed-out attempt that will be retried, never when the run is quiet.
    * Defaults to the provider's own sink (`console.error`), so warnings are
@@ -2444,6 +2451,14 @@ export class TwoBrothersHarness {
       this.append(state, "user", "senior", "message", { text: payload });
       appended.push(payload);
       this.steeringCount += 1;
+      const onSteerApplied = this.options.onSteerApplied;
+      if (onSteerApplied) {
+        try {
+          onSteerApplied(text);
+        } catch {
+          // An applied hook must never break the run.
+        }
+      }
     }
     return appended;
   }

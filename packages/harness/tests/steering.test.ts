@@ -1692,3 +1692,302 @@ test("a steer accepted while a run is approval-parked lands after the approval r
     sessions.cleanup();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Force-queued: move a queued task into the active run as operator steering
+// ---------------------------------------------------------------------------
+
+test("RunRecord.steer onApplied fires only on noteSteeringApplied; terminal/drop never invokes it", () => {
+  const record = new RunRecord("run-cb", "s.jsonl", "task");
+  let applied = 0;
+  assert.equal(
+    record.steer("hello", () => {
+      applied += 1;
+    }),
+    true,
+  );
+  assert.equal(record.pendingSteering, 1);
+  const drained = record.drainSteering();
+  assert.deepEqual(drained, ["hello"]);
+  assert.equal(applied, 0, "drain does not invoke onApplied");
+  record.noteSteeringApplied("hello");
+  assert.equal(applied, 1);
+  record.noteSteeringApplied("hello");
+  assert.equal(applied, 1, "idempotent/no-op for already-applied entry");
+  record.noteSteeringApplied("missing");
+  assert.equal(applied, 1, "no-op for unknown text");
+
+  // Drop before apply: drained but never applied, then finish drops callbacks.
+  const record2 = new RunRecord("run-cb2", "s.jsonl", "task");
+  let dropped = 0;
+  record2.steer("late", () => {
+    dropped += 1;
+  });
+  record2.drainSteering();
+  record2.finish();
+  assert.equal(dropped, 0, "finish/drop before apply never invokes callback");
+  record2.noteSteeringApplied("late");
+  assert.equal(dropped, 0, "no-op after finish");
+
+  // Terminal drain drops callbacks without invoking them.
+  const record3 = new RunRecord("run-cb3", "s.jsonl", "task");
+  let droppedTerminal = 0;
+  record3.steer("queued", () => {
+    droppedTerminal += 1;
+  });
+  record3.controller.abort();
+  assert.deepEqual(record3.drainSteering(), []);
+  assert.equal(droppedTerminal, 0);
+  record3.noteSteeringApplied("queued");
+  assert.equal(droppedTerminal, 0);
+
+  // Existing drain/pending behavior unchanged.
+  const plain = new RunRecord("run-plain", "s.jsonl", "task");
+  assert.equal(plain.steer("  a  "), true);
+  assert.equal(plain.steer("b"), true);
+  assert.equal(plain.pendingSteering, 2);
+  assert.deepEqual(plain.drainSteering(), ["a", "b"]);
+  assert.equal(plain.pendingSteering, 0);
+});
+
+test("RunManager.forceQueued accepts queued task, cancels only on apply, and maps rejections", async () => {
+  const manager = new RunManager({ workers: 1 });
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const first = manager.submit("first", "s.jsonl", async () => {
+    await firstGate;
+    return {};
+  });
+  await waitFor(() => first.status === "running");
+
+  const queued = manager.submit("queued task", "s.jsonl", async () => ({}));
+  assert.equal(queued.status, "queued");
+
+  const unknown = manager.forceQueued("missing-run");
+  assert.deepEqual(
+    [unknown.accepted, unknown.record, unknown.into, unknown.reason],
+    [false, null, null, "unknown_run"],
+  );
+
+  const accepted = manager.forceQueued(queued.runId);
+  assert.equal(accepted.accepted, true);
+  assert.equal(accepted.record, queued);
+  assert.equal(accepted.into, first);
+  assert.equal(accepted.pending, 1);
+  assert.equal(queued.status, "queued", "queued run must not be cancelled synchronously");
+
+  // Apply the steered text: only then the queued run is cancelled.
+  assert.deepEqual(first.drainSteering(), ["queued task"]);
+  first.noteSteeringApplied("queued task");
+  assert.equal(queued.status, "cancelled");
+
+  // not_queued once terminal/cancelled.
+  const notQueued = manager.forceQueued(queued.runId);
+  assert.deepEqual([notQueued.accepted, notQueued.reason, notQueued.record?.runId], [
+    false,
+    "not_queued",
+    queued.runId,
+  ]);
+
+  releaseFirst();
+  await manager.wait(first.runId);
+});
+
+test("RunManager.forceQueued returns no_active_run when the session has no active run", async () => {
+  const manager = new RunManager({ workers: 1 });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Block session "blocked.jsonl" so a second run in that session becomes queued,
+  // but there is no active run in the queued record's *own* session? No: queueing
+  // is per-session serialization. To get a queued run in session S with no active
+  // run in session S is impossible through normal scheduling. Instead, create a
+  // queued record by saturating workers on another session, then move context:
+  // simpler: submit a run in session A (running) and a run in session A (queued),
+  // stop the active one; the queued one may start - so instead keep worker pool
+  // blocked by a different session.
+  const blocker = manager.submit("blocker", "blocker.jsonl", async () => {
+    await gate;
+    return {};
+  });
+  await waitFor(() => blocker.status === "running");
+  // With workers=1, a run in another session is queued behind blocker.
+  const queued = manager.submit("queued", "lonely.jsonl", async () => ({}));
+  assert.equal(queued.status, "queued");
+  const result = manager.forceQueued(queued.runId);
+  assert.deepEqual(
+    [result.accepted, result.reason, result.into],
+    [false, "no_active_run", null],
+  );
+  release();
+  await manager.wait(blocker.runId);
+  await manager.wait(queued.runId);
+});
+
+test("RunManager.forceQueued rejects invalid_text for empty/overlong queued task", async () => {
+  const manager = new RunManager({ workers: 1 });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const active = manager.submit("active", "s.jsonl", async () => {
+    await gate;
+    return {};
+  });
+  await waitFor(() => active.status === "running");
+
+  const empty = manager.submit("   ", "s.jsonl", async () => ({}));
+  assert.equal(empty.status, "queued");
+  const emptyResult = manager.forceQueued(empty.runId);
+  assert.deepEqual(
+    [emptyResult.accepted, emptyResult.reason, emptyResult.into?.runId],
+    [false, "invalid_text", active.runId],
+  );
+
+  const overlong = manager.submit("x".repeat(STEER_TEXT_MAX_CHARS + 1), "s.jsonl", async () => ({}));
+  assert.equal(overlong.status, "queued");
+  const overlongResult = manager.forceQueued(overlong.runId);
+  assert.deepEqual(
+    [overlongResult.accepted, overlongResult.reason, overlongResult.into?.runId],
+    [false, "invalid_text", active.runId],
+  );
+
+  release();
+  await manager.wait(active.runId);
+  await manager.wait(empty.runId);
+  await manager.wait(overlong.runId);
+});
+
+test("RunManager.forceQueued rejects double-force while pending and allows stale remap", async () => {
+  const manager = new RunManager({ workers: 2 });
+  let releaseB!: () => void;
+  let releaseC!: () => void;
+  let releaseA2!: () => void;
+  const gateB = new Promise<void>((resolve) => {
+    releaseB = resolve;
+  });
+  const gateC = new Promise<void>((resolve) => {
+    releaseC = resolve;
+  });
+  const gateA2 = new Promise<void>((resolve) => {
+    releaseA2 = resolve;
+  });
+
+  const blockerB = manager.submit("blocker-b", "b.jsonl", async () => {
+    await gateB;
+    return {};
+  });
+  const activeA = manager.submit("active-a", "a.jsonl", async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    return {};
+  });
+  await waitFor(() => blockerB.status === "running" && activeA.status === "running");
+
+  // Fill pending in order: blockerC, newActiveA, queuedA. All queued (no slots).
+  const blockerC = manager.submit("blocker-c", "c.jsonl", async () => {
+    await gateC;
+    return {};
+  });
+  const newActiveA = manager.submit("new-active-a", "a.jsonl", async () => {
+    await gateA2;
+    return {};
+  });
+  const queuedA = manager.submit("queued task", "a.jsonl", async () => ({}));
+  assert.equal(blockerC.status, "queued");
+  assert.equal(newActiveA.status, "queued");
+  assert.equal(queuedA.status, "queued");
+
+  const accepted = manager.forceQueued(queuedA.runId);
+  assert.equal(accepted.accepted, true);
+  assert.equal(accepted.into?.runId, activeA.runId);
+
+  const duplicate = manager.forceQueued(queuedA.runId);
+  assert.deepEqual(
+    [duplicate.accepted, duplicate.reason, duplicate.into?.runId, duplicate.record?.runId],
+    [false, "already_forced", activeA.runId, queuedA.runId],
+  );
+  assert.equal(typeof duplicate.pending, "number");
+
+  // End activeA before apply: blockerC takes the freed slot, queuedA stays queued.
+  manager.stop(activeA.runId);
+  await manager.wait(activeA.runId);
+  await waitFor(() => blockerC.status === "running");
+  assert.equal(queuedA.status, "queued", "queued run stays queued when active ended before apply");
+
+  // Let blockerC finish so newActiveA can start; queuedA remains queued behind it.
+  releaseC();
+  await manager.wait(blockerC.runId);
+  await waitFor(() => newActiveA.status === "running");
+  assert.equal(queuedA.status, "queued");
+
+  const remapped = manager.forceQueued(queuedA.runId);
+  assert.equal(remapped.accepted, true);
+  assert.equal(remapped.into?.runId, newActiveA.runId);
+
+  assert.deepEqual(newActiveA.drainSteering(), ["queued task"]);
+  newActiveA.noteSteeringApplied("queued task");
+  assert.equal(queuedA.status, "cancelled");
+
+  releaseB();
+  releaseA2();
+  await manager.wait(blockerB.runId);
+  await manager.wait(newActiveA.runId);
+});
+
+test("POST /api/runs/{run_id}/force forces queued task into active run and reports conflicts", async () => {
+  const gated = gatedProvider();
+  const junior = new RecordingProvider();
+  const srv = await startServer({
+    providerOverrides: { senior: gated.provider, junior },
+  });
+  try {
+    const started = await post<Record<string, any>>(srv.base, "/api/runs", { task: "first task" });
+    assert.equal(started.status, 202);
+    const runId = String(started.body.run_id);
+    const session = String(started.body.session);
+    await waitFor(gated.entered);
+
+    const queued = await post<Record<string, any>>(srv.base, "/api/runs", {
+      task: "  force this queued task  ",
+      session,
+    });
+    assert.equal(queued.status, 202);
+    const queuedId = String(queued.body.run_id);
+    await waitFor(() => srv.handle.state.runs.get(queuedId)?.status === "queued");
+
+    const forced = await post<Record<string, any>>(srv.base, `/api/runs/${queuedId}/force`);
+    assert.equal(forced.status, 200);
+    assert.deepEqual(forced.body, { run_id: queuedId, into: runId, pending: 1 });
+
+    gated.release();
+    const terminal = await waitTerminal(srv.base, runId);
+    assert.equal(terminal.status, "completed");
+    await waitFor(() => srv.handle.state.runs.get(queuedId)?.status === "cancelled");
+
+    const sawForced =
+      junior.calls.some((messages) =>
+        messages.some(
+          (message) =>
+            message.role === "user" && String(message.content).includes("force this queued task"),
+        ),
+      ) ||
+      gated.calls.some((messages) =>
+        messages.some(
+          (message) =>
+            message.role === "user" && String(message.content).includes("force this queued task"),
+        ),
+      );
+    assert.equal(sawForced, true, "forced text should appear in active run transcript/context");
+
+    const afterApply = await post<Record<string, any>>(srv.base, `/api/runs/${queuedId}/force`);
+    assert.equal(afterApply.status, 409);
+
+    const missing = await post<Record<string, any>>(srv.base, "/api/runs/run_missing/force");
+    assert.equal(missing.status, 404);
+  } finally {
+    await srv.close();
+  }
+});
