@@ -55,6 +55,8 @@ const emit = defineEmits<{
   forked: [name: string]
   /** Pin or unpin a session (optimistic update handled by the shell). */
   setPinned: [name: string, pinned: boolean]
+  /** Archive or unarchive a session (optimistic update handled by the shell). */
+  setArchived: [name: string, archived: boolean]
   /** Header actions menu: rename this workspace. */
   renameWorkspace: [id: string]
   /** Header actions menu: move this workspace by `delta` slots (-1/+1). */
@@ -425,6 +427,7 @@ onUnmounted(removeMenuListeners)
         @deleted="emit('deleted', $event)"
         @forked="emit('forked', $event)"
         @set-pinned="(name: string, pinned: boolean) => emit('setPinned', name, pinned)"
+        @set-archived="(name: string, archived: boolean) => emit('setArchived', name, archived)"
       />
     </ul>
 

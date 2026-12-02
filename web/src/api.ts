@@ -294,6 +294,17 @@ export async function setSessionPinned(
   )
 }
 
+/** Archive or unarchive a session; archived sessions are hidden by default. */
+export async function setSessionArchived(
+  name: string,
+  archived: boolean,
+): Promise<SessionRenameResult> {
+  return request<SessionRenameResult>(
+    `/api/sessions/${encodeURIComponent(name)}`,
+    json('PATCH', { archived }),
+  )
+}
+
 /** Remove a session plus its metadata/runtime sidecars (stops a live run first). */
 export async function deleteSession(name: string): Promise<{ deleted: string }> {
   return request<{ deleted: string }>(`/api/sessions/${encodeURIComponent(name)}`, {

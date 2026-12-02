@@ -30,6 +30,8 @@ export interface SessionInfo {
   workspace_id?: string
   /** Operator-pinned for quick access; pinned rows sort first in the sidebar. */
   pinned?: boolean
+  /** Archived out of the active list; hidden by default in the sidebar. */
+  archived?: boolean
 }
 
 export interface SessionDetail {
