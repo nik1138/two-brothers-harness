@@ -1,4 +1,4 @@
-﻿import { filterSessions } from './sessionFilter'
+import { filterSessions } from './sessionFilter'
 import type { SessionFilterResult } from './sessionFilter'
 import type { SessionInfo, Workspace } from './types'
 
@@ -76,6 +76,21 @@ export function filterSessionsWithArchive(
     hiddenArchived,
     showArchived: options.showArchived,
   }
+}
+
+/** Count archived sessions hidden by the toggle that match the sidebar query. */
+export function hiddenArchivedMatchCount(
+  sessions: SessionInfo[],
+  workspaces: Workspace[],
+  query: string,
+  options: ArchiveVisibilityOptions,
+): number {
+  if (options.showArchived) return 0
+  const trimmed = query.trim()
+  if (!trimmed) return 0
+  const archived = sessions.filter(isArchived)
+  if (archived.length === 0) return 0
+  return filterSessions(archived, workspaces, trimmed).sessions.length
 }
 
 /**

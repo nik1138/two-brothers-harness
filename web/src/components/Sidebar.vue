@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { NScrollbar } from 'naive-ui'
-import { archivedSessionCount, filterSessionsWithArchive } from '../archivedView'
+import {
+  archivedSessionCount,
+  filterSessionsWithArchive,
+  hiddenArchivedMatchCount,
+} from '../archivedView'
 import { sortSessionsPinnedFirst } from '../sessionSort'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
@@ -89,6 +93,11 @@ const filtering = computed(() => filterResult.value.active)
 const filteredSessions = computed(() => filterResult.value.sessions)
 const filterTotal = computed(() => filterResult.value.total)
 const hiddenArchivedCount = computed(() => filterResult.value.hiddenArchived)
+const hiddenArchivedMatches = computed(() =>
+  hiddenArchivedMatchCount(props.sessions, props.workspaces, query.value, {
+    showArchived: showArchived.value,
+  }),
+)
 const archivedTotalCount = computed(() => archivedSessionCount(props.sessions))
 const archivedToggleVisible = computed(() => archivedTotalCount.value > 0)
 const visibleSessionTotal = computed(() =>
@@ -529,8 +538,23 @@ onUnmounted(() => {
 
         <div v-else-if="filteredSessions.length === 0" class="empty-state">
           <template v-if="filtering">
-            <p class="empty-state-title">No sessions match</p>
+            <p class="empty-state-title">
+              <template v-if="hiddenArchivedMatches > 0">
+                No active sessions match — {{ hiddenArchivedMatches }} archived
+                {{ hiddenArchivedMatches === 1 ? 'match' : 'matches' }}
+              </template>
+              <template v-else>No sessions match</template>
+            </p>
             <div class="empty-state-actions">
+              <button
+                v-if="hiddenArchivedMatches > 0 && !showArchived"
+                type="button"
+                class="empty-secondary"
+                data-testid="show-archived-filter-hint"
+                @click="showArchived = true"
+              >
+                Show archived ({{ hiddenArchivedMatches }})
+              </button>
               <button type="button" class="empty-secondary" @click="clearFilter">
                 Clear filter
               </button>

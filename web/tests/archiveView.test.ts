@@ -1,9 +1,10 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
   archivedSessionCount,
   filterSessionsWithArchive,
+  hiddenArchivedMatchCount,
   isArchived,
   partitionSessionsByArchive,
   rollbackArchivedSession,
@@ -156,4 +157,50 @@ test('rollbackArchivedSession leaves unrelated rows untouched', () => {
   const out = rollbackArchivedSession(rows, 'z.jsonl', true, false)
   assert.equal(out[0], rows[0])
   assert.equal(out[1], rows[1])
+})
+
+test('hiddenArchivedMatchCount returns 0 when archived are shown', () => {
+  const sessions = [
+    { name: 'a.jsonl', title: 'Deploy alpha', archived: true },
+    { name: 'b.jsonl', title: 'Deploy beta' },
+  ] as any
+  assert.equal(hiddenArchivedMatchCount(sessions, [], 'deploy', { showArchived: true }), 0)
+})
+
+test('hiddenArchivedMatchCount returns 0 for an empty or whitespace query', () => {
+  const sessions = [
+    { name: 'a.jsonl', title: 'Deploy alpha', archived: true },
+  ] as any
+  assert.equal(hiddenArchivedMatchCount(sessions, [], '', { showArchived: false }), 0)
+  assert.equal(hiddenArchivedMatchCount(sessions, [], '   ', { showArchived: false }), 0)
+})
+
+test('hiddenArchivedMatchCount counts only hidden archived sessions matching the query', () => {
+  const sessions = [
+    { name: 'a.jsonl', title: 'Deploy alpha', archived: true },
+    { name: 'b.jsonl', title: 'Deploy beta', archived: true },
+    { name: 'c.jsonl', title: 'Deploy gamma' },
+    { name: 'd.jsonl', title: 'Other', archived: true },
+  ] as any
+  assert.equal(hiddenArchivedMatchCount(sessions, [], 'deploy', { showArchived: false }), 2)
+})
+
+test('hiddenArchivedMatchCount returns 0 when no hidden archived session matches', () => {
+  const sessions = [
+    { name: 'a.jsonl', title: 'Deploy alpha', archived: true },
+    { name: 'b.jsonl', title: 'Visible beta' },
+  ] as any
+  assert.equal(hiddenArchivedMatchCount(sessions, [], 'missing', { showArchived: false }), 0)
+  assert.equal(hiddenArchivedMatchCount(sessions, [], 'visible', { showArchived: false }), 0)
+})
+
+test('hiddenArchivedMatchCount uses the same matching semantics as session filter', () => {
+  const workspaces = [{ id: 'w1', name: 'Backend' }] as any
+  const sessions = [
+    { name: 'session-alpha.jsonl', title: 'Something else', archived: true, workspace_id: 'w1' },
+    { name: 'stem-match.jsonl', title: 'Nope', archived: true },
+    { name: 'other.jsonl', title: 'Nope', archived: true },
+  ] as any
+  assert.equal(hiddenArchivedMatchCount(sessions, workspaces, 'backend', { showArchived: false }), 1)
+  assert.equal(hiddenArchivedMatchCount(sessions, workspaces, 'stem-match', { showArchived: false }), 1)
 })
