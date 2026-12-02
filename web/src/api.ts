@@ -1044,9 +1044,9 @@ export async function answerRunQuestion(
 
 /** List persisted runs for a session (newest-first). Write-tolerant: 404 => older backend. */
 export async function listSessionRuns(session: string, limit?: number): Promise<SessionRunsListResponse> {
-  const q = typeof limit === 'number' && Number.isFinite(limit) ? ?limit= : ''
+  const q = typeof limit === 'number' && Number.isFinite(limit) ? `?limit=${limit}` : ''
   return requestTimed<SessionRunsListResponse>(
-    /api/sessions//runs,
+    `/api/sessions/${encodeURIComponent(session)}/runs${q}`,
     READ_TIMEOUT_MS,
     { validate: (b) => b !== null && typeof b === 'object' && Array.isArray((b as any).runs) },
   )
@@ -1054,9 +1054,9 @@ export async function listSessionRuns(session: string, limit?: number): Promise<
 
 /** Get one persisted run detail for a session. Write-tolerant: 404 => older backend. */
 export async function getSessionRun(session: string, runId: string, limit?: number): Promise<SessionRunDetailResponse> {
-  const q = typeof limit === 'number' && Number.isFinite(limit) ? ?limit= : ''
+  const q = typeof limit === 'number' && Number.isFinite(limit) ? `?limit=${limit}` : ''
   return requestTimed<SessionRunDetailResponse>(
-    /api/sessions//runs/,
+    `/api/sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(runId)}${q}`,
     READ_TIMEOUT_MS,
     { validate: (b) => b !== null && typeof b === 'object' && typeof (b as any).run === 'object' && (b as any).run !== null },
   )

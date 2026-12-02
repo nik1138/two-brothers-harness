@@ -35,7 +35,11 @@ const emit = defineEmits<{
   deleted: [name: string]
   /** A fork was created under this name; the parent refreshes and opens it. */
   forked: [name: string]
-  /** Pin or unpin this session (optimistic update handled by the parent). */\n  setPinned: [name: string, pinned: boolean]\n  /** Open run history dialog for this session. */\n  openRunHistory: [session: SessionInfo]\n}>()
+  /** Pin or unpin this session (optimistic update handled by the parent). */
+  setPinned: [name: string, pinned: boolean]
+  /** Open run history dialog for this session. */
+  openRunHistory: [session: SessionInfo]
+}>()
 
 const message = useMessage()
 
@@ -221,6 +225,11 @@ function startRename() {
 function togglePin() {
   closeMenu(false)
   emit('setPinned', props.session.name, !props.session.pinned)
+}
+
+function openRunHistory() {
+  closeMenu(false)
+  emit('openRunHistory', props.session)
 }
 
 /** Leave the inline editor and put focus back on the row's menu trigger. */
@@ -453,6 +462,18 @@ onUnmounted(() => {
           >
             <AppIcon name="pin" class="icon" />
             <span>{{ session.pinned ? 'Unpin' : 'Pin' }}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="row-menu-item"
+            aria-label="Run history"
+            data-menu-action="run-history"
+            :disabled="busy"
+            @click="openRunHistory"
+          >
+            <AppIcon name="panel" class="icon" />
+            <span>Run history…</span>
           </button>
           <button
             type="button"

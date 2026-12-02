@@ -40,6 +40,8 @@ const emit = defineEmits<{
   forked: [name: string]
   /** Pin or unpin a session (optimistic update handled by the shell). */
   setPinned: [name: string, pinned: boolean]
+  /** Open the read-only run-history dialog for a session. */
+  openRunHistory: [session: SessionInfo]
   /** Footer: open the settings dialog. */
   openSettings: []
   /** Footer: the user picked a theme preference. */
@@ -557,6 +559,7 @@ onUnmounted(() => {
             @deleted="onRowDeleted"
             @forked="emit('forked', $event)"
             @set-pinned="(name: string, pinned: boolean) => emit('setPinned', name, pinned)"
+            @open-run-history="(s: SessionInfo) => emit('openRunHistory', s)"
             @rename-workspace="onGroupRename"
             @move-workspace="onGroupMove"
             @drag-start="startWorkspaceDrag"

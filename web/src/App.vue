@@ -199,7 +199,8 @@ import TodoPanel from './components/TodoPanel.vue'
 import UsageFooter from './components/UsageFooter.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutHelpDialog from './components/ShortcutHelpDialog.vue'
-import SessionStatusDialog from './components/SessionStatusDialog.vue'\nimport RunHistoryDialog from './components/RunHistoryDialog.vue'
+import SessionStatusDialog from './components/SessionStatusDialog.vue'
+import RunHistoryDialog from './components/RunHistoryDialog.vue'
 import PermissionInfoDialog from './components/PermissionInfoDialog.vue'
 import AppIcon from './components/AppIcon.vue'
 import WelcomeHero from './components/WelcomeHero.vue'
@@ -222,7 +223,8 @@ import {
 const sessions = ref<SessionInfo[]>([])
 const workspaces = ref<Workspace[]>([])
 const workspaceFilter = ref<string>('all')
-const selected = ref<string | null>(null)\nconst runHistorySession = ref<SessionInfo | null>(null)
+const selected = ref<string | null>(null)
+const runHistorySession = ref<SessionInfo | null>(null)
 /**
  * Workspace picked in the in-place "select a workspace to start" prompt. Kept
  * visible while a bind request is in flight and after it fails (an error never
@@ -3124,6 +3126,11 @@ function onStopShortcut(e: KeyboardEvent): void {
   }
 }
 
+/** Open the read-only persisted run-history dialog for one session. */
+function openRunHistory(session: SessionInfo): void {
+  runHistorySession.value = session
+}
+
 /** Pin/unpin a session optimistically; roll back and report one bounded error on failure. */
 async function onSessionPinned(name: string, pinned: boolean): Promise<void> {
   const before = sessions.value.find((session) => session.name === name)?.pinned === true
@@ -3444,6 +3451,7 @@ onUnmounted(() => {
       @deleted="onSessionDeleted"
       @forked="onSessionForked"
       @set-pinned="onSessionPinned"
+      @open-run-history="openRunHistory"
       @rename-workspace="openWorkspaceRename"
       @move-workspace="onMoveWorkspace"
       :theme-mode="themeMode"
@@ -3930,10 +3938,6 @@ onUnmounted(() => {
       @close="permissionOpen = false"
       @open-settings="permissionOpen = false; openSettings('permissions')"
     />
-    </div>
-    </n-message-provider>
-  </n-config-provider>
-
     <RunHistoryDialog
       v-if="runHistorySession"
       :show="!!runHistorySession"
@@ -3942,6 +3946,9 @@ onUnmounted(() => {
       @update:show="(v) => { if (!v) runHistorySession = null }"
       @close="runHistorySession = null"
     />
+    </div>
+    </n-message-provider>
+  </n-config-provider>
 </template>
 
 <style scoped>
