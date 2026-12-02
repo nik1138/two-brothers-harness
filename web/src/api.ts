@@ -24,6 +24,7 @@ import type {
   RunStart,
   RunSteerResult,
   RunForceResult,
+  RunNextResult,
   SearchResult,
   SessionCreateRequest,
   SessionCompactResult,
@@ -990,6 +991,21 @@ export async function steerRun(runId: string, text: string): Promise<RunSteerRes
 export async function forceQueuedRun(runId: string): Promise<RunForceResult> {
   return request<RunForceResult>(
     `/api/runs/${encodeURIComponent(runId)}/force`,
+    { method: 'POST' },
+  )
+}
+
+/**
+ * Move a queued run to the front of its own session's waiting queue
+ * (`POST /api/runs/{run_id}/run-next`). No body. The promoted run starts next
+ * once that session's current run finishes — a running/waiting run is never
+ * pre-empted and the moved run is not cancelled. An unknown run is a 404; a
+ * non-queued run or one already starting is a 409 with the backend's honest
+ * detail (both surface as `ApiError`).
+ */
+export async function promoteQueuedRun(runId: string): Promise<RunNextResult> {
+  return request<RunNextResult>(
+    `/api/runs/${encodeURIComponent(runId)}/run-next`,
     { method: 'POST' },
   )
 }

@@ -263,3 +263,34 @@ export function withoutRun(
   }
   return changed ? next : views
 }
+
+/**
+ * Notice shown after the backend accepted a "Run next" promotion. The promoted
+ * task is first in ITS session's waiting queue and starts next once that
+ * session's current run finishes — this is a reorder, never a cancellation or
+ * a pre-emption of the running run. The position is normalized for a bounded,
+ * non-empty sentence.
+ */
+export function queueNextNotice(position: number): string {
+  const n = Number.isFinite(position) ? Math.max(1, Math.floor(position)) : 1
+  return `Queued task #${n} moved to the front of this session's queue — it starts next.`
+}
+
+/**
+ * Bounded, honest notice for a failed "Run next" request (the same failure
+ * pattern as the queued-force action): transport, unknown run and conflict each
+ * get their own sentence, and the backend's detail wins for a 409 so "already
+ * starting" / "run is completed" reaches the operator verbatim.
+ */
+export function queueNextFailureNotice(
+  input: { status?: number; detail?: string } | null | undefined,
+): string {
+  const status = typeof input?.status === 'number' ? input.status : 0
+  const detail = typeof input?.detail === 'string' ? input.detail.trim() : ''
+  if (status === 0) return 'The backend is unreachable — the queued task was not moved.'
+  if (status === 404) {
+    return 'That queued task is no longer known — it may have already run or been removed.'
+  }
+  if (status === 409) return detail || 'That queued task cannot be moved next right now.'
+  return detail || `Could not move the queued task (HTTP ${status}).`
+}

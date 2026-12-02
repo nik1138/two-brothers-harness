@@ -305,6 +305,21 @@ export interface RunForceResult {
   pending: number
 }
 
+/**
+ * `POST /api/runs/{run_id}/run-next` acceptance: the queued run was moved to
+ * the front of its own session's waiting queue. `position` is 1 — it is the
+ * next task that session starts once its current run finishes. The route never
+ * pre-empts a running run and emits no event; a later pool poll is the
+ * authoritative queue order.
+ */
+export interface RunNextResult {
+  run_id: string
+  /** Session whose waiting queue was reordered (the run's own session). */
+  session: string
+  /** 1-based position in that session's waiting queue (1 on acceptance). */
+  position: number
+}
+
 export interface RunRecord {
   run_id: string
   session: string

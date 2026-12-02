@@ -12,6 +12,8 @@ import {
   QUEUE_TASK_PREVIEW_CHARS,
   activeQueueRows,
   isActiveRunStatus,
+  queueNextFailureNotice,
+  queueNextNotice,
   queueViewForRows,
   sessionQueueViews,
   taskPreview,
@@ -321,4 +323,42 @@ test('withoutRun removes a row, repositions the rest and prunes empty sessions',
 test('activeQueueRows tolerates a non-array list', () => {
   assert.deepEqual(activeQueueRows(null as unknown as unknown[]), [])
   assert.deepEqual(sessionQueueViews(undefined as unknown as unknown[]), {})
+})
+
+// -- "Run next" notices -------------------------------------------------------
+
+test('queueNextNotice names the promoted position and never claims delivery', () => {
+  assert.equal(
+    queueNextNotice(3),
+    "Queued task #3 moved to the front of this session's queue — it starts next.",
+  )
+  // Malformed/absent backend positions clamp to the documented 1.
+  for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(
+      queueNextNotice(bad),
+      "Queued task #1 moved to the front of this session's queue — it starts next.",
+    )
+  }
+  // It is a reorder, not a delivery: the current run is untouched.
+  assert.doesNotMatch(queueNextNotice(2), /delivered|started|cancelled/i)
+})
+
+test('queueNextFailureNotice maps status codes and trims the backend detail', () => {
+  assert.match(queueNextFailureNotice({ status: 0 }), /unreachable/)
+  assert.match(queueNextFailureNotice(null), /unreachable/)
+  assert.match(queueNextFailureNotice(undefined), /unreachable/)
+
+  assert.equal(
+    queueNextFailureNotice({ status: 404 }),
+    'That queued task is no longer known — it may have already run or been removed.',
+  )
+  // A 409 keeps the backend's honest detail (real status / already starting).
+  assert.equal(
+    queueNextFailureNotice({ status: 409, detail: '  run is running; only a queued run can be moved  ' }),
+    'run is running; only a queued run can be moved',
+  )
+  assert.match(queueNextFailureNotice({ status: 409 }), /cannot be moved next/)
+
+  assert.equal(queueNextFailureNotice({ status: 500, detail: 'boom' }), 'boom')
+  assert.match(queueNextFailureNotice({ status: 500 }), /HTTP 500/)
 })
