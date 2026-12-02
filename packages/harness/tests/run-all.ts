@@ -53,6 +53,7 @@ import "./secretbox.test.ts";
 import "./runtime.test.ts";
 import "./runhistorybound.test.ts";
 import "./runhistory.test.ts";
+import "./runsapi.test.ts";
 import "./runsreport.test.ts";
 import "./runevents.test.ts";
 import "./metrics.test.ts";

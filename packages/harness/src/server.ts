@@ -337,6 +337,15 @@ import {
 import { deriveTitle, SessionMetadataStore, sessionMetaPath } from "./metadata.ts";
 import { SessionLayout } from "./sessionlayout.ts";
 import {
+  listRuns,
+  showRun,
+  RUNS_LIST_DEFAULT_LIMIT,
+  RUNS_SHOW_DEFAULT_LIMIT,
+  RUNS_SHOW_MAX_LIMIT,
+  type RunDetail,
+  type ListRunsResult,
+} from "./runhistory.ts";
+import {
   MENTION_MAX_FILES,
   MENTION_MAX_FILE_CHARS,
   MENTION_MAX_SKILLS,
@@ -3053,6 +3062,81 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       return {
         name,
         events: state.runtimeEvents.load(name),
+      };
+    }),
+  );
+
+  routes.push(
+    compileRoute("GET", "/api/sessions/{name}/runs", async (ctx) => {
+      const name = sessionFileName(ctx.params.name);
+      const store = storeFor(name);
+      if (!store.exists()) throw new HttpError(404, "not found");
+      const rawLimit = ctx.query.get("limit");
+      let limit: number | undefined = undefined;
+      if (rawLimit !== null && rawLimit !== "") {
+        const n = Number.parseInt(rawLimit, 10);
+        if (Number.isFinite(n)) limit = n;
+      }
+      // Spec: default 50, max 200.
+      const effectiveLimit = Math.min(
+        Math.max(0, limit === undefined ? RUNS_LIST_DEFAULT_LIMIT : Math.trunc(limit)),
+        200,
+      );
+      const result: ListRunsResult = await listRuns({
+        sessionsDir,
+        session: name,
+        limit: effectiveLimit,
+      });
+      ctx.res.setHeader("Cache-Control", "no-store");
+      return {
+        runs: result.runs,
+        limited: result.limited,
+        skipped_files: result.skipped_files,
+        scanned_bytes: result.scanned_bytes,
+        max_file_bytes: result.max_file_bytes,
+        max_total_bytes: result.max_total_bytes,
+      };
+    }),
+  );
+
+  routes.push(
+    compileRoute("GET", "/api/sessions/{name}/runs/{run_id}", async (ctx) => {
+      const name = sessionFileName(ctx.params.name);
+      const store = storeFor(name);
+      if (!store.exists()) throw new HttpError(404, "not found");
+      const rawLimit = ctx.query.get("limit");
+      let limit: number | undefined = undefined;
+      if (rawLimit !== null && rawLimit !== "") {
+        const n = Number.parseInt(rawLimit, 10);
+        if (Number.isFinite(n)) limit = n;
+      }
+      const effectiveLimit = Math.min(
+        Math.max(0, limit === undefined ? RUNS_SHOW_DEFAULT_LIMIT : Math.trunc(limit)),
+        RUNS_SHOW_MAX_LIMIT,
+      );
+      const detail: RunDetail | null = await showRun({
+        sessionsDir,
+        runId: ctx.params.run_id,
+        session: name,
+        limit: effectiveLimit,
+      });
+      if (detail === null) throw new HttpError(404, "not found");
+      // Enforce session scope: a run id must belong to the named session.
+      const wanted = name.toLowerCase().endsWith(".jsonl") ? name.slice(0, -6).toLowerCase() : name.toLowerCase();
+      const got = detail.run.session.toLowerCase().endsWith(".jsonl")
+        ? detail.run.session.slice(0, -6).toLowerCase()
+        : detail.run.session.toLowerCase();
+      if (got !== wanted && detail.run.session !== name) {
+        throw new HttpError(404, "not found");
+      }
+      ctx.res.setHeader("Cache-Control", "no-store");
+      return {
+        run: detail.run,
+        events: detail.events,
+        total_events: detail.total_events,
+        truncated: detail.truncated,
+        limited: detail.limited,
+        skipped_files: detail.skipped_files,
       };
     }),
   );

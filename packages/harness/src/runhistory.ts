@@ -79,6 +79,7 @@ export interface ListRunsOptions {
 export interface ShowRunOptions {
   sessionsDir: string;
   runId: string;
+  session?: string;
   limit?: number;
   maxFileBytes?: number;
   maxTotalBytes?: number;
@@ -403,13 +404,17 @@ export async function showRun(opts: ShowRunOptions): Promise<RunDetail | null> {
   const maxFileBytes = opts.maxFileBytes ?? runHistoryScanDefaults.maxFileBytes;
   const maxTotalBytes = opts.maxTotalBytes ?? runHistoryScanDefaults.maxTotalBytes;
   const sources = enumerateEventSources(opts.sessionsDir);
+  const sessionFilter = opts.session ? normalizeSessionFilter(opts.session) : undefined;
+  const filteredSources = sessionFilter
+    ? sources.filter((src) => normalizeSessionFilter(src.session) === sessionFilter)
+    : sources;
   const state = scanLimitState(maxFileBytes, maxTotalBytes);
   const runId = opts.runId.trim();
   if (!runId) return null;
   let session: string | undefined;
   const events: Array<Record<string, unknown>> = [];
 
-  for (const src of sources) {
+  for (const src of filteredSources) {
     if (shouldSkipSource(src, state, maxFileBytes, maxTotalBytes)) continue;
     state.scannedBytes += src.size;
     let foundInFile = false;
