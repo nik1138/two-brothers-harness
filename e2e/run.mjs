@@ -8437,6 +8437,178 @@ async function scenarioSessionArchive(runner) {
   }
 }
 
+// -- scenario: session trash (soft delete, undo, Recently deleted dialog) -----
+// Creates a session, deletes it through the row ... menu confirm path, asserts
+// the row disappears, the server session list no longer includes it, and the
+// bounded "Deleted ..." notice with an Undo action appears. Undo restores it to
+// the sidebar and the /api/sessions list and removes it from the trash list.
+// Deleting again, opening the sidebar footer "Recently deleted..." dialog, and
+// restoring from the dialog returns it. A final delete + explicit permanent
+// delete in the dialog empties the trash entry.
+async function scenarioSessionTrash(runner) {
+  const SESSION_TITLE = 'E2E trash session'
+  const be = await startBackend({ kind: 'mock' })
+  const wsDir = tmpDir('tb-e2e-ws-trash')
+  const wsName = path.basename(wsDir)
+  const { context, page, consoleGuard } = await newScenarioPage()
+
+  const rowByTitle = (title) =>
+    page.locator('.session-row', { has: page.locator(`.session-title:text-is("${title}")`) })
+  const openRowMenu = async (title) => {
+    const row = rowByTitle(title).first()
+    await row.hover()
+    const trigger = row.locator('.row-menu-trigger')
+    await trigger.focus()
+    await page.keyboard.press('ArrowDown')
+    const menu = page.locator('.row-menu')
+    await menu.waitFor({ state: 'visible' })
+    return menu
+  }
+  const deleteSessionViaMenu = async (title) => {
+    const menu = await openRowMenu(title)
+    await menu.locator('button[data-menu-action="delete"]').click()
+    await menu.locator('button[aria-label="Confirm delete session"]').click()
+    await waitFor(async () => (await rowByTitle(title).count()) === 0, {
+      desc: `${title} removed from sidebar after delete`,
+    })
+  }
+  const readSessions = async () => {
+    const res = await fetch(`${be.base}/api/sessions`)
+    assert.equal(res.status, 200, `GET /api/sessions -> HTTP ${res.status}`)
+    return res.json()
+  }
+  const readTrash = async () => {
+    const res = await fetch(`${be.base}/api/sessions/trash`)
+    assert.equal(res.status, 200, `GET /api/sessions/trash -> HTTP ${res.status}`)
+    const body = await res.json()
+    return Array.isArray(body?.entries) ? body.entries : []
+  }
+  const openRecentlyDeleted = async () => {
+    await page.locator('button.footer-action[title="Recently deleted sessions"]').click()
+    const dialog = page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: 'Recently deleted' }),
+    })
+    await dialog.waitFor({ state: 'visible' })
+    return dialog
+  }
+
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await ensureWorkspace(page, wsDir, wsName)
+    await selectWorkspaceFilter(page, wsName)
+    await createSession(page, SESSION_TITLE)
+    await waitFor(async () => (await rowByTitle(SESSION_TITLE).count()) === 1, {
+      desc: 'session created and visible in sidebar',
+    })
+
+    // 1) Delete through row ... menu confirm path; assert row gone, server list
+    // no longer includes it, and bounded notice with Undo action appears.
+    const sessionName = await sessionNameByTitle(be.base, SESSION_TITLE)
+    await deleteSessionViaMenu(SESSION_TITLE)
+
+    await waitFor(async () => {
+      const sessions = await readSessions()
+      return !sessions.some((s) => s?.title === SESSION_TITLE || s?.name === SESSION_TITLE)
+    }, { desc: 'deleted session absent from /api/sessions' })
+
+    const notice = page.locator('.command-notice')
+    await waitFor(async () => (await notice.count()) > 0, {
+      desc: 'bounded delete notice appears',
+    })
+    await waitFor(async () => {
+      const text = await notice.locator('.command-notice-text').innerText().catch(() => '')
+      return text.includes('Deleted')
+    }, { desc: 'delete notice reports the deletion' })
+    const undoAction = notice.locator('.command-notice-action', { hasText: 'Undo' })
+    await waitFor(async () => (await undoAction.count()) > 0, {
+      desc: 'delete notice offers an Undo action',
+    })
+
+    // 2) Click Undo; session returns to sidebar and /api/sessions; trash list
+    // no longer contains that entry.
+    await undoAction.first().click()
+    await waitFor(async () => (await rowByTitle(SESSION_TITLE).count()) === 1, {
+      desc: 'session restored to sidebar after Undo',
+    })
+    await waitFor(async () => {
+      const sessions = await readSessions()
+      return sessions.some((s) => s?.title === SESSION_TITLE)
+    }, { desc: 'restored session present in /api/sessions' })
+    await waitFor(async () => {
+      const entries = await readTrash()
+      return !entries.some((e) => e?.name === sessionName)
+    }, { desc: 'restored session absent from trash list' })
+
+    // 3) Delete again, open Recently deleted..., restore from dialog, assert return.
+    const sessionNameBeforeDelete = await sessionNameByTitle(be.base, SESSION_TITLE)
+    await deleteSessionViaMenu(SESSION_TITLE)
+    await waitFor(async () => {
+      const entries = await readTrash()
+      return entries.some((e) => e?.name === sessionNameBeforeDelete)
+    }, { desc: 'deleted session appears in trash list' })
+
+    let dialog = await openRecentlyDeleted()
+    const trashRow = dialog.locator('.trash-row', { hasText: sessionNameBeforeDelete }).first()
+    await waitFor(async () => (await trashRow.count()) === 1, {
+      desc: 'Recently deleted dialog lists the session by name',
+    })
+    await trashRow.locator('button', { hasText: 'Restore' }).first().click()
+    await waitFor(async () => (await rowByTitle(SESSION_TITLE).count()) === 1, {
+      desc: 'session restored from Recently deleted dialog',
+    })
+    await waitFor(async () => {
+      const entries = await readTrash()
+      return !entries.some((e) => e?.name === sessionNameBeforeDelete)
+    }, { desc: 'restored session removed from trash list after dialog restore' })
+    await page.keyboard.press('Escape')
+    await waitFor(async () => (await dialog.isVisible().catch(() => false)) === false, {
+      desc: 'Recently deleted dialog closed after restore',
+    })
+
+    // Delete once more, permanently delete from dialog, assert entry gone / empty.
+    const sessionNameBeforePurge = await sessionNameByTitle(be.base, SESSION_TITLE)
+    await deleteSessionViaMenu(SESSION_TITLE)
+    await waitFor(async () => {
+      const entries = await readTrash()
+      return entries.some((e) => e?.name === sessionNameBeforePurge)
+    }, { desc: 'session back in trash before permanent delete' })
+
+    dialog = await openRecentlyDeleted()
+    const purgeRow = dialog.locator('.trash-row', { hasText: sessionNameBeforePurge }).first()
+    await waitFor(async () => (await purgeRow.count()) === 1, {
+      desc: 'Recently deleted dialog lists the session before permanent delete',
+    })
+    await purgeRow.locator('button', { hasText: 'Delete permanently' }).first().click()
+    const confirmPurge = purgeRow.locator('button', { hasText: 'Confirm delete permanently' }).first()
+    await confirmPurge.waitFor({ state: 'visible' })
+    await confirmPurge.click()
+    await waitFor(async () => (await purgeRow.count()) === 0, {
+      desc: 'permanently deleted session removed from trash dialog',
+    })
+    await waitFor(async () => {
+      const entries = await readTrash()
+      return !entries.some((e) => e?.name === sessionNameBeforePurge)
+    }, { desc: 'permanently deleted session absent from trash list' })
+    // The dialog shows an explicit empty state when no entries remain.
+    await waitFor(
+      async () =>
+        (await dialog.getByText('No recently deleted sessions.').count()) > 0 ||
+        (await dialog.locator('.trash-row').count()) === 0,
+      { desc: 'trash dialog is empty after permanent delete' },
+    )
+
+    consoleGuard.assertClean()
+    runner.pass('session-trash')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: persisted run history dialog -----------------------------------
 // Creates a session with a completed mock run, opens "Run history…" from the row
 // menu, asserts the dialog opens for that session, lists at least one persisted
@@ -10683,6 +10855,13 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('session-archive')),
           scenarioSessionArchive(currentRunner)
+        ),
+      },
+      {
+        label: 'session-trash',
+        run: () => (
+          (currentRunner = makeRunner('session-trash')),
+          scenarioSessionTrash(currentRunner)
         ),
       },
       {
