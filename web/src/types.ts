@@ -125,6 +125,50 @@ export interface SessionRewindResult {
   runtime_events_clear_error?: string | null
 }
 
+/** Trash metadata returned by a backend that supports restorable session deletes. */
+export interface SessionTrashRef {
+  id: string
+  deleted_at: string
+}
+
+/** Result of `DELETE /api/sessions/{name}` (trash metadata is optional). */
+export interface DeleteSessionResult {
+  deleted: string
+  trash?: SessionTrashRef
+}
+
+/** One recently-deleted session entry from `GET /api/sessions/trash`. */
+export interface SessionTrashEntry {
+  id: string
+  name: string
+  deleted_at: string
+  bytes: number
+}
+
+/** Response of `GET /api/sessions/trash`. */
+export interface SessionTrashListResponse {
+  entries: SessionTrashEntry[]
+  limited?: boolean
+}
+
+/** Response of `POST /api/sessions/trash/{id}/restore`. */
+export interface SessionTrashRestoreResult {
+  name: string
+  restored: boolean
+}
+
+/** Response of `DELETE /api/sessions/trash/{id}`. */
+export interface SessionTrashPurgeResult {
+  purged: boolean | number
+  id?: string
+}
+
+/** Response of `POST /api/sessions/trash/purge`. */
+export interface SessionTrashPurgeManyResult {
+  purged: number
+  bytes: number
+}
+
 export interface Workspace {
   id: string
   name: string

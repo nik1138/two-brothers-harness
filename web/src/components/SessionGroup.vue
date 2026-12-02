@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useId } from 'vue'
 import type { SessionStatusView } from '../sessionStatus'
-import type { SessionInfo } from '../types'
+import type { SessionInfo, SessionTrashRef } from '../types'
 import AppIcon from './AppIcon.vue'
 import SessionRow from './SessionRow.vue'
 
@@ -50,7 +50,7 @@ const emit = defineEmits<{
   toggleExpand: []
   select: [name: string]
   refresh: []
-  deleted: [name: string]
+  deleted: [name: string, trash?: SessionTrashRef]
   /** A row forked its conversation; the parent refreshes and opens the fork. */
   forked: [name: string]
   /** Pin or unpin a session (optimistic update handled by the shell). */
@@ -426,7 +426,7 @@ onUnmounted(removeMenuListeners)
         :status="statusFor(s.name)"
         @select="emit('select', s.name)"
         @refresh="emit('refresh')"
-        @deleted="emit('deleted', $event)"
+        @deleted="(name: string, trash?: SessionTrashRef) => emit('deleted', name, trash)"
         @forked="emit('forked', $event)"
         @set-pinned="(name: string, pinned: boolean) => emit('setPinned', name, pinned)"
         @set-archived="(name: string, archived: boolean) => emit('setArchived', name, archived)"

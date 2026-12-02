@@ -9,6 +9,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openSettings: []
+  openRecentlyDeleted: []
   themeChange: [mode: ThemeMode]
 }>()
 
@@ -35,6 +36,15 @@ function select(mode: ThemeMode) {
 
 <template>
   <footer class="sidebar-footer">
+    <button
+      type="button"
+      class="footer-action"
+      title="Recently deleted sessions"
+      @click="emit('openRecentlyDeleted')"
+    >
+      <AppIcon name="trash" class="icon" />
+      <span>Recently deleted…</span>
+    </button>
     <button
       type="button"
       class="footer-action"

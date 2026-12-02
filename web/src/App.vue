@@ -35,6 +35,7 @@ import {
   listWorkspaces,
   previewRunUndo,
   reorderWorkspaces,
+  restoreSessionTrash,
   setSessionArchived,
   setSessionPinned,
   setSessionWorkspace,
@@ -59,6 +60,7 @@ import type {
   RunUsageByRole,
   SessionInfo,
   SessionRewindResult,
+  SessionTrashRef,
   SettingsView,
   SubagentDetail,
   SubagentInfo,
@@ -104,6 +106,10 @@ import {
   forkSuccessNotice,
 } from './sessionFork'
 import type { ForkAvailability } from './sessionFork'
+import {
+  trashRestoreFailureMessage,
+  trashRestoredNotice,
+} from './trashView'
 import {
   UNDO_ACTION_LABEL,
   undoActionHint,
@@ -197,6 +203,7 @@ import QueueDock from './components/QueueDock.vue'
 import RewindDialog from './components/RewindDialog.vue'
 import AppDialog from './components/AppDialog.vue'
 import RunUndoDialog from './components/RunUndoDialog.vue'
+import RecentlyDeletedDialog from './components/RecentlyDeletedDialog.vue'
 import TodoPanel from './components/TodoPanel.vue'
 import UsageFooter from './components/UsageFooter.vue'
 import CommandPalette from './components/CommandPalette.vue'
@@ -483,6 +490,7 @@ const runStartedAt = ref<number | null>(null)
 /** Provider override actually used for sessions started from this app (only known truth). */
 const providerBySession = ref<Record<string, RunProvider>>({})
 const settingsOpen = ref(false)
+const recentlyDeletedOpen = ref(false)
 /** Section a fresh Settings mount opens on; `/permission` deep-links here. */
 type SettingsSection =
   | 'models'
@@ -516,8 +524,14 @@ async function loadMcpStatus(): Promise<void> {
 }
 /** `/permission` informational overlay. */
 const permissionOpen = ref(false)
+interface CommandNotice {
+  text: string
+  actionLabel?: string
+  onAction?: () => void | Promise<void>
+}
+
 /** Neutral, auto-dismissing command notice (never an error toast). */
-const commandNotice = ref<string | null>(null)
+const commandNotice = ref<CommandNotice | null>(null)
 let commandNoticeTimer: ReturnType<typeof setTimeout> | null = null
 /** Catalogs shown in the help overlay (refreshed when it opens from `?`). */
 const helpCatalog = ref<{ baseCommands: BaseCommand[]; commands: CommandInfo[] }>({
@@ -2940,11 +2954,25 @@ function dismissNotice(): void {
   commandNotice.value = null
 }
 
+async function runCommandNoticeAction(): Promise<void> {
+  const action = commandNotice.value?.onAction
+  dismissNotice()
+  if (action) await action()
+}
+
 /** Show one neutral, auto-dismissing notice (command results and usage hints). */
-function showNotice(message: string): void {
+function showNotice(
+  message: string,
+  opts?: { actionLabel?: string; onAction?: () => void | Promise<void> },
+): void {
   const text = message.trim()
   if (!text) return
-  commandNotice.value = text
+  commandNotice.value = {
+    text,
+    ...(opts?.actionLabel && opts.onAction
+      ? { actionLabel: opts.actionLabel, onAction: opts.onAction }
+      : {}),
+  }
   if (commandNoticeTimer) clearTimeout(commandNoticeTimer)
   commandNoticeTimer = setTimeout(() => {
     commandNoticeTimer = null
@@ -3179,8 +3207,21 @@ async function onSessionArchived(name: string, archived: boolean): Promise<void>
   }
 }
 
+async function undoDeletedSession(trash: SessionTrashRef): Promise<void> {
+  try {
+    const result = await restoreSessionTrash(trash.id)
+    await refreshSessions()
+    // Restoring returns the session to the list; never silently reopen it.
+    showNotice(trashRestoredNotice(result?.name ?? 'session'))
+  } catch (e) {
+    const status = e instanceof ApiError ? e.status : undefined
+    const detail = e instanceof ApiError ? e.message : String(e)
+    showNotice(trashRestoreFailureMessage(status, detail))
+  }
+}
+
 /** Sidebar deleted a session: drop the selection/view state if it was open, then re-list. */
-function onSessionDeleted(name: string) {
+function onSessionDeleted(name: string, trash?: SessionTrashRef) {
   if (rewindTarget.value?.session === name) rewindTarget.value = null
   if (selected.value === name) {
     selected.value = null
@@ -3254,6 +3295,12 @@ function onSessionDeleted(name: string) {
   clearRunError(name)
   clearRetryAction(name)
   refreshSessions()
+  if (trash?.id) {
+    showNotice(`Deleted "${name}".`, {
+      actionLabel: 'Undo',
+      onAction: () => undoDeletedSession(trash),
+    })
+  }
 }
 
 async function onCreateSession(payload: { title: string; workspace_id: string }) {
@@ -3482,6 +3529,7 @@ onUnmounted(() => {
       @move-workspace="onMoveWorkspace"
       :theme-mode="themeMode"
       @open-settings="openSettings()"
+      @open-recently-deleted="recentlyDeletedOpen = true"
       @theme-change="onThemeChange"
     />
     <button
@@ -3823,7 +3871,15 @@ onUnmounted(() => {
     <ErrorToast :messages="errors" @dismiss="(i) => errors.splice(i, 1)" />
 
     <div v-if="commandNotice" class="command-notice" role="status" aria-live="polite">
-      <span class="command-notice-text">{{ commandNotice }}</span>
+      <span class="command-notice-text">{{ commandNotice.text }}</span>
+      <button
+        v-if="commandNotice.actionLabel && commandNotice.onAction"
+        type="button"
+        class="command-notice-action"
+        @click="void runCommandNoticeAction()"
+      >
+        {{ commandNotice.actionLabel }}
+      </button>
       <button
         type="button"
         class="command-notice-close"
@@ -3912,6 +3968,12 @@ onUnmounted(() => {
       @applied="onUndoApplied"
       @discarded="onUndoDiscarded"
       @error="reportError"
+    />
+    <RecentlyDeletedDialog
+      v-if="recentlyDeletedOpen"
+      @close="recentlyDeletedOpen = false"
+      @changed="refreshSessions()"
+      @notice="showNotice"
     />
     <WorkspaceRenameDialog
       v-if="renameWorkspaceTarget"

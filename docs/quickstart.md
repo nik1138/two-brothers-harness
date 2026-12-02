@@ -653,7 +653,9 @@ the same hero appears inside a selected session that has no transcript yet.
    theme. A session row's `⋯` menu can pin or unpin the session (pinned sessions sort first within their
    workspace group), rename it, export it as Markdown, JSON or a self-contained
    HTML page, fork it into a new session (`Fork session…`, unavailable while a
-   run is active for that session), or delete it. An operator message in the transcript also offers a **Rewind**
+   run is active for that session), or delete it. A deleted session moves to
+    **Recently deleted** (sidebar footer) and can be restored; permanent removal
+    is available from that dialog. An operator message in the transcript also offers a **Rewind**
    action: after a destructive confirmation it removes that task and
    everything after it from the session file while keeping the earlier
    transcript (unavailable while a run is active or the context is being
