@@ -1416,7 +1416,7 @@ test("/keys edit captures a chord, refuses fixed/other-global conflicts, and sav
     input.type("/keys edit");
     input.enter();
     assert.ok(await waitFor(() => lastFrameText(output).includes("KEY BINDINGS")));
-    for (let step = 0; step < 6; step += 1) input.key("down");
+    for (let step = 0; step < 10; step += 1) input.key("down");
     input.enter();
     assert.ok(
       await waitFor(() => lastFrameText(output).includes("rebindable chords reset to their defaults")),
@@ -3421,3 +3421,85 @@ test("/workspace is refused while a turn runs and binds nothing", async () => {
   }
 });
 
+test("S2/S3: app-namespace rebinding - find/agents rebind, default dead, modal scope dead, v1 unchanged", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tui-keys-app-s23-"));
+  const keysFile = path.join(root, "keys.json");
+  const source: TuiKeysSource = { path: keysFile, origin: "env" };
+  // v2: rebind find to F6 and agents to F7; steer/external-edit left at defaults.
+  fs.writeFileSync(
+    keysFile,
+    `${JSON.stringify({ version: 2, bindings: { find: ["f6"], agents: ["f7"] } }, null, 2)}\n`,
+    "utf8",
+  );
+  const initial = loadTuiKeyCommands(source);
+  assert.equal(initial.state, "loaded");
+  const { app, input, output } = startApp({
+    commands: initial.commands,
+    keysSource: source,
+    keysState: initial.state,
+    keysDiagnostics: initial.diagnostics,
+  });
+  try {
+    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+
+    // Rebound chords open the real actions.
+    input.key("f6");
+    assert.ok(await waitFor(() => lastFrameText(output).includes("FIND >")), "F6 opens find after rebind");
+    input.key("escape");
+    assert.ok(await waitFor(() => !lastFrameText(output).includes("FIND >")), "Esc closes find");
+
+    input.key("f7");
+    assert.ok(await waitFor(() => lastFrameText(output).includes("HELPERS")), "F7 opens helpers after rebind");
+    input.key("escape");
+    assert.ok(await waitFor(() => !lastFrameText(output).includes("HELPERS ·")), "Esc closes helpers");
+
+    // Default chords are dead after rebind.
+    input.key("f", { ctrl: true });
+    assert.equal(
+      await waitFor(() => lastFrameText(output).includes("FIND >"), 300),
+      false,
+      "Ctrl+F default is dead after rebind",
+    );
+    input.key("y", { ctrl: true, raw: "\u0019" });
+    assert.equal(
+      await waitFor(() => lastFrameText(output).includes("HELPERS ·"), 300),
+      false,
+      "Ctrl+Y default is dead after rebind",
+    );
+
+    // Modal-scope dead: while find bar is open, the rebound app chord does not
+    // open helpers (find owns the keyboard; app-scope commands stay dead).
+    input.key("f6");
+    assert.ok(await waitFor(() => lastFrameText(output).includes("FIND >")), "open find again");
+    input.key("f7");
+    assert.equal(
+      await waitFor(() => lastFrameText(output).includes("HELPERS ·"), 300),
+      false,
+      "app-scope rebind is dead inside find modal scope",
+    );
+    input.key("escape");
+    assert.ok(await waitFor(() => !lastFrameText(output).includes("FIND >")));
+
+    // v1 file with only globals remains valid and unchanged in behavior.
+    fs.writeFileSync(
+      keysFile,
+      `${JSON.stringify({ version: 1, bindings: { palette: ["ctrl+l"] } }, null, 2)}\n`,
+      "utf8",
+    );
+    input.type("/keys reload");
+    input.enter();
+    assert.ok(await waitFor(() => textOf(output).includes("keys reloaded:")));
+    // After reload to v1 globals-only, find/agents go back to defaults.
+    input.key("f", { ctrl: true });
+    assert.ok(await waitFor(() => lastFrameText(output).includes("FIND >")), "Ctrl+F default restored by v1 reload");
+    input.key("escape");
+    assert.ok(await waitFor(() => !lastFrameText(output).includes("FIND >")));
+    input.key("y", { ctrl: true, raw: "\u0019" });
+    assert.ok(await waitFor(() => lastFrameText(output).includes("HELPERS")), "Ctrl+Y default restored by v1 reload");
+    input.key("escape");
+
+    assert.equal(await quit(input, app), 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

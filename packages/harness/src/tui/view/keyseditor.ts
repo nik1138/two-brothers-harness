@@ -1,13 +1,12 @@
 /**
  * Pure in-TUI key-binding editor (`/keys edit`).
  *
- * One small dialog lists the rebindable global and transcript chords — the
- * command palette, the shortcut reference, the draft stash, tool expand/collapse,
- * copy newest reply, and the status panel — with their effective keys. Enter on a
- * row enters capture mode; the next complete chord is handed to the app as an
- * intent, and the app validates/persists it through the same keys-file schema the
- * loader reads. Escape cancels a capture without closing the dialog (the web
- * Settings → Keyboard rule) and closes the dialog while browsing.
+ * One small dialog lists the rebindable chords — globals, app-namespace
+ * openers/actions, and transcript read-side actions — with their effective keys.
+ * Enter on a row enters capture mode; the next complete chord is handed to the
+ * app as an intent, and the app validates/persists it through the same keys-file
+ * schema the loader reads. Escape cancels a capture without closing the dialog
+ * (the web Settings → Keyboard rule) and closes the dialog while browsing.
  *
  * Capture is terminal-honest and repeat-safe: a held key (terminal repeat flag),
  * a bare modifier press, a bracketed paste and an unrepresentable key never

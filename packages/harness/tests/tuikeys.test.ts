@@ -9,12 +9,13 @@
  * suite stays pure and hermetic (temp files only).
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
 import {
+  appKeySummary,
   defaultTuiKeysPath,
   describeTuiKeys,
   describeTuiKeysWatch,
@@ -22,10 +23,13 @@ import {
   parseTuiChord,
   parseTuiKeysDocument,
   readTuiKeysFile,
+  REBINDABLE_APP_COMMAND_IDS,
+  REBINDABLE_GLOBAL_COMMAND_IDS,
   REBINDABLE_TUI_COMMAND_IDS,
   reloadTuiCommands,
   resolveTuiCommands,
   resolveTuiCommandsFromFile,
+  saveTuiKeysBindings,
   resolvedTuiKeysWatchState,
   TUI_KEYS_MAX_BYTES,
   TUI_KEYS_MAX_CHORDS_PER_COMMAND,
@@ -299,7 +303,7 @@ test("resolve: unknown and non-allowlisted command ids are diagnosed; defaults s
   assert.equal(unknown.commands, TUI_COMMANDS);
   assert.match(unknown.diagnostics[0] ?? "", /unknown or non-rebindable command id/);
 
-  for (const id of ["exit", "cancel", "find", "approval-allow"]) {
+  for (const id of ["exit", "cancel", "history-search", "approval-allow"]) {
     const resolved = resolveTuiCommands({ [id]: [chord("l", { ctrl: true })] });
     assert.equal(resolved.commands, TUI_COMMANDS, id);
     assert.equal(resolved.diagnostics.length, 1, id);
@@ -348,9 +352,9 @@ test("resolve: duplicate chords within one command and across commands are refus
 
 test("resolve: a chord bound to a fixed registry command is refused", () => {
   for (const [id, chordSpec] of [
-    ["palette", chord("f", { ctrl: true })], // find (fixed)
-    ["help", chord("n", { ctrl: true })], // steer (fixed)
-    ["stash", chord("r", { ctrl: true })], // prompt-search (fixed)
+    ["palette", chord("r", { ctrl: true })], // history-search (fixed)
+    ["help", chord("j", { ctrl: true })], // newline (fixed)
+    ["stash", chord("e", { ctrl: true })], // approval-preview (fixed)
   ] as Array<[string, KeyChord]>) {
     const resolved = resolveTuiCommands({ [id]: [chordSpec] });
     assert.equal(resolved.commands, TUI_COMMANDS);
@@ -428,7 +432,7 @@ test("catalogue: --keys-file is a documented tui flag with the env mirror", () =
   assert.equal(env?.flag, "--keys-file");
   assert.equal(
     REBINDABLE_TUI_COMMAND_IDS.join(","),
-    "palette,help,stash,tool-expand,copy,panel",
+    "palette,help,stash,find,agents,steer,external-edit,tool-expand,copy,panel",
   );
 });
 
@@ -607,11 +611,15 @@ test("describeTuiKeys: effective chords, source origin and last diagnostics, nev
   assert.equal(defaults[0], "keys: palette Ctrl+P · help ? / F1 · stash Ctrl+O");
   assert.equal(
     defaults[1],
+    "app keys: find Ctrl+F · agents Ctrl+Y · steer Ctrl+N · external-edit Ctrl+G",
+  );
+  assert.equal(
+    defaults[2],
     "transcript keys: tool-expand Ctrl+T · copy Ctrl+X · panel Ctrl+B",
   );
-  assert.match(defaults[2] ?? "", /\(default\) — absent; defaults active/);
-  assert.match(defaults[3] ?? "", /^keys watch: off /, "watch is off by default");
-  assert.equal(defaults.length, 4, "no diagnostics line when the load was clean");
+  assert.match(defaults[3] ?? "", /\(default\) — absent; defaults active/);
+  assert.match(defaults[4] ?? "", /^keys watch: off /, "watch is off by default");
+  assert.equal(defaults.length, 5, "no diagnostics line when the load was clean");
 
   const overridden = resolveTuiCommands({ palette: [chord("l", { ctrl: true })] }).commands;
   const loaded = describeTuiKeys(overridden, {
@@ -621,21 +629,21 @@ test("describeTuiKeys: effective chords, source origin and last diagnostics, nev
     version: 1,
   });
   assert.match(loaded[0] ?? "", /palette Ctrl\+L/);
-  assert.match(loaded[2] ?? "", /\(env, v1\) — loaded$/);
+  assert.match(loaded[3] ?? "", /\(env, v1\) — loaded$/);
 
   const failed = describeTuiKeys(overridden, {
     source: { path: "/etc/two-brothers/keys.json", origin: "flag" },
     state: "invalid",
     diagnostics: [`x`.repeat(500)],
   });
-  assert.match(failed[2] ?? "", /\(flag\) — invalid; previous chords kept/);
-  assert.ok(failed[4]?.startsWith("keys diagnostics: "), "the last diagnostics are reported");
-  assert.ok((failed[4]?.length ?? 0) < 300, "the diagnostic line is bounded");
+  assert.match(failed[3] ?? "", /\(flag\) — invalid; previous chords kept/);
+  assert.ok(failed[5]?.startsWith("keys diagnostics: "), "the last diagnostics are reported");
+  assert.ok((failed[5]?.length ?? 0) < 300, "the diagnostic line is bounded");
 
   const embedded = describeTuiKeys(TUI_COMMANDS, { source: null, state: "none", diagnostics: [] });
-  assert.match(embedded[2] ?? "", /none/);
+  assert.match(embedded[3] ?? "", /none/);
   assert.match(
-    embedded[3] ?? "",
+    embedded[4] ?? "",
     /^keys watch: unavailable /,
     "an embedded session with no source reports honest unavailability",
   );
@@ -675,23 +683,27 @@ test("describeTuiKeys: all six load-state/override combinations are covered and 
     assert.equal(lines[0], expectedKeys);
     assert.equal(
       lines[1],
-      "transcript keys: tool-expand Ctrl+T · copy Ctrl+X · panel Ctrl+B",
+      "app keys: find Ctrl+F · agents Ctrl+Y · steer Ctrl+N · external-edit Ctrl+G",
     );
     assert.equal(
       lines[2],
+      "transcript keys: tool-expand Ctrl+T · copy Ctrl+X · panel Ctrl+B",
+    );
+    assert.equal(
+      lines[3],
       `keys file: ${source.path} (flag) — ${entry.expected}`,
       `${entry.state}/${entry.expected}`,
     );
-    assert.match(lines[3] ?? "", /^keys watch: off /);
-    assert.equal(lines.length, 4);
+    assert.match(lines[4] ?? "", /^keys watch: off /);
+    assert.equal(lines.length, 5);
   }
 
   // An override is only claimed when it is actually active: the same loaded
   // file with the default table in force reports "defaults active".
   const overriddenLines = describeTuiKeys(overridden, { source, state: "loaded", diagnostics: [] });
-  assert.match(overriddenLines[2] ?? "", /loaded$/);
+  assert.match(overriddenLines[3] ?? "", /loaded$/);
   const plainLines = describeTuiKeys(TUI_COMMANDS, { source, state: "loaded", diagnostics: [] });
-  assert.match(plainLines[2] ?? "", /defaults active \(no overrides\)/);
+  assert.match(plainLines[3] ?? "", /defaults active \(no overrides\)/);
 });
 
 test("describeTuiKeys: watch state is reported as on / off / unavailable", () => {
@@ -703,7 +715,7 @@ test("describeTuiKeys: watch state is reported as on / off / unavailable", () =>
   ];
   for (const [watch, pattern] of cases) {
     const lines = describeTuiKeys(TUI_COMMANDS, { source, state: "loaded", diagnostics: [], watch });
-    assert.match(lines[3] ?? "", pattern, watch);
+    assert.match(lines[4] ?? "", pattern, watch);
   }
   // The line never runs away: an unwatchable embedded session says why once.
   assert.match(describeTuiKeysWatch("unavailable"), /no keys-file source captured/);
@@ -983,4 +995,111 @@ test("watch: an uninstallable path reports null instead of throwing", () => {
     { current: () => TUI_COMMANDS, onChange: () => {} },
   );
   assert.equal(watcher, null);
+});
+
+
+// --------------------------------------------------------------------------- //
+// S2/S3: app-namespace command rebinding (v2 bindings allowlist)
+// --------------------------------------------------------------------------- //
+
+test("S2/S3: v1 documents accept only the three global ids in bindings", () => {
+  for (const id of REBINDABLE_GLOBAL_COMMAND_IDS) {
+    const parsed = parseTuiKeysDocument(JSON.stringify({ version: 1, bindings: { [id]: ["f6"] } }), "k.json");
+    assert.deepEqual(parsed.diagnostics, [], id);
+    assert.equal(parsed.version, 1);
+  }
+  for (const id of [...REBINDABLE_APP_COMMAND_IDS, ...REBINDABLE_TUI_COMMAND_IDS.filter((x) => !REBINDABLE_GLOBAL_COMMAND_IDS.includes(x as never))]) {
+    if ((REBINDABLE_GLOBAL_COMMAND_IDS as readonly string[]).includes(id)) continue;
+    const parsed = parseTuiKeysDocument(JSON.stringify({ version: 1, bindings: { [id]: ["f6"] } }), "k.json");
+    assert.equal(parsed.version, null, id);
+    assert.match(parsed.diagnostics[0] ?? "", /unknown or non-rebindable command id/, id);
+  }
+});
+
+test("S2/S3: v2 bindings accept app-namespace commands and resolve them", () => {
+  const parsed = parseTuiKeysDocument(
+    JSON.stringify({
+      version: 2,
+      bindings: { find: ["ctrl+shift+f"], agents: ["ctrl+shift+y"], steer: ["ctrl+shift+n"], "external-edit": ["ctrl+shift+g"] },
+    }),
+    "k.json",
+  );
+  assert.deepEqual(parsed.diagnostics, []);
+  assert.equal(parsed.version, 2);
+  const resolved = resolveTuiCommands(parsed.bindings, parsed.transcript);
+  assert.deepEqual(resolved.diagnostics, []);
+  assert.equal(formatKeys({ keys: resolved.commands.find((c) => c.id === "find")?.keys }), "Ctrl+Shift+F");
+  assert.equal(formatKeys({ keys: resolved.commands.find((c) => c.id === "agents")?.keys }), "Ctrl+Shift+Y");
+  assert.equal(formatKeys({ keys: resolved.commands.find((c) => c.id === "steer")?.keys }), "Ctrl+Shift+N");
+  assert.equal(formatKeys({ keys: resolved.commands.find((c) => c.id === "external-edit")?.keys }), "Ctrl+Shift+G");
+});
+
+test("S2/S3: unknown command id rejected with existing honest message", () => {
+  const parsed = parseTuiKeysDocument(
+    JSON.stringify({ version: 2, bindings: { "no-such-command": ["f6"] } }),
+    "k.json",
+  );
+  assert.equal(parsed.version, null);
+  assert.match(parsed.diagnostics[0] ?? "", /unknown or non-rebindable command id "no-such-command"/);
+});
+
+test("S2/S3: app command in transcript section is rejected with section hint", () => {
+  const parsed = parseTuiKeysDocument(
+    JSON.stringify({ version: 2, transcript: { find: ["f6"] } }),
+    "k.json",
+  );
+  assert.equal(parsed.version, null);
+  assert.match(parsed.diagnostics[0] ?? "", /does not belong in "transcript"/);
+});
+
+test("S2/S3: duplicate/reserved/fixed conflicts apply to app-namespace commands", () => {
+  const dup = resolveTuiCommands({ find: [chord("f6")], agents: [chord("f6")] }, {});
+  assert.equal(dup.diagnostics.length > 0, true);
+  assert.match(dup.diagnostics[0] ?? "", /already used by/);
+
+  const fixed = resolveTuiCommands({ find: [chord("c", { ctrl: true })] }, {});
+  assert.equal(fixed.diagnostics.length > 0, true);
+  assert.match(fixed.diagnostics[0] ?? "", /reserved for quit\/terminal control|conflicts with the fixed command/);
+
+  const typing = resolveTuiCommands({ steer: [chord("x")] }, {});
+  assert.equal(typing.diagnostics.length > 0, true);
+  assert.match(typing.diagnostics[0] ?? "", /typing key|reserved for typing|swallow typing/);
+
+  const cross = resolveTuiCommands({ find: [chord("f6")] }, { copy: [chord("f6")] });
+  assert.equal(cross.diagnostics.length > 0, true);
+  assert.match(cross.diagnostics[0] ?? "", /already used by/);
+});
+
+test("S2/S3: serialization writes v2 for app overrides and v1 for globals-only", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tui-keys-app-"));
+  try {
+    const file = path.join(dir, "keys.json");
+    const globalOnly = saveTuiKeysBindings(file, { palette: [chord("l", { ctrl: true })] }, {});
+    assert.deepEqual(globalOnly, { ok: true });
+    const v1 = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    assert.equal(v1.version, 1);
+
+    const withApp = saveTuiKeysBindings(file, { find: [chord("f6")] }, {});
+    assert.deepEqual(withApp, { ok: true });
+    const v2 = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    assert.equal(v2.version, 2);
+    assert.deepEqual((v2.bindings as Record<string, unknown>).find, ["f6"]);
+    assert.equal("transcript" in v2, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("S2/S3: describeTuiKeys reports app overrides honestly", () => {
+  const overridden = resolveTuiCommands({ find: [chord("f6")], agents: [chord("y", { ctrl: true, shift: true })] }, {}).commands;
+  assert.match(appKeySummary(overridden), /find F6/);
+  assert.match(appKeySummary(overridden), /agents Ctrl\+Shift\+Y/);
+  const lines = describeTuiKeys(overridden, {
+    source: { path: "/tmp/keys.json", origin: "flag" },
+    state: "loaded",
+    diagnostics: [],
+    version: 2,
+    watch: "off",
+  });
+  assert.match(lines[1] ?? "", /app keys: .*find F6/);
 });

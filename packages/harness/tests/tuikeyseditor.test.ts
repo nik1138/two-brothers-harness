@@ -179,14 +179,11 @@ test("bind: a free chord applies and returns the fresh command table", () => {
 });
 
 test("bind: a chord bound to a fixed native key is refused, honestly", () => {
-  // Fixed keys from every surface the allowlist deliberately excludes: find,
-  // the transcript fold, the helpers overlay, the composer's newline and the
-  // approval panel's deny key.
+  // Fixed keys from surfaces the allowlist deliberately excludes: history
+  // search, the composer's newline and the approval panel.
   const cases: Array<[KeyChord, string]> = [
-    [chord("f", { ctrl: true }), "find"],
-    [chord("y", { ctrl: true }), "agents"],
+    [chord("r", { ctrl: true }), "history-search"],
     [chord("j", { ctrl: true }), "newline"],
-    [chord("n", { ctrl: true }), "steer"],
     [chord("e", { ctrl: true }), "approval-preview"],
   ];
   for (const [candidate, id] of cases) {
@@ -450,7 +447,7 @@ test("editor: rows list the rebindable chords plus the reset action", () => {
   assert.equal(rows.length, keysEditorRowCount());
   assert.deepEqual(
     rows.map((row) => (row.kind === "command" ? row.id : "reset")),
-    ["palette", "help", "stash", "tool-expand", "copy", "panel", "reset"],
+    ["palette", "help", "stash", "find", "agents", "steer", "external-edit", "tool-expand", "copy", "panel", "reset"],
   );
   assert.equal(rows.at(-1)?.kind, "reset");
   for (const row of rows) {
@@ -553,13 +550,17 @@ test("editor: a refused chord re-enters capture with the app's message; a save r
 test("view: renders the slots, the captured file and the footer width-safely", () => {
   const view = keysEditorView(createKeysEditorState(), editorData(), {
     width: 72,
-    height: 20,
+    height: 24,
   });
   const text = stripAnsi(view.lines.join("\n"));
   assert.match(text, /KEY BINDINGS/);
   assert.match(text, /Command palette\s+Ctrl\+P/);
   assert.match(text, /Keyboard help\s+\? \/ F1/);
   assert.match(text, /Stash or restore draft\s+Ctrl\+O/);
+  assert.match(text, /Find in transcript\s+Ctrl\+F/);
+  assert.match(text, /Helpers\s+Ctrl\+Y/);
+  assert.match(text, /Steer the running turn\s+Ctrl\+N/);
+  assert.match(text, /Edit draft in external.*Ctrl\+G/);
   assert.match(text, /Expand tool result\s+Ctrl\+T/);
   assert.match(text, /Copy last reply\s+Ctrl\+X/);
   assert.match(text, /Status panel\s+Ctrl\+B/);
@@ -567,7 +568,7 @@ test("view: renders the slots, the captured file and the footer width-safely", (
   assert.match(text, /file: .*tui-keys\.json \(env\)/);
   assert.match(text, /state: loaded/);
   assert.match(text, /Up \/ Down move · Enter change · Esc close/);
-  assert.equal(view.lines.length, 20);
+  assert.equal(view.lines.length, 24);
   assertWidthSafe(view.lines, 72);
 });
 
@@ -605,4 +606,17 @@ test("view: the missing-file state says saving creates it; a capture shows its p
     keysEditorView(failed, editorData(), { width: 72, height: 16 }).lines.join("\n"),
   );
   assert.match(errorText, /error: .*already bound to the fixed command/);
+});
+
+test("S2/S3: editor capture/reset works for app-namespace commands", () => {
+  const base = resolveTuiCommands().commands;
+  const current = tuiKeyBindingsFromCommands(base);
+  const bound = bindTuiCommandChord(current.bindings, current.transcript, "find", { name: "f6" });
+  assert.equal(bound.ok, true);
+  if (bound.ok) {
+    assert.equal(commandKeys(bound.commands, "find"), "F6");
+    const reset = resetAllTuiCommandChords();
+    assert.equal(reset.ok, true);
+    if (reset.ok) assert.equal(commandKeys(reset.commands, "find"), "Ctrl+F");
+  }
 });

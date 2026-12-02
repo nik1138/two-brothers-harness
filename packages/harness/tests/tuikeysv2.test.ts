@@ -170,8 +170,9 @@ test("/keys show reports transcript chords and schema version", () => {
     watch: "off",
   });
   assert.match(lines[0] ?? "", /keys: palette Ctrl\+P/);
-  assert.match(lines[1] ?? "", /transcript keys: .*copy Ctrl\+K/);
-  assert.match(lines[2] ?? "", /\(flag, v2\) — loaded$/);
+  assert.match(lines[1] ?? "", /app keys: .*find Ctrl\+F/);
+  assert.match(lines[2] ?? "", /transcript keys: .*copy Ctrl\+K/);
+  assert.match(lines[3] ?? "", /\(flag, v2\) — loaded$/);
   assert.equal(transcriptKeySummary(overridden), "tool-expand Ctrl+T · copy Ctrl+K · panel Ctrl+B");
   assert.deepEqual(tuiKeyBindingsFromCommands(overridden).transcript.copy, [
     chord("k", { ctrl: true }),
