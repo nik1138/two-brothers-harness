@@ -1937,6 +1937,31 @@ test("RunManager.forceQueued rejects double-force while pending and allows stale
   await manager.wait(newActiveA.runId);
 });
 
+test("RunManager.forceQueued allows a retry after the text left the pending queue unapplied", async () => {
+  const manager = new RunManager({ workers: 1 });
+  const active = manager.submit("active", "a.jsonl", async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    return {};
+  });
+  const queued = manager.submit("queued task", "a.jsonl", async () => ({}));
+  await waitFor(() => active.status === "running" && queued.status === "queued");
+
+  const first = manager.forceQueued(queued.runId);
+  assert.equal(first.accepted, true);
+  assert.equal(manager.forceQueued(queued.runId).reason, "already_forced");
+
+  // The harness drained the text but the per-run cap dropped it: it is no
+  // longer pending, so Send now may be retried instead of being blocked until
+  // the run ends.
+  assert.deepEqual(active.drainSteering(), ["queued task"]);
+  const retry = manager.forceQueued(queued.runId);
+  assert.equal(retry.accepted, true);
+  assert.equal(retry.into?.runId, active.runId);
+
+  manager.stop(active.runId);
+  await manager.wait(active.runId);
+});
+
 test("POST /api/runs/{run_id}/force forces queued task into active run and reports conflicts", async () => {
   const gated = gatedProvider();
   const junior = new RecordingProvider();

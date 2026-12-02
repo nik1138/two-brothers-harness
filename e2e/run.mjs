@@ -2818,6 +2818,7 @@ async function scenarioQueueForce(runner) {
       async () => (await forceButton.isEnabled()) && (await forceButton.innerText()).trim() === 'Send now',
       { timeout: 15000, desc: 'queue-force button enabled with Send now label' },
     )
+    assert.equal(await forceButton.getAttribute('aria-disabled'), null, 'force button is enabled')
 
     await forceButton.click()
     await waitFor(
@@ -2840,11 +2841,16 @@ async function scenarioQueueForce(runner) {
 
     await page.locator('.approval-dock button.approval-btn', { hasText: 'Allow' }).click()
 
-    await page
+    const forcedBubble = page
       .locator('.chat-group.side-operator')
       .filter({ hasText: FORCED_TASK })
       .first()
-      .waitFor({ timeout: 30000 })
+    await forcedBubble.waitFor({ timeout: 30000 })
+    await forcedBubble.locator('.steer-chip').waitFor({ timeout: 10000 })
+    assert.ok(
+      !(await forcedBubble.innerText()).includes('[[OPERATOR STEER]]'),
+      'forced steering bubble strips the raw operator-steer marker',
+    )
 
     await queueRow.first().waitFor({ state: 'detached', timeout: 30000 })
 

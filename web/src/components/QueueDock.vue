@@ -97,7 +97,7 @@ function onForce(row: QueuedRunRow): void {
           type="button"
           class="queue-force"
           :data-force-run="row.run_id"
-          :disabled="!forceable || isForcing(row)"
+          :aria-disabled="!forceable || isForcing(row) ? 'true' : undefined"
           :aria-label="`Send queued task #${row.position} to the current run at its next step: ${row.task || 'untitled task'}`"
           @click="onForce(row)"
         >
@@ -197,7 +197,7 @@ function onForce(row: QueuedRunRow): void {
   cursor: pointer;
 }
 
-.queue-force:hover:not(:disabled) {
+.queue-force:hover:not([aria-disabled='true']) {
   background: var(--surface-hover);
   border-color: var(--accent);
 }
@@ -207,7 +207,7 @@ function onForce(row: QueuedRunRow): void {
   outline-offset: 1px;
 }
 
-.queue-force:disabled {
+.queue-force[aria-disabled='true'] {
   cursor: default;
   opacity: 0.55;
 }

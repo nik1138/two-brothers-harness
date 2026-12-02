@@ -1132,6 +1132,17 @@ export class RunRecord {
   }
 
   /**
+   * True while this exact text is still queued for the next drain. A text that
+   * was already drained (applied, awaiting `noteSteeringApplied`, or dropped at
+   * the harness cap) is not pending: callers use this to avoid treating a
+   * cap-dropped force as still in flight.
+   */
+  hasQueuedSteering(text: string): boolean {
+    const trimmed = text.trim();
+    return this._steering.some((entry) => entry.text === trimmed);
+  }
+
+  /**
    * Mark one drained steering text as actually appended by the harness. Finds
    * the first matching drained entry, invokes its `onApplied` callback
    * (swallowing a throwing callback), and removes it. Idempotent/no-op for
@@ -1545,7 +1556,8 @@ export class RunManager {
         mappedInto !== undefined &&
         STEERABLE_STATES.has(mappedInto.status) &&
         !mappedInto.isDone &&
-        !mappedInto.signal.aborted
+        !mappedInto.signal.aborted &&
+        mappedInto.hasQueuedSteering(record.task)
       ) {
         return {
           accepted: false,
@@ -1555,6 +1567,9 @@ export class RunManager {
           reason: "already_forced",
         };
       }
+      // The mapped run is gone, or the text is no longer queued (already
+      // applied, or dropped at the per-run steering cap): a retry may force it
+      // into the current active run.
       this._forcedInto.delete(runId);
     }
 
