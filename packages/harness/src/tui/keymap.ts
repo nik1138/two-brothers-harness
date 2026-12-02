@@ -558,6 +558,17 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
     idleOnly: true,
   },
   {
+    id: "workspace",
+    title: "Workspace",
+    description:
+      "Report the bound workspace or choose a registered one for this session.",
+    group: "Session",
+    slash: "workspace",
+    keys: [],
+    when: "always",
+    idleOnly: true,
+  },
+  {
     id: "fork",
     title: "Fork session",
     description:

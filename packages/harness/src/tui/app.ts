@@ -95,7 +95,7 @@ import {
   type SubagentControlSink,
   type SubagentRole,
 } from "../subagent.ts";
-import { Workspace } from "../workspace.ts";
+import { Workspace, WorkspaceRegistry, type RegisteredWorkspace } from "../workspace.ts";
 import { sanitizeTodos, type TodoItem } from "../todos.ts";
 import {
   indexWorkspaceFiles,
@@ -1839,10 +1839,15 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   // alternate screen; an omitted flag keeps the TUI exactly as before.
   let workspaceRoot: string | null = null;
   let mentionWorkspace: Workspace | null = null;
+  // True when `--workspace` bound the root at startup: the binding is then
+  // fixed for this run and `/workspace` is read-only (it never offers another
+  // root). Without the flag, `/workspace` opens the registry picker.
+  let workspacePinned = false;
   if (options.workspaceRoot !== undefined && options.workspaceRoot.trim() !== "") {
     try {
       mentionWorkspace = new Workspace(options.workspaceRoot);
       workspaceRoot = mentionWorkspace.root;
+      workspacePinned = true;
     } catch (exc) {
       options.io.error(`[error] ${messageOf(exc)}`);
       return 2;
@@ -4656,6 +4661,167 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     render();
   };
 
+  // --------------------------------------------------------------------- //
+  // workspace binding (`/workspace`)
+  // --------------------------------------------------------------------- //
+
+  /** The operator-facing way to add a registry entry (named in empty states). */
+  const WORKSPACES_ADD_HINT = "two-brothers workspaces add <dir>";
+
+  /**
+   * Registered workspaces from `<sessionsDir>/workspaces.json`, the same file
+   * `two-brothers workspaces` and the server use. A missing, malformed or
+   * unreadable registry is an honest empty list — `/workspace` never crashes.
+   */
+  const registeredWorkspaces = (): RegisteredWorkspace[] => {
+    try {
+      return new WorkspaceRegistry(path.join(sessionsDir, "workspaces.json")).list();
+    } catch {
+      return [];
+    }
+  };
+
+  /** True when two absolute roots name the same directory on this platform. */
+  const sameWorkspaceRoot = (a: string, b: string): boolean =>
+    process.platform === "win32"
+      ? a.toLowerCase() === b.toLowerCase()
+      : a === b;
+
+  /**
+   * `/workspace` when `--workspace` pinned the root at startup: report the
+   * binding, say it is fixed for this run, and list the registered workspaces.
+   * Deliberately read-only — no picker, no rebinding.
+   */
+  const reportPinnedWorkspace = (): void => {
+    const lines = [
+      `workspace: ${workspaceRoot ?? "(none)"}`,
+      "binding fixed by --workspace for this run — /workspace is read-only here; " +
+        "restart without --workspace to choose another",
+    ];
+    const registered = registeredWorkspaces();
+    if (registered.length === 0) {
+      lines.push(`registered workspaces: none (add one with \`${WORKSPACES_ADD_HINT}\`)`);
+    } else {
+      lines.push(`registered workspaces (${registered.length}):`);
+      for (const ws of registered) lines.push(`  ${ws.name} — ${ws.path}`);
+    }
+    for (const line of lines) model = addNotice(model, "info", line);
+    render();
+  };
+
+  /**
+   * Apply one `/workspace` picker choice. Binding swaps `workspaceRoot` and
+   * `mentionWorkspace` for every subsequent turn and drops the open `@path`
+   * token state, so the next file index walk is built from the new root (the
+   * TUI derives the index from `workspaceRoot` on each picker open; no stale
+   * root is cached). Unbind clears both halves.
+   */
+  const acceptWorkspaceChoice = (item: PickerItem): void => {
+    if (item.id === "unbind") {
+      workspaceRoot = null;
+      mentionWorkspace = null;
+      mention = null;
+      baseNotice(
+        "info",
+        "workspace unbound — workspace_* tools and @path are unavailable from the next turn",
+      );
+      return;
+    }
+    const registered = registeredWorkspaces().find((ws) => ws.id === item.id);
+    if (registered === undefined) {
+      baseNotice("warn", `workspace ${item.label} is no longer registered — run /workspace again`);
+      return;
+    }
+    let next: Workspace;
+    try {
+      next = new Workspace(registered.path);
+    } catch (exc) {
+      baseNotice("warn", `cannot bind workspace ${registered.name}: ${messageOf(exc)}`);
+      return;
+    }
+    if (workspaceRoot !== null && sameWorkspaceRoot(next.root, workspaceRoot)) {
+      baseNotice("info", `workspace unchanged: ${next.root}`);
+      return;
+    }
+    workspaceRoot = next.root;
+    mentionWorkspace = next;
+    mention = null;
+    baseNotice(
+      "info",
+      `workspace bound: ${next.root} — workspace_* tools and @path apply from the next turn`,
+    );
+  };
+
+  /**
+   * Honest empty state for a missing/malformed registry: what is missing and
+   * the exact command that fixes it, on two rows so neither the transcript
+   * wrap nor the toast splits the command itself.
+   */
+  const reportEmptyWorkspaceRegistry = (): void => {
+    model = addNotice(model, "info", "no registered workspaces");
+    baseNotice("info", `add one with: ${WORKSPACES_ADD_HINT}`);
+  };
+
+  /**
+   * `/workspace` without a startup `--workspace`: list the registry in the
+   * existing picker overlay plus a "No workspace (unbind)" row. An empty or
+   * malformed registry reports the honest empty state and how to add one.
+   */
+  const openWorkspacePicker = (): void => {
+    const registered = registeredWorkspaces();
+    if (registered.length === 0 && workspaceRoot === null) {
+      reportEmptyWorkspaceRegistry();
+      return;
+    }
+    if (registered.length === 0) {
+      reportEmptyWorkspaceRegistry();
+    }
+    const items: PickerItem[] = registered.map((ws) => {
+      const isCurrent = workspaceRoot !== null && sameWorkspaceRoot(ws.path, workspaceRoot);
+      return {
+        id: ws.id,
+        label: isCurrent ? `${ws.name} (current)` : ws.name,
+        description: ws.path,
+        keywords: [ws.id, ws.path],
+      };
+    });
+    items.push({
+      id: "unbind",
+      label: "No workspace (unbind)",
+      description: "clear the workspace; workspace_* tools and @path stay unavailable",
+      keywords: ["none", "clear", "unbind", "off"],
+    });
+    overlay = {
+      kind: "picker",
+      title: "WORKSPACE",
+      items,
+      state: createPickerState(),
+      onAccept: (item) => acceptWorkspaceChoice(item),
+    };
+  };
+
+  /**
+   * `/workspace` (chordless built-in): report the `--workspace` binding when it
+   * was given, otherwise open the registry picker. Refused while a turn runs
+   * (the same `idleOnly` gate `/models` and `/sessions` use) and while
+   * compaction is running.
+   */
+  const dispatchWorkspace = (command: Pick<TuiCommand, "idleOnly" | "title">): void => {
+    if (!gateIdleCommand(command)) return;
+    if (compacting) {
+      baseNotice(
+        "warn",
+        "cannot change the workspace while compaction is running — wait for it to finish",
+      );
+      return;
+    }
+    if (workspacePinned) {
+      reportPinnedWorkspace();
+      return;
+    }
+    openWorkspacePicker();
+  };
+
   /**
    * `/compact`: run the same in-process compaction path the harness uses —
    * `compactContext` through the senior endpoint, rewriting the session file
@@ -5174,6 +5340,11 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "sessions":
         openSessionPicker();
         break;
+      case "workspace": {
+        const workspaceCommand = findSlashCommand(commands, "workspace");
+        if (workspaceCommand !== null) dispatchWorkspace(workspaceCommand);
+        break;
+      }
       case "fork":
         dispatchFork("");
         break;
@@ -5806,6 +5977,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "sessions":
         if (!gateIdleCommand(command)) return true;
         openSessionPicker();
+        return true;
+      case "workspace":
+        dispatchWorkspace(command);
         return true;
       case "fork":
         dispatchFork(args);
