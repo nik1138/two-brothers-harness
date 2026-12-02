@@ -1589,7 +1589,7 @@ export class PluginManager {
   }
 
   /**
-   * The `GET /api/plugins` payload (names and descriptions only).
+   * The `GET /api/plugins` discovery payload.
    *
    * `roles` is the historical shared view and stays byte-compatible with the
    * shipped API: a code plugin with at least one tool reports `["shared"]`, a
@@ -1598,6 +1598,9 @@ export class PluginManager {
    *
    * Additive `kind` discriminates the two plugin kinds (`"code"` | `"bundle"`)
    * and bundles carry their manifest `version` — old consumers ignore both.
+   * Every entry carries its absolute `file` (the module path for code plugins,
+   * the bundle directory for declarative bundles); a code plugin also reports
+   * its exported `manifest.version` when that is a non-empty string.
    *
    * Additive per-plugin options surface: code plugins also report their
    * declared `configSchema` (JSON round-trip; `null` when the module exports
@@ -1605,9 +1608,14 @@ export class PluginManager {
    * effective `options` (the validated object the last load registered with;
    * `{}` when none were configured or a configured object was rejected), plus
    * `toolsByScope` — the per-tool scope assignment straight from
-   * `effectiveToolScope` over `LoadedPlugin.tools`. Bundles take no options
-   * and register no tools, so they report `configSchema: null`,
-   * `options: {}` and empty buckets.
+   * `effectiveToolScope` over `LoadedPlugin.tools`. Code plugins also report
+   * the distinct hook names they registered and the names of their load-time
+   * MCP server contributions, both in registration order. Bundles take no
+   * options and register no tools, hooks or servers, so they report
+   * `configSchema: null`, `options: {}`, `hooks: []`, `mcpServers: []` and
+   * empty buckets; their additive `surfaces` reports whether the manifest
+   * declared a commands directory and/or a skills root. `directory` is the
+   * scanned plugins directory (the reload/discovery view's root).
    */
   describe(): {
     directory: string;
