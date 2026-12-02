@@ -160,8 +160,11 @@ import { repeatToolGuardFromEnv } from "./repeatguard.ts";
 import { toNdjsonLine, type StreamEvent } from "./runstream.ts";
 import {
   PluginManager,
+  pluginNameOf,
+  normalizePluginSettings,
   type PluginBindings,
   type PluginDiagnosticEntry,
+  type PluginErrorEntry,
 } from "./plugins.ts";
 import { bundleSkillRoots, mergeBundleCommands, mergeBundleSkills } from "./pluginbundle.ts";
 import {
@@ -5171,6 +5174,299 @@ function doSpill(
 }
 
 // --------------------------------------------------------------------------- //
+// plugins: offline listing and diagnostics for discovered plugins
+// --------------------------------------------------------------------------- //
+
+/** The `plugins` command's flags. */
+const PLUGINS_OPTIONS = {
+  "plugins-dir": { type: "string" as const },
+  "sessions-dir": { type: "string" as const },
+  json: { type: "boolean" as const, default: false },
+  all: { type: "boolean" as const, default: false },
+  ...HELP_OPTIONS,
+} satisfies ParseArgsOptionsConfig;
+
+interface PluginsListCodeEntry {
+  name: string;
+  enabled: boolean;
+  description: string;
+  file: string;
+  toolsByScope: Record<string, string[]>;
+  options: Record<string, unknown>;
+}
+
+interface PluginsListUnselectedEntry {
+  name: string;
+  file: string;
+}
+
+interface PluginsListBundleEntry {
+  name: string;
+  description: string;
+  version: string;
+  commands: boolean;
+  skills: boolean;
+}
+
+interface PluginsListReport {
+  directory: string;
+  settingsFile: string;
+  selected: string[];
+  missing: string[];
+  code: PluginsListCodeEntry[];
+  unselected: PluginsListUnselectedEntry[];
+  bundles: PluginsListBundleEntry[];
+  errors: PluginErrorEntry[];
+  diagnostics: PluginDiagnosticEntry[];
+  ok: boolean;
+}
+
+/** Shared `plugins` subcommand usage diagnostic: exit 2. */
+function pluginsUsageError(message: string, io: CliIO): number {
+  io.error(`[error] ${message}`);
+  io.error(`Usage: ${commandUsage("plugins")}`);
+  io.error("Run 'two-brothers plugins --help'.");
+  return 2;
+}
+
+/**
+ * Scan `<dir>` for discovered code plugin files and bundle directories without
+ * importing any code. Mirrors `PLUGIN_FILE_NAME` / `PLUGIN_FILE_RE` in
+ * `plugins.ts` (2026-12-02): a read-only filesystem glance, never a module load.
+ */
+function scanPluginsDir(dir: string): {
+  codeFiles: Array<{ name: string; file: string }>;
+  bundleDirs: Array<{ name: string; dir: string }>;
+} {
+  const codeFiles: Array<{ name: string; file: string }> = [];
+  const bundleDirs: Array<{ name: string; dir: string }> = [];
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { codeFiles, bundleDirs };
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    let kind: "file" | "dir" | null = null;
+    if (entry.isFile()) kind = "file";
+    else if (entry.isDirectory()) kind = "dir";
+    else {
+      try {
+        const stat = fs.statSync(full);
+        if (stat.isFile()) kind = "file";
+        else if (stat.isDirectory()) kind = "dir";
+      } catch {
+        kind = null;
+      }
+    }
+    if (kind === "file" && PLUGIN_FILE_NAME.test(entry.name)) {
+      codeFiles.push({ name: pluginNameOf(full), file: path.resolve(full) });
+    } else if (kind === "dir") {
+      const manifest = path.join(full, "plugin.json");
+      try {
+        if (fs.statSync(manifest).isFile()) {
+          bundleDirs.push({ name: entry.name, dir: path.resolve(full) });
+        }
+      } catch {
+        // ignore: no bundle manifest
+      }
+    }
+  }
+  codeFiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  bundleDirs.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return { codeFiles, bundleDirs };
+}
+
+async function buildPluginsReport(
+  values: Record<string, any>,
+): Promise<PluginsListReport> {
+  const dir = pluginsDirForCli(values);
+  const sessionsDir = sessionsDirForCli(values);
+  const selection = pluginSelectionForCli(values);
+  const selectedNames = normalizePluginSettings(selection).map((entry) => pluginNameOf(entry.path));
+  const selectedNameSet = new Set(selectedNames);
+  const settingsFile = path.join(sessionsDir, "settings.json");
+
+  const manager = await PluginManager.create(dir, selection, {
+    selectedOnly: values.all !== true,
+  });
+  const described = manager.describe();
+  const errors = [...manager.errors];
+  const diagnostics = [...manager.diagnostics];
+
+  const loadedPluginNames = new Set(manager.plugins.keys());
+  const errorNames = new Set(errors.map((entry) => entry.plugin));
+  const bundleNames = new Set(manager.bundles.keys());
+
+  const scanned = scanPluginsDir(dir);
+
+  const missing = selectedNames.filter(
+    (name) => !loadedPluginNames.has(name) && !bundleNames.has(name) && !errorNames.has(name),
+  );
+
+  const unselected = scanned.codeFiles.filter(
+    (file) => !loadedPluginNames.has(file.name) && !errorNames.has(file.name),
+  );
+
+  const code: PluginsListCodeEntry[] = described.plugins
+    .filter((plugin) => plugin.kind === "code")
+    .map((plugin) => ({
+      name: plugin.name,
+      enabled: selectedNameSet.has(plugin.name),
+      description: plugin.description,
+      file: path.resolve(path.join(dir, `${plugin.name}`)),
+      toolsByScope: plugin.toolsByScope,
+      options: plugin.options,
+    }));
+
+  // Use the real loaded plugin paths when available.
+  for (const entry of code) {
+    const loaded = manager.plugins.get(entry.name);
+    if (loaded) entry.file = path.resolve(loaded.path);
+  }
+  code.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  const bundles: PluginsListBundleEntry[] = [...manager.bundles.values()]
+    .map((bundle) => ({
+      name: bundle.name,
+      description: bundle.description,
+      version: bundle.version,
+      commands: bundle.commandsDir !== null,
+      skills: bundle.skillsDir !== null,
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  const ok = errors.length === 0 && missing.length === 0;
+  return {
+    directory: path.resolve(dir),
+    settingsFile: path.resolve(settingsFile),
+    selected: selectedNames,
+    missing,
+    code,
+    unselected: unselected.map((file) => ({ name: file.name, file: file.file })),
+    bundles,
+    errors,
+    diagnostics,
+    ok,
+  };
+}
+
+function renderPluginsListHuman(report: PluginsListReport, style: CliStyle): string[] {
+  const lines: string[] = [];
+  lines.push(`plugins directory: ${report.directory}`);
+  lines.push(`settings: ${report.settingsFile}`);
+  if (report.selected.length > 0) {
+    lines.push(`selected: ${report.selected.join(", ")}`);
+  } else {
+    lines.push("selected: (none)");
+  }
+  if (report.code.length === 0) {
+    lines.push("code plugins: (none)");
+  } else {
+    lines.push("code plugins:");
+    for (const plugin of report.code) {
+      const state = plugin.enabled ? style.paint("success", "enabled") : style.paint("muted", "disabled");
+      const tools = (["shared", "senior", "junior"] as const)
+        .map((scope) => `${scope}=${plugin.toolsByScope[scope]?.length ?? 0}`)
+        .join(", ");
+      const desc = plugin.description ? ` — ${plugin.description}` : "";
+      lines.push(`  ${state} ${plugin.name} [${tools}] ${plugin.file}${desc}`);
+    }
+  }
+  if (report.unselected.length > 0) {
+    lines.push("unselected:");
+    for (const plugin of report.unselected) {
+      lines.push(
+        `  ${style.paint("muted", "unselected")} ${plugin.name} ${plugin.file} (not loaded; enable in web Settings)`,
+      );
+    }
+  }
+  if (report.bundles.length > 0) {
+    lines.push("bundles:");
+    for (const bundle of report.bundles) {
+      const surfaces = [bundle.commands ? "commands" : null, bundle.skills ? "skills" : null]
+        .filter((value): value is string => value !== null)
+        .join(", ");
+      const version = bundle.version ? ` v${bundle.version}` : "";
+      const desc = bundle.description ? ` — ${bundle.description}` : "";
+      lines.push(`  ${bundle.name}${version}${surfaces ? ` [${surfaces}]` : ""}${desc}`);
+    }
+  }
+  for (const missing of report.missing) {
+    lines.push(style.paint("warning", `[missing] selected plugin "${missing}" was not found`));
+  }
+  for (const entry of report.errors) {
+    lines.push(style.paint("error", `[error] ${entry.plugin}: ${entry.error}`));
+  }
+  for (const entry of report.diagnostics) {
+    lines.push(style.paint("warning", `[note] ${entry.plugin}: ${entry.message}`));
+  }
+  return lines;
+}
+
+function renderPluginsCheckHuman(report: PluginsListReport, style: CliStyle, allMode: boolean): string[] {
+  const summary =
+    `plugins check: ${report.code.length} code plugin(s), ${report.bundles.length} bundle(s), ` +
+    `${report.errors.length} error(s), ${report.missing.length} missing selection(s)`;
+  const lines = [report.ok ? style.paint("success", summary) : style.paint("error", summary)];
+  if (allMode) {
+    lines.push(style.paint("muted", "[note] --all: every discovered code plugin was imported"));
+  }
+  for (const missing of report.missing) {
+    lines.push(style.paint("warning", `[warn] selected plugin "${missing}" was not found`));
+  }
+  for (const entry of report.errors) {
+    lines.push(style.paint("error", `[error] ${entry.plugin}: ${entry.error}`));
+  }
+  for (const entry of report.diagnostics) {
+    lines.push(style.paint("warning", `[note] ${entry.plugin}: ${entry.message}`));
+  }
+  return lines;
+}
+
+async function doPlugins(
+  argv: string[],
+  io: CliIO,
+  style: CliStyle = plainCliStyle,
+): Promise<number> {
+  const parsed = parseCommandArgs(argv, PLUGINS_OPTIONS, "plugins", io, true);
+  if (parsed === null) return 2;
+  const { values, positionals } = parsed;
+  if (isHelpRequested(values)) {
+    io.log(renderCommandHelp("plugins", style));
+    return 0;
+  }
+  const subcommand = positionals[0];
+  if (subcommand === undefined) {
+    return pluginsUsageError("no subcommand: plugins <list|check> [flags]", io);
+  }
+  if (positionals.length > 1) {
+    return pluginsUsageError(`unexpected argument: ${positionals.slice(1).join(" ")}`, io);
+  }
+  if (subcommand !== "list" && subcommand !== "check") {
+    return pluginsUsageError(
+      `unexpected argument '${subcommand}' (plugins takes 'list' or 'check')`,
+      io,
+    );
+  }
+  if (subcommand === "list" && values.all === true) {
+    return pluginsUsageError("plugins list does not accept --all (use plugins check --all)", io);
+  }
+  const report = await buildPluginsReport(values);
+  const jsonMode = values.json === true;
+  if (jsonMode) {
+    io.log(JSON.stringify(report));
+  } else if (subcommand === "list") {
+    for (const line of renderPluginsListHuman(report, style)) io.log(line);
+  } else {
+    for (const line of renderPluginsCheckHuman(report, style, values.all === true)) io.log(line);
+  }
+  if (subcommand === "check") return report.ok ? 0 : 1;
+  return 0;
+}
+
+// --------------------------------------------------------------------------- //
 // mcp: offline listing of the configured MCP servers
 // --------------------------------------------------------------------------- //
 
@@ -6285,6 +6581,7 @@ export async function main(
     if (command === "runs") return await doRuns(argv.slice(1), io, cliStyle);
     if (command === "spill") return await doSpill(argv.slice(1), io, cliStyle);
     if (command === "mcp") return await doMcp(argv.slice(1), io, cliStyle);
+    if (command === "plugins") return await doPlugins(argv.slice(1), io, cliStyle);
     if (command === "run") return await doRun(argv.slice(1), io, cliStyle);
     if (command === "chat") return await doChat(argv.slice(1), io, cliStyle);
     if (command === "tui") return await doTui(argv.slice(1), io, cliStyle);
