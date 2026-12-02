@@ -252,7 +252,11 @@ removes entries whose `deleted_at` is older than `n` days (`n` is a positive
 integer). `--dry-run` reports what would be removed without deleting. Restore
 (`sessions trash restore <id>` or `POST /api/sessions/trash/{id}/restore`)
 moves the files back to their original layout and name; it refuses to overwrite
-an existing session.
+an existing session. For directory-layout entries, restore requires the manifest
+`project` to be `_global`, an existing non-symlink directory directly under
+the sessions root, or a missing directory whose name matches the session project-key
+shape (`<slug>-<8hex>`); other unknown project directories are refused so tampered
+manifests cannot create arbitrary top-level project paths.
 
 ## Import
 

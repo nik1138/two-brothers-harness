@@ -604,6 +604,27 @@ function targetForManifest(
     const project = manifest.project ?? "";
     const stem = manifest.stem ?? (name.endsWith(".jsonl") ? name.slice(0, -".jsonl".length) : name);
     if (!project) throw new SessionTrashError("unsafe", "dirs manifest missing project");
+    if (project !== "_global") {
+      const projectDir = path.resolve(path.resolve(sessionsDir), project);
+      const projectRel = path.relative(path.resolve(sessionsDir), projectDir);
+      if (
+        projectRel !== project ||
+        projectRel.startsWith("..") ||
+        path.isAbsolute(projectRel)
+      ) {
+        throw new SessionTrashError("unsafe", `invalid trash manifest project: ${project}`);
+      }
+      const pst = lstatSafe(projectDir);
+      if (pst === null) {
+        // Allow only known project-key shape so legitimate restores survive
+        // project-dir cleanup, while blocking arbitrary new top-level dirs.
+        if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?-[0-9a-f]{8}$/.test(project)) {
+          throw new SessionTrashError("unsafe", `unknown trash restore project: ${project}`);
+        }
+      } else if (!pst.isDirectory() || pst.isSymbolicLink()) {
+        throw new SessionTrashError("unsafe", `unknown trash restore project: ${project}`);
+      }
+    }
     const dir = path.join(path.resolve(sessionsDir), project, stem);
     const rootRel = path.relative(path.resolve(sessionsDir), dir);
     if (rootRel.startsWith("..") || path.isAbsolute(rootRel)) {

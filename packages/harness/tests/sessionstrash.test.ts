@@ -646,3 +646,91 @@ test("trash restore refuses canonical file path that is a directory", async () =
     assert.equal(fs.existsSync(path.join(src, "alpha.jsonl")), false);
   });
 });
+
+test("trash dirs restore refuses unknown project and leaves sessions root unchanged", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedDirs(src); // creates proj-abc12345/mysession
+    const beforeRoot = fs.readdirSync(src).sort();
+    const moved = moveSessionToTrash(src, "mysession.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const manifestPath = path.join(entry, SESSION_TRASH_MANIFEST);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+    manifest.project = "proj-evil";
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+
+    assert.throws(
+      () => restoreTrashEntry(src, moved.id),
+      (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
+    );
+    assert.equal(fs.existsSync(path.join(src, "proj-evil")), false);
+    // no new top-level project dirs created beyond what existed (trash dir is expected)
+    const afterRoot = fs.readdirSync(src).sort();
+    assert.deepEqual(afterRoot, beforeRoot.filter((n) => n !== "proj-abc12345").concat(afterRoot.includes("trash") ? ["trash"] : []).sort());
+  });
+});
+
+test("trash dirs restore works for existing project and normal stem", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    const files = seedDirs(src);
+    const before = { s: readBytes(files.session), m: readBytes(files.meta), e: readBytes(files.events) };
+    const moved = moveSessionToTrash(src, "mysession.jsonl");
+    // project dir may have been removed if empty; recreate it as existing project
+    fs.mkdirSync(path.join(src, "proj-abc12345"), { recursive: true });
+    const restored = restoreTrashEntry(src, moved.id);
+    assert.equal(restored.name, "mysession.jsonl");
+    assert.deepEqual(readBytes(files.session), before.s);
+    assert.deepEqual(readBytes(files.meta), before.m);
+    assert.deepEqual(readBytes(files.events), before.e);
+  });
+});
+
+test("trash dirs restore works for _global project", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    fs.mkdirSync(path.join(src, "_global", "mysession"), { recursive: true });
+    fs.writeFileSync(path.join(src, ".layout.json"), JSON.stringify({ version: 1, layout: "dirs" }, null, 2), "utf-8");
+    const session = path.join(src, "_global", "mysession", "session.jsonl");
+    const meta = path.join(src, "_global", "mysession", "meta.json");
+    const events = path.join(src, "_global", "mysession", "events.jsonl");
+    fs.writeFileSync(session, RAW, "utf-8");
+    fs.writeFileSync(meta, JSON.stringify({ title: "T" }, null, 2), "utf-8");
+    fs.writeFileSync(events, '{"type":"run_status"}\n', "utf-8");
+    const before = { s: readBytes(session), m: readBytes(meta), e: readBytes(events) };
+    const moved = moveSessionToTrash(src, "mysession.jsonl");
+    const restored = restoreTrashEntry(src, moved.id);
+    assert.equal(restored.name, "mysession.jsonl");
+    assert.deepEqual(readBytes(session), before.s);
+    assert.deepEqual(readBytes(meta), before.m);
+    assert.deepEqual(readBytes(events), before.e);
+  });
+});
+
+test("trash dirs restore refuses symlinked project dir", async (t) => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedDirs(src);
+    const moved = moveSessionToTrash(src, "mysession.jsonl");
+    const realProject = path.join(dir, "real-project");
+    fs.mkdirSync(realProject, { recursive: true });
+    const projectLink = path.join(src, "proj-abc12345");
+    // remove if exists (move may have removed it)
+    fs.rmSync(projectLink, { recursive: true, force: true });
+    try {
+      fs.symlinkSync(realProject, projectLink, "junction");
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EACCES") {
+        t.skip(`symlink/junction creation not permitted: ${code}`);
+        return;
+      }
+      throw err;
+    }
+    assert.throws(
+      () => restoreTrashEntry(src, moved.id),
+      (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
+    );
+    assert.equal(fs.existsSync(path.join(src, "proj-abc12345", "mysession", "session.jsonl")), false);
+  });
+});
