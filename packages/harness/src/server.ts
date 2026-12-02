@@ -5018,7 +5018,10 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         throw new HttpError(403, "the system folder dialog is only available to local requests");
       }
       const body = await ctx.json();
-      const rawInitial = body.initial_path;
+      if (body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new HttpError(400, "invalid request body");
+      }
+      const rawInitial = (body as Record<string, unknown>).initial_path;
       if (rawInitial !== undefined && typeof rawInitial !== "string") {
         throw new HttpError(400, "invalid request body");
       }

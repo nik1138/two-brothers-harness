@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -159,6 +159,15 @@ test("POST /api/fs/pick-directory: 400 malformed body/type", async () => {
     );
     assert.equal(malformed.status, 400);
     assert.equal(malformed.body.detail, "invalid request body");
+
+    const nullBody = await api<{ detail: string }>(
+      server.base,
+      "/api/fs/pick-directory",
+      "POST",
+      "null",
+    );
+    assert.equal(nullBody.status, 400);
+    assert.equal(nullBody.body.detail, "invalid request body");
 
     const wrongType = await api<{ detail: string }>(server.base, "/api/fs/pick-directory", "POST", {
       initial_path: 123,

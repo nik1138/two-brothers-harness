@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Native OS folder picker for local workspace selection.
  *
  * The dialog runs on the server host. The route that exposes it must be
@@ -70,7 +70,7 @@ function win32Script(): string {
     "$f.TopMost = $true",
     "$f.ShowInTaskbar = $false",
     "$f.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow",
-    "$f.Size = New-Object System.Drawing.Size(0,0)",
+    "$f.Size = New-Object System.Drawing.Size(1,1)",
     "$f.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
     "$f.Location = New-Object System.Drawing.Point(-32000,-32000)",
     "$f.Add_Shown({ $f.Activate() })",
