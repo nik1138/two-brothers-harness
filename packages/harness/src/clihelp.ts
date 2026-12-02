@@ -502,7 +502,7 @@ export const FLAGS: Record<string, FlagHelp> = {
   },
   all: {
     name: "all",
-    description: "print the full command/flag/environment reference",
+    description: "plugins check only: import every discovered code plugin (executes plugin code)",
   },
   help: {
     name: "help",
@@ -1336,6 +1336,50 @@ defineCommand({
 });
 
 defineCommand({
+  name: "plugins",
+  summary: "list and diagnose discovered plugins",
+  commandLine: "two-brothers plugins <list|check> [flags]",
+  usage: [
+    "plugins <list|check> [--plugins-dir <dir>] [--sessions-dir <dir>] [--json] [--all]",
+    "plugins list [--plugins-dir <dir>] [--sessions-dir <dir>] [--json]",
+    "plugins check [--plugins-dir <dir>] [--sessions-dir <dir>] [--json] [--all]",
+  ],
+  description:
+    "Read-only plugin inspection without a run or the web UI. Plugins are " +
+    "discovered from the plugins directory (--plugins-dir, env " +
+    "TWO_BROTHERS_PLUGINS_DIR, or <cwd>/plugins). Plugin loading is strict " +
+    "opt-in: the persisted <sessions-dir>/settings.json selection plus the " +
+    "TWO_BROTHERS_PLUGINS_SENIOR/JUNIOR env overlay decides which code " +
+    "plugins are imported; unselected code plugins are never imported. " +
+    "`plugins list` reports the discovered code plugins, bundles, errors, " +
+    "diagnostics and missing selections and exits 0. `plugins check` prints " +
+    "the same data and exits 1 when any plugin error or missing selection is " +
+    "present, else 0. `--all` imports every discovered code plugin (executes " +
+    "plugin code) instead of only the selected ones, so it can diagnose " +
+    "unselected plugins too.",
+  flags: ["plugins-dir", "sessions-dir", "json", "all", "help"],
+  acceptedFlags: ["plugins-dir", "sessions-dir", "json", "all"],
+  flagNotes: {
+    "plugins-dir": "plugin directory to inspect (default <cwd>/plugins; env TWO_BROTHERS_PLUGINS_DIR)",
+    "sessions-dir":
+      "sessions directory whose settings.json provides the strict opt-in plugin selection (default sessions)",
+    json: "print the plugin report as one JSON object instead of human text",
+    all: "plugins check only: import every discovered code plugin (executes plugin code)",
+  },
+  details: [
+    "Subcommands:",
+    "  list    list discovered plugins, bundles, errors and missing selections (exit 0)",
+    "  check   same report; exit 1 when errors or missing selections are present, else 0",
+  ],
+  examples: [
+    "two-brothers plugins list",
+    "two-brothers plugins list --plugins-dir ./plugins --sessions-dir ./sessions --json",
+    "two-brothers plugins check",
+    "two-brothers plugins check --all --json",
+  ],
+});
+
+defineCommand({
   name: "onboard",
   summary: "write per-role provider settings to sessions/settings.json",
   commandLine: "two-brothers onboard [flags]",
@@ -1587,6 +1631,9 @@ defineCommand({
     "command/flag/environment reference.",
   flags: ["all", "help"],
   acceptedFlags: ["all", "help"],
+  flagNotes: {
+    all: "print the full command/flag/environment reference",
+  },
   examples: [
     "two-brothers help",
     "two-brothers help run",
@@ -1605,6 +1652,7 @@ export const COMMAND_ORDER: readonly string[] = [
   "spill",
   "models",
   "mcp",
+  "plugins",
   "onboard",
   "doctor",
   "support",

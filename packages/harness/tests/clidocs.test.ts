@@ -16,11 +16,16 @@
  *   catalogue-to-docs direction covers every catalogue variable.
  * - FLAG MAPPINGS: each catalogue env var's flag must still be the flag the
  *   docs row names, so the docs cannot point at the wrong option.
- * - FLAGS (global): the union of every markdown table whose header has a `Flag`
- *   column against the long flags accepted by `run` / `chat` / `tui` / `serve`
- *   (`acceptedFlags ?? flags` in `src/clihelp.ts`). `--help` is excluded from
- *   the required set because every command documents it once as a global
- *   invocation rather than in a table.
+ * - FLAGS (global, two directions):
+ *   - catalogue → docs: every long flag accepted by `run` / `chat` / `tui` /
+ *     `serve` (`acceptedFlags ?? flags` in `src/clihelp.ts`) is documented in
+ *     some `Flag`-column table. `--help` is excluded because it is described
+ *     textually, not as a table row.
+ *   - docs → catalogue: every long flag documented in any `Flag`-column table
+ *     is known to `clihelp.ts::FLAGS`. Command-scoped tables (under a command
+ *     heading) remain the authoritative per-command scoping contract; this
+ *     global check rejects flags the catalogue does not know, not flags that
+ *     are accepted only by commands outside run/chat/tui/serve.
  * - FLAGS (per command, wave 14): a flag table sitting under a command heading
  *   is scoped to that command — every flag it documents must be in that
  *   command's `acceptedFlags ?? flags`, and (for run/chat/tui/serve) every
@@ -622,7 +627,7 @@ test(
 );
 
 test(
-  "documented long flags and the run/chat/tui/serve flag catalogues stay in sync",
+  "documented long flags: run/chat/tui/serve coverage and catalogue-known flags stay in sync",
   { skip: docsMissingReason },
   () => {
     assertCatalogueCoherent();
@@ -634,13 +639,14 @@ test(
     );
 
     // Catalogue → docs: every accepted run/chat/tui/serve flag is documented.
+    // Command-scoped flags outside that set are validated by the per-command check below.
     const required = requiredLongFlags();
-    const diff = compareSets(required, documented);
-    assertNoDiff(
-      "accepted run/chat/tui/serve flags",
-      "clihelp.ts command specs (acceptedFlags/flags)",
-      "docs/cli-reference.md flag tables",
-      diff,
+    const missingRequired = compareSets(required, documented).missing;
+    assert.deepEqual(
+      missingRequired,
+      [],
+      "accepted run/chat/tui/serve flags missing from docs/cli-reference.md flag tables: " +
+        missingRequired.join(", "),
     );
 
     // Docs → catalogue: a documented long flag must exist in FLAGS.

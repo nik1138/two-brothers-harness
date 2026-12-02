@@ -1910,6 +1910,59 @@ stay in the config file.
 | `--mcp-config` | path | `TWO_BROTHERS_MCP_CONFIG` | MCP config JSON file; the flag wins when both are set |
 | `--json` | off | off | print `{servers: [...]}` instead of the aligned table (values never included) |
 
+### `plugins`
+
+Read-only plugin inspection without a run or the web UI. Plugins are
+discovered from the plugins directory (`--plugins-dir`, env
+`TWO_BROTHERS_PLUGINS_DIR`, or `<cwd>/plugins`). Plugin loading is strict
+opt-in: the persisted `<sessions-dir>/settings.json` selection plus the
+`TWO_BROTHERS_PLUGINS_SENIOR`/`_JUNIOR` env overlay decides which code
+plugins are imported; unselected code plugins are never imported. `plugins
+list` reports the discovered code plugins, bundles, errors, diagnostics and
+missing selections and exits `0` (it is a listing, even when errors are
+present). `plugins check` prints the same report and exits `1` when any plugin
+error or missing selection is present, else `0`. `--all` imports every
+discovered code plugin (executes plugin code) instead of only the selected
+ones, so it can diagnose unselected plugins too.
+
+| Flag | Values | Default | Description |
+|---|---|---|---|
+| `--plugins-dir` | dir | `<cwd>/plugins` | plugin directory to inspect (env `TWO_BROTHERS_PLUGINS_DIR`) |
+| `--sessions-dir` | dir | `sessions` | sessions directory whose `settings.json` provides the strict opt-in plugin selection |
+| `--json` | off | off | print the plugin report as one JSON object instead of human text |
+| `--all` | off | off | `plugins check` only: import every discovered code plugin (executes plugin code) |
+
+```powershell
+node dist/cli.js plugins list
+node dist/cli.js plugins list --plugins-dir ./plugins --sessions-dir ./sessions --json
+node dist/cli.js plugins check
+node dist/cli.js plugins check --all --json
+```
+
+#### `plugins list`
+
+List discovered code plugins, declarative bundles, load errors, diagnostics,
+selected names, missing selections and unselected discovered code files. Exit
+`0` even when errors or missing selections are present.
+
+#### `plugins check`
+
+Same report as `plugins list`; exits `1` when any plugin error or missing
+selection is present, else `0`. With `--json` the same JSON object is printed
+and the exit code still reflects errors/missing. `--all` imports every
+discovered code plugin (executes plugin code), so unselected plugins that throw
+at import are reported as errors.
+
+`--json` prints one machine-readable object:
+
+```json
+{"directory":"...","settingsFile":"...","selected":[],"missing":[],"code":[{"name":"good","enabled":true,"description":"...","file":"...","toolsByScope":{"shared":[],"senior":[],"junior":[]},"options":{}}],"unselected":[{"name":"extra","file":"..."}],"bundles":[{"name":"bundle","description":"...","version":"1.0.0","commands":true,"skills":true}],"errors":[{"plugin":"broken","error":"..."}],"diagnostics":[{"plugin":"good","message":"..."}],"ok":false}
+```
+
+`ok` is `false` when any error or missing selection is present. Paths are
+absolute. `commands` and `skills` on bundles are booleans derived from
+`commandsDir`/`skillsDir`.
+
 ### `onboard`
 
 Write per-role provider settings to `sessions/settings.json`
