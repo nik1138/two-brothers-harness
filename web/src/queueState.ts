@@ -12,6 +12,10 @@
  * - only `queued` / `running` / `waiting` records are part of a queue;
  * - the first active run of a session is its current run (position 1), the
  *   rest wait behind it (positions 2, 3, ...);
+ * - when every active record of a session carries the backend's additive
+ *   `queue_position` (newer backend), that live FIFO order wins — a promoted
+ *   run reports 2 and is shown as the first waiter; a session with any missing
+ *   or invalid position keeps the submission-order fallback (older backend);
  * - a missing / malformed / unknown record produces no row, so an older
  *   backend that returns no active records simply shows no dock;
  * - rows never cross sessions: grouping is always by the record's own session.
@@ -104,6 +108,17 @@ interface ActiveRecord {
   task: string
   status: RunStatus
   created: number
+  /** Additive backend live-queue position; null when absent/invalid. */
+  queue_position: number | null
+}
+
+/**
+ * Parse the additive `queue_position` field: only a positive integer is a real
+ * position. Older backends omit the field (null), and a queued record that is
+ * already starting is omitted too, so the caller must fall back per session.
+ */
+function queuePositionOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
 }
 
 function activeRecord(value: unknown): ActiveRecord | null {
@@ -123,22 +138,69 @@ function activeRecord(value: unknown): ActiveRecord | null {
     task: typeof record.task === 'string' ? record.task : '',
     status: record.status,
     created,
+    queue_position: queuePositionOf(record.queue_position),
   }
 }
 
 /**
- * Active runs from one backend list, in FIFO submission order with positions
- * assigned. `runs` must be the `GET /api/runs` array (documented newest first);
- * walking it backwards restores the server's submission order even when
- * several runs share a `created` second. Duplicate run ids keep the first
- * (oldest) occurrence; terminal and malformed records are dropped.
+ * One active run plus its additive backend queue position (null = unknown).
+ * Kept internal: the exported row carries the resolved `position` only.
+ */
+interface ParsedActiveRow {
+  row: QueuedRunRow
+  queuePosition: number | null
+}
+
+/**
+ * Apply the additive backend order per session, preserving the submission-order
+ * fallback everywhere else.
+ *
+ * A session's rows are reordered only when EVERY one of its active rows reports
+ * a valid `queue_position` (the backend's live FIFO, which reflects a promoted
+ * run). Rows are written back into the slots their session already occupied, so
+ * another session's rows never move relative to each other. A session with any
+ * missing/invalid position keeps the rest of the projection's behavior: the
+ * existing submission-order fallback. Final 1-based positions are recomputed on
+ * the resulting list.
+ */
+function orderActiveRows(parsed: readonly ParsedActiveRow[]): QueuedRunRow[] {
+  const slotsBySession = new Map<string, number[]>()
+  parsed.forEach((entry, index) => {
+    const slots = slotsBySession.get(entry.row.session)
+    if (slots) slots.push(index)
+    else slotsBySession.set(entry.row.session, [index])
+  })
+  const ordered = parsed.map((entry) => entry.row)
+  for (const slots of slotsBySession.values()) {
+    const entries = slots.map((slot) => parsed[slot]!)
+    if (!entries.every((entry) => entry.queuePosition !== null)) continue
+    const sorted = [...entries].sort(
+      (left, right) => (left.queuePosition as number) - (right.queuePosition as number),
+    )
+    slots.forEach((slot, offset) => {
+      ordered[slot] = sorted[offset]!.row
+    })
+  }
+  return ordered.map((row, index) => ({ ...row, position: index + 1 }))
+}
+
+/**
+ * Active runs from one backend list, with positions assigned. `runs` must be
+ * the `GET /api/runs` array (documented newest first); walking it backwards
+ * restores the server's submission order even when several runs share a
+ * `created` second. When an active record carries the additive
+ * `queue_position` (newer backends), each session's rows follow that live FIFO
+ * order instead — a promoted run reports 2 and therefore becomes the first
+ * waiter. A session with any missing/invalid position keeps submission order,
+ * so an older backend's projection is unchanged. Duplicate run ids keep the
+ * first (oldest) occurrence; terminal and malformed records are dropped.
  */
 export function activeQueueRows(
   runs: readonly unknown[],
   session?: string,
 ): QueuedRunRow[] {
   if (!Array.isArray(runs) || runs.length === 0) return []
-  const rows: QueuedRunRow[] = []
+  const parsed: ParsedActiveRow[] = []
   const seen = new Set<string>()
   for (let index = runs.length - 1; index >= 0; index -= 1) {
     const record = activeRecord(runs[index])
@@ -146,16 +208,19 @@ export function activeQueueRows(
     if (session !== undefined && record.session !== session) continue
     if (seen.has(record.run_id)) continue
     seen.add(record.run_id)
-    rows.push({
-      run_id: record.run_id,
-      session: record.session,
-      task: taskPreview(record.task),
-      status: record.status,
-      created: record.created,
-      position: rows.length + 1,
+    parsed.push({
+      row: {
+        run_id: record.run_id,
+        session: record.session,
+        task: taskPreview(record.task),
+        status: record.status,
+        created: record.created,
+        position: parsed.length + 1,
+      },
+      queuePosition: record.queue_position,
     })
   }
-  return rows
+  return orderActiveRows(parsed)
 }
 
 /**
@@ -262,4 +327,35 @@ export function withoutRun(
     if (rows.length > 0) next[session] = queueViewForRows(rows)
   }
   return changed ? next : views
+}
+
+/**
+ * Notice shown after the backend accepted a "Run next" promotion. The promoted
+ * task is first in ITS session's waiting queue and starts next once that
+ * session's current run finishes — this is a reorder, never a cancellation or
+ * a pre-emption of the running run. It deliberately names no position: the
+ * dock re-renders from the backend's live order, so a printed row number could
+ * go stale as soon as the refresh lands.
+ */
+export function queueNextNotice(): string {
+  return "Queued task moved to the front of this session's queue — it starts next."
+}
+
+/**
+ * Bounded, honest notice for a failed "Run next" request (the same failure
+ * pattern as the queued-force action): transport, unknown run and conflict each
+ * get their own sentence, and the backend's detail wins for a 409 so "already
+ * starting" / "run is completed" reaches the operator verbatim.
+ */
+export function queueNextFailureNotice(
+  input: { status?: number; detail?: string } | null | undefined,
+): string {
+  const status = typeof input?.status === 'number' ? input.status : 0
+  const detail = typeof input?.detail === 'string' ? input.detail.trim() : ''
+  if (status === 0) return 'The backend is unreachable — the queued task was not moved.'
+  if (status === 404) {
+    return 'That queued task is no longer known — it may have already run or been removed.'
+  }
+  if (status === 409) return detail || 'That queued task cannot be moved next right now.'
+  return detail || `Could not move the queued task (HTTP ${status}).`
 }

@@ -1310,6 +1310,31 @@ export interface ForceQueuedResult {
 }
 
 /**
+ * Why a queued-run promotion was rejected:
+ * - `unknown_run` — no such in-memory run (404);
+ * - `not_queued` — the target exists but is not currently queued (409, with the
+ *   record's real status);
+ * - `not_pending` — the target is still `queued` but its record already left the
+ *   waiting FIFO (a worker loop has taken it: it is starting, so it can no
+ *   longer be reordered — 409).
+ */
+export type PromoteQueuedRejection = "unknown_run" | "not_queued" | "not_pending";
+
+/** Outcome of `RunManager.promoteQueued`: move a queued task to its session's front. */
+export interface PromoteQueuedResult {
+  accepted: boolean;
+  /** The queued run record, or null for `unknown_run`. */
+  record: RunRecord | null;
+  /**
+   * 1-based position in the session's waiting queue after this call: `1` on
+   * acceptance, `0` when nothing was reordered (`accepted` false).
+   */
+  position: number;
+  /** Set exactly when `accepted` is false. */
+  reason?: PromoteQueuedRejection;
+}
+
+/**
  * Worker-pool background runner; run state is in-memory for the process
  * lifetime (Python parity).
  *
@@ -1405,7 +1430,43 @@ export class RunManager {
   /** Newest first, like Python's `reversed(self._order)`. */
   list(): Array<Record<string, unknown>> {
     const ordered = [...this._order].reverse();
-    return ordered.map((runId) => this._records.get(runId) as RunRecord).map((r) => r.public());
+    return ordered.map((runId) => {
+      const record = this._records.get(runId) as RunRecord;
+      const view = record.public();
+      // Additive queue position for ACTIVE records only: terminal/unknown runs
+      // keep their historical public shape byte-for-byte (a client can tell
+      // "not live" by the field's absence, not by a made-up number).
+      if (ACTIVE_STATES.has(record.status)) {
+        const position = this.queuePosition(runId);
+        if (position !== null) view.queue_position = position;
+      }
+      return view;
+    });
+  }
+
+  /**
+   * 1-based FIFO position of one run among ALL active runs of its session:
+   * a `running`/`waiting` run is the session's current run (1), and a `queued`
+   * run is 1 + its index among that session's records in `_pending`, so the
+   * first waiter is 2. Null for an unknown/terminal run, and for a `queued`
+   * record that already left `_pending` (a worker owns it: it is starting and
+   * can no longer be positioned honestly). Read-only — this never reorders or
+   * mutates anything. `list()` adds it as the additive `queue_position` field
+   * (and `GET /api/runs/{id}` mirrors it), so a UI can show the promoted order
+   * that `promoteQueued` established instead of the submission order.
+   */
+  queuePosition(runId: string): number | null {
+    const record = this._records.get(runId);
+    if (record === undefined) return null;
+    if (record.status === "running" || record.status === "waiting") return 1;
+    if (record.status !== "queued") return null;
+    let position = 2;
+    for (const entry of this._pending) {
+      if (entry.session !== record.session) continue;
+      if (entry === record) return position;
+      position += 1;
+    }
+    return null;
   }
 
   /**
@@ -1605,6 +1666,53 @@ export class RunManager {
     }
     this._forcedInto.set(runId, into.runId);
     return { accepted: true, record, into, pending: into.pendingSteering };
+  }
+
+  /**
+   * Move a queued run to the front of its OWN session's waiting queue, so it is
+   * the first task that session starts once its current run finishes. This is a
+   * reorder, not a cancellation and never a pre-emption: a running/waiting run
+   * keeps its slot, `_dispatch`/`_activeSessions`/`_inflight` are untouched, no
+   * runtime event is emitted (the HTTP 200 is the acceptance) and the run's
+   * record, task and status stay exactly as submitted.
+   *
+   * Only a record still sitting in the `_pending` FIFO can move. A `queued`
+   * record already handed to a worker loop is starting (`not_pending`), and a
+   * non-queued record is `not_queued` — both honestly refused rather than
+   * silently misreported. Other sessions keep their relative FIFO order: the
+   * promoted record is removed from its slot and re-inserted immediately before
+   * the first remaining pending record of its session (or at the head of the
+   * queue when its session has no other waiter). Promoting an already-first
+   * waiter is a no-op that still accepts (idempotent, position `1`).
+   *
+   * The `_pending` order is the only thing this method writes: the pump's own
+   * per-session serialization guarantees the promoted record starts next for
+   * its session once that session's active run unwinds.
+   */
+  promoteQueued(runId: string): PromoteQueuedResult {
+    const record = this._records.get(runId);
+    if (record === undefined) {
+      return { accepted: false, record: null, position: 0, reason: "unknown_run" };
+    }
+    if (record.status !== "queued") {
+      return { accepted: false, record, position: 0, reason: "not_queued" };
+    }
+    const index = this._pending.indexOf(record);
+    if (index < 0) {
+      // Still `queued`, but _pump already moved it onto the dispatch queue: a
+      // worker owns it now and its start is imminent — reordering would lie.
+      return { accepted: false, record, position: 0, reason: "not_pending" };
+    }
+    const firstSame = this._pending.findIndex((entry) => entry.session === record.session);
+    if (firstSame === index) {
+      // Already this session's first waiter: accept without reordering.
+      return { accepted: true, record, position: 1 };
+    }
+    this._pending.splice(index, 1);
+    const insertAt = this._pending.findIndex((entry) => entry.session === record.session);
+    if (insertAt < 0) this._pending.unshift(record);
+    else this._pending.splice(insertAt, 0, record);
+    return { accepted: true, record, position: 1 };
   }
 
   private _findActiveRunForSession(session: string): RunRecord | null {

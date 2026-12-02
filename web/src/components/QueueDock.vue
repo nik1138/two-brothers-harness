@@ -6,7 +6,10 @@
  *
  * Queued runs normally start after the one before them finishes. When the
  * current run is active, **Send now** can move a queued task into that run's
- * steering queue at its next step (backend applies it when ready).
+ * steering queue at its next step (backend applies it when ready). **Run next**
+ * always reorders the session's own waiting queue: the chosen task becomes the
+ * first waiter and starts next once the current run finishes — it never
+ * pre-empts the running run and never cancels the moved task.
  */
 import { computed } from 'vue'
 import type { QueuedRunRow } from '../queueState'
@@ -22,9 +25,15 @@ const props = defineProps<{
   forceable: boolean
   /** Run ids with a force request in flight. */
   forcing?: Record<string, boolean>
+  /** Run ids with a "Run next" promote request in flight. */
+  nexting?: Record<string, boolean>
 }>()
 
-const emit = defineEmits<{ stop: [runId: string]; force: [runId: string] }>()
+const emit = defineEmits<{
+  stop: [runId: string]
+  force: [runId: string]
+  next: [runId: string]
+}>()
 
 /** Visible + hidden waiting runs; the summary states the true total. */
 const total = computed(() => props.rows.length + Math.max(0, props.hidden || 0))
@@ -38,10 +47,10 @@ const summary = computed(() => {
   const noun = count === 1 ? 'task queued' : 'tasks queued'
   if (props.forceable) {
     const verb = count === 1 ? 'it runs' : 'they run'
-    return `${count} ${noun} — ${verb} automatically in order after the current run finishes, or use Send now to apply a queued task to the current run at its next step.`
+    return `${count} ${noun} — ${verb} automatically in order after the current run finishes, or use Send now to apply a queued task to the current run at its next step; Run next moves one to the front of this session's queue.`
   }
   const verb = count === 1 ? 'it starts' : 'they start'
-  return `${count} ${noun} — ${verb} automatically, in order, after the current run finishes.`
+  return `${count} ${noun} — ${verb} automatically, in order, after the current run finishes. Use Run next to move one to the front.`
 })
 
 /** Local wall-clock time of the submission; '' when the record has none. */
@@ -67,6 +76,24 @@ function isForcing(row: QueuedRunRow): boolean {
   return props.forcing?.[row.run_id] === true
 }
 
+function isNexting(row: QueuedRunRow): boolean {
+  return props.nexting?.[row.run_id] === true
+}
+
+/**
+ * "Run next" is refused when this row is already the current run (position 1),
+ * while its own promote is in flight, and while ANOTHER promote is in flight
+ * (the backend ordering must stay a single authoritative request at a time).
+ */
+function nextBlocked(row: QueuedRunRow): boolean {
+  if (row.position <= 1) return true
+  const nexting = props.nexting ?? {}
+  if (nexting[row.run_id] === true) return true
+  return Object.keys(nexting).some(
+    (runId) => runId !== row.run_id && nexting[runId] === true,
+  )
+}
+
 function onStop(row: QueuedRunRow): void {
   if (isStopping(row)) return
   emit('stop', row.run_id)
@@ -75,6 +102,11 @@ function onStop(row: QueuedRunRow): void {
 function onForce(row: QueuedRunRow): void {
   if (!props.forceable || isForcing(row)) return
   emit('force', row.run_id)
+}
+
+function onNext(row: QueuedRunRow): void {
+  if (nextBlocked(row)) return
+  emit('next', row.run_id)
 }
 </script>
 
@@ -93,6 +125,16 @@ function onForce(row: QueuedRunRow): void {
         >
           <span class="visually-hidden">queued at </span>{{ queuedAt(row.created) }}
         </time>
+        <button
+          type="button"
+          class="queue-next"
+          :data-next-run="row.run_id"
+          :aria-disabled="nextBlocked(row) ? 'true' : undefined"
+          :aria-label="`Move queued task #${row.position} to the front of this session's queue (it starts next): ${row.task || 'untitled task'}`"
+          @click="onNext(row)"
+        >
+          {{ isNexting(row) ? 'Moving…' : 'Run next' }}
+        </button>
         <button
           type="button"
           class="queue-force"
@@ -181,6 +223,35 @@ function onForce(row: QueuedRunRow): void {
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+
+.queue-next {
+  flex: none;
+  height: 22px;
+  padding: 0 0.5rem;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--surface-canvas);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.queue-next:hover:not([aria-disabled='true']) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.queue-next:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.queue-next[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .queue-force {

@@ -317,6 +317,8 @@ export {
   type RuntimeSettingsSnapshot,
   type ForceQueuedRejection,
   type ForceQueuedResult,
+  type PromoteQueuedRejection,
+  type PromoteQueuedResult,
   type SteerRejection,
   type SteerResult,
 } from "./runtime.ts";

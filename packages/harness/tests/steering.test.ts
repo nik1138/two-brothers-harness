@@ -1962,6 +1962,173 @@ test("RunManager.forceQueued allows a retry after the text left the pending queu
   await manager.wait(active.runId);
 });
 
+// ---------------------------------------------------------------------------
+// Queue reorder: RunManager.promoteQueued (POST /api/runs/{run_id}/run-next)
+// ---------------------------------------------------------------------------
+
+test("RunManager.promoteQueued moves a run to its session's front without reordering other sessions", async () => {
+  const manager = new RunManager({ workers: 1 });
+  const started: string[] = [];
+  let releaseActive!: () => void;
+  const activeGate = new Promise<void>((resolve) => {
+    releaseActive = resolve;
+  });
+  const active = manager.submit("active-a", "a.jsonl", async () => {
+    started.push("active-a");
+    await activeGate;
+    return {};
+  });
+  await waitFor(() => active.status === "running");
+
+  /** A job that records its start and parks until the test releases it. */
+  const releases = new Map<string, () => void>();
+  const gatedJob = (name: string) => async () => {
+    started.push(name);
+    await new Promise<void>((resolve) => {
+      releases.set(name, resolve);
+    });
+    return {};
+  };
+  const releaseJob = (name: string): void => {
+    releases.get(name)?.();
+  };
+
+  // One waiter in another session, two waiters in the active run's session.
+  // Pending FIFO: [other-b, first-a, second-a].
+  const otherB = manager.submit("other-b", "b.jsonl", gatedJob("other-b"));
+  const firstA = manager.submit("first-a", "a.jsonl", gatedJob("first-a"));
+  const secondA = manager.submit("second-a", "a.jsonl", gatedJob("second-a"));
+  assert.deepEqual(
+    [otherB.status, firstA.status, secondA.status],
+    ["queued", "queued", "queued"],
+  );
+  // Additive live positions: the running run is 1, its first waiter 2, the
+  // next waiter 3; unknown ids have none.
+  assert.deepEqual(
+    [
+      manager.queuePosition(active.runId),
+      manager.queuePosition(firstA.runId),
+      manager.queuePosition(secondA.runId),
+    ],
+    [1, 2, 3],
+  );
+  assert.equal(manager.queuePosition("missing-run"), null);
+
+  // Promote the LAST waiter of session a: the other session's pending run keeps
+  // its slot; the promoted run is inserted before its session's remaining
+  // waiter. Pending FIFO becomes [other-b, second-a, first-a].
+  const eventCount = secondA.events.length;
+  const promoted = manager.promoteQueued(secondA.runId);
+  assert.deepEqual(
+    [promoted.accepted, promoted.record?.runId, promoted.position, promoted.reason],
+    [true, secondA.runId, 1, undefined],
+  );
+  assert.equal(secondA.events.length, eventCount, "promotion emits no runtime event");
+  assert.equal(active.status, "running", "a running run is never pre-empted");
+  // The live positions follow the reorder, and list() carries the additive
+  // field for active records only.
+  assert.deepEqual(
+    [manager.queuePosition(secondA.runId), manager.queuePosition(firstA.runId)],
+    [2, 3],
+  );
+  const liveViews = manager.list();
+  const liveView = (runId: string): Record<string, unknown> =>
+    liveViews.find((entry) => entry.run_id === runId) as Record<string, unknown>;
+  assert.deepEqual(
+    [
+      liveView(active.runId).queue_position,
+      liveView(secondA.runId).queue_position,
+      liveView(firstA.runId).queue_position,
+    ],
+    [1, 2, 3],
+  );
+
+  // Idempotent: the already-first waiter of its session stays exactly where it
+  // is and is still accepted with position 1.
+  const again = manager.promoteQueued(secondA.runId);
+  assert.deepEqual([again.accepted, again.position], [true, 1]);
+
+  // The start order proves the reorder and the untouched other session: the
+  // other session's run starts first (it kept the head slot), then the promoted
+  // run, then the waiter it jumped.
+  releaseActive();
+  await manager.wait(active.runId);
+  await waitFor(() => otherB.status === "running");
+  assert.deepEqual(started, ["active-a", "other-b"]);
+  releaseJob("other-b");
+  await manager.wait(otherB.runId);
+  await waitFor(() => secondA.status === "running");
+  assert.deepEqual(started, ["active-a", "other-b", "second-a"]);
+  releaseJob("second-a");
+  await manager.wait(secondA.runId);
+  await waitFor(() => firstA.status === "running");
+  assert.deepEqual(started, ["active-a", "other-b", "second-a", "first-a"]);
+  releaseJob("first-a");
+  await manager.wait(firstA.runId);
+  assert.equal(firstA.status, "completed");
+  // Terminal records are never positioned and keep their historical shape.
+  assert.equal(manager.queuePosition(firstA.runId), null);
+  const terminalView = manager
+    .list()
+    .find((entry) => entry.run_id === firstA.runId) as Record<string, unknown>;
+  assert.equal(Object.hasOwn(terminalView, "queue_position"), false);
+});
+
+test("RunManager.promoteQueued reports unknown/not_queued/not_pending honestly", async () => {
+  // not_pending: the record is still `queued` but `_pump` has already handed it
+  // to a worker loop (the dispatch queue), so it is starting — observed
+  // synchronously, before the worker's first microtask can flip the status.
+  const fresh = new RunManager({ workers: 1 });
+  const dispatched = fresh.submit("starts immediately", "s.jsonl", async () => ({}));
+  assert.equal(dispatched.status, "queued");
+  const starting = fresh.promoteQueued(dispatched.runId);
+  assert.deepEqual(
+    [starting.accepted, starting.reason, starting.record?.runId, starting.position],
+    [false, "not_pending", dispatched.runId, 0],
+  );
+  // Already out of the waiting FIFO: no honest position exists.
+  assert.equal(fresh.queuePosition(dispatched.runId), null);
+  await fresh.wait(dispatched.runId);
+  assert.equal(dispatched.status, "completed");
+
+  // Unknown id: no record at all.
+  const unknown = fresh.promoteQueued("missing-run");
+  assert.deepEqual(
+    [unknown.accepted, unknown.record, unknown.position, unknown.reason],
+    [false, null, 0, "unknown_run"],
+  );
+
+  // not_queued: terminal and running records are refused with their real status
+  // and are never touched.
+  const terminal = fresh.promoteQueued(dispatched.runId);
+  assert.deepEqual(
+    [terminal.accepted, terminal.reason, terminal.record?.status, terminal.position],
+    [false, "not_queued", "completed", 0],
+  );
+
+  const manager = new RunManager({ workers: 1 });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const active = manager.submit("active", "a.jsonl", async () => {
+    await gate;
+    return {};
+  });
+  await waitFor(() => active.status === "running");
+  const running = manager.promoteQueued(active.runId);
+  assert.deepEqual(
+    [running.accepted, running.reason, running.record?.status],
+    [false, "not_queued", "running"],
+  );
+  assert.equal(active.status, "running");
+  assert.equal(active.isDone, false);
+  assert.equal(active.signal.aborted, false);
+  release();
+  await manager.wait(active.runId);
+  assert.equal(active.status, "completed");
+});
+
 test("POST /api/runs/{run_id}/force forces queued task into active run and reports conflicts", async () => {
   const gated = gatedProvider();
   const junior = new RecordingProvider();
@@ -2012,6 +2179,152 @@ test("POST /api/runs/{run_id}/force forces queued task into active run and repor
 
     const missing = await post<Record<string, any>>(srv.base, "/api/runs/run_missing/force");
     assert.equal(missing.status, 404);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("POST /api/runs/{run_id}/run-next promotes a queued run and maps rejections", async () => {
+  const gated = gatedProvider();
+  const srv = await startServer({ providerOverrides: { senior: gated.provider } });
+  try {
+    const started = await post<Record<string, any>>(srv.base, "/api/runs", {
+      task: "first task",
+      session: "chat",
+    });
+    assert.equal(started.status, 202);
+    const runId = String(started.body.run_id);
+    const session = String(started.body.session);
+    await waitFor(gated.entered);
+
+    // Two waiters in the active run's session, submitted in this order:
+    // pending FIFO = [second, third].
+    const secondQueued = await post<Record<string, any>>(srv.base, "/api/runs", {
+      task: "second queued task",
+      session,
+    });
+    assert.equal(secondQueued.status, 202);
+    const secondId = String(secondQueued.body.run_id);
+    const thirdQueued = await post<Record<string, any>>(srv.base, "/api/runs", {
+      task: "third queued task",
+      session,
+    });
+    assert.equal(thirdQueued.status, 202);
+    const thirdId = String(thirdQueued.body.run_id);
+    await waitFor(
+      () =>
+        srv.handle.state.runs.get(secondId)?.status === "queued" &&
+        srv.handle.state.runs.get(thirdId)?.status === "queued",
+    );
+
+    // Additive live positions are on both the list and the single-run route:
+    // the running run is 1, first waiter 2, second waiter 3.
+    const liveList = await get<Array<Record<string, any>>>(srv.base, "/api/runs");
+    const liveView = (id: string): Record<string, any> =>
+      liveList.body.find((entry) => entry.run_id === id) as Record<string, any>;
+    assert.deepEqual(
+      [
+        liveView(runId).queue_position,
+        liveView(secondId).queue_position,
+        liveView(thirdId).queue_position,
+      ],
+      [1, 2, 3],
+    );
+    assert.equal(
+      (await get<Record<string, any>>(srv.base, `/api/runs/${secondId}`)).body.queue_position,
+      2,
+    );
+
+    // 404: unknown run id.
+    const missing = await post<Record<string, any>>(srv.base, "/api/runs/run_missing/run-next");
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.detail, "not found");
+
+    // 409: the running run names its real status; promotion never pre-empts it.
+    const running = await post<Record<string, any>>(srv.base, `/api/runs/${runId}/run-next`);
+    assert.equal(running.status, 409);
+    assert.match(
+      String(running.body.detail),
+      /run is running; only a queued run can be moved to the front/,
+    );
+    assert.equal(srv.handle.state.runs.get(runId)?.status, "running");
+
+    // 200: promote the LAST waiter — it becomes position 1 for the session.
+    const promoted = await post<Record<string, any>>(srv.base, `/api/runs/${thirdId}/run-next`);
+    assert.equal(promoted.status, 200);
+    assert.deepEqual(promoted.body, { run_id: thirdId, session, position: 1 });
+    // The additive field follows the reorder: the promoted run is now the first
+    // waiter (2) and the waiter it jumped is 3.
+    assert.equal(
+      (await get<Record<string, any>>(srv.base, `/api/runs/${thirdId}`)).body.queue_position,
+      2,
+    );
+    assert.equal(
+      (await get<Record<string, any>>(srv.base, `/api/runs/${secondId}`)).body.queue_position,
+      3,
+    );
+    const reorderedList = await get<Array<Record<string, any>>>(srv.base, "/api/runs");
+    assert.deepEqual(
+      reorderedList.body
+        .filter((entry) => entry.run_id === thirdId || entry.run_id === secondId)
+        .sort((left, right) => left.queue_position - right.queue_position)
+        .map((entry) => entry.run_id),
+      [thirdId, secondId],
+    );
+
+    // The route's `not_pending` mapping ("already starting"): that state exists
+    // only inside the manager's tiny dispatch window, so exercise the mapping
+    // with an outcome of that shape instead of racing the worker loop.
+    const manager = srv.handle.state.runs;
+    const secondRecord = manager.get(secondId);
+    const originalPromote = manager.promoteQueued.bind(manager);
+    manager.promoteQueued = () => ({
+      accepted: false,
+      record: secondRecord,
+      position: 0,
+      reason: "not_pending" as const,
+    });
+    try {
+      const starting = await post<Record<string, any>>(
+        srv.base,
+        `/api/runs/${secondId}/run-next`,
+      );
+      assert.equal(starting.status, 409);
+      assert.match(String(starting.body.detail), /already starting/);
+    } finally {
+      manager.promoteQueued = originalPromote;
+    }
+
+    // Ordering evidence: once the active run ends, the promoted (third) run is
+    // the first queued run whose initial task reaches the model, before the
+    // waiter it jumped (second).
+    gated.release();
+    const firstTerminal = await waitTerminal(srv.base, runId);
+    assert.equal(firstTerminal.status, "completed");
+    await waitTerminal(srv.base, thirdId);
+    await waitTerminal(srv.base, secondId);
+    // Terminal records keep their historical shape: no additive live position.
+    const finishedList = await get<Array<Record<string, any>>>(srv.base, "/api/runs");
+    for (const terminalId of [runId, thirdId, secondId]) {
+      const terminalView = finishedList.body.find((entry) => entry.run_id === terminalId)!;
+      assert.equal(
+        Object.hasOwn(terminalView, "queue_position"),
+        false,
+        `terminal ${terminalId} must omit queue_position`,
+      );
+    }
+    const firstCallWith = (needle: string): number =>
+      gated.calls.findIndex((messages) =>
+        messages.some(
+          (message) => message.role === "user" && String(message.content).includes(needle),
+        ),
+      );
+    assert.ok(firstCallWith("third queued task") >= 0);
+    assert.ok(firstCallWith("second queued task") >= 0);
+    assert.ok(
+      firstCallWith("third queued task") < firstCallWith("second queued task"),
+      "the promoted run must start before the other waiter of its session",
+    );
   } finally {
     await srv.close();
   }

@@ -50,6 +50,17 @@
  *   `{run_id, status, pending}`. No event is emitted on acceptance: the text
  *   rides a normal user->senior `message` envelope when the harness appends it,
  *   so SSE consumers see it exactly once, in order, with its dense `seq`.
+ * - `POST /api/runs/{run_id}/run-next` (queue reorder) moves one QUEUED run to
+ *   the front of its own session's waiting queue, so it starts next once that
+ *   session's current run finishes. It never pre-empts or cancels a run and
+ *   emits no event: 200 `{run_id, session, position}` (`position` is 1);
+ *   unknown run is 404; a non-queued run is a 409 naming its real status; a
+ *   queued run already handed to a worker (starting) is a 409.
+ * - Active run records carry the additive `queue_position` — the 1-based FIFO
+ *   position among the session's live runs (current run 1, first waiter 2) — in
+ *   both `GET /api/runs` and `GET /api/runs/{run_id}`. It reflects the order
+ *   `run-next` establishes. Terminal records omit the field, so their historical
+ *   shape is unchanged.
  * - `POST /api/runs` and the legacy `POST /api/run` require a resolved
  *   workspace: an omitted `workspace_id` inherits the session's linked
  *   workspace, while no resolved workspace is refused with 400
@@ -5169,7 +5180,16 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   routes.push(
     compileRoute("GET", "/api/runs/{run_id}", (ctx) => {
       const record = state.runs.get(ctx.params.run_id);
-      if (record !== null) return record.public();
+      if (record !== null) {
+        const view = record.public();
+        // Additive live queue position (same field `GET /api/runs` adds): only
+        // active records carry it; a terminal record keeps its historical shape.
+        if (ACTIVE_STATES.has(record.status)) {
+          const position = state.runs.queuePosition(record.runId);
+          if (position !== null) view.queue_position = position;
+        }
+        return view;
+      }
       // unknown to the in-memory pool: a backend restart may have dropped the
       // record, so fall back to the durable runtime sidecar
       const recovered = recoverRun(ctx.params.run_id);
@@ -5230,6 +5250,47 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const accepted = result.record;
       if (accepted === null) throw new HttpError(404, "not found");
       return { run_id: accepted.runId, status: accepted.status, pending: result.pending };
+    }),
+  );
+
+  /**
+   * Move one queued run to the front of its own session's waiting queue
+   * (`POST /api/runs/{run_id}/run-next`), so it starts next once that session's
+   * current run finishes. No request body. This is a reorder only: it never
+   * pre-empts the running/waiting run, never cancels the moved run and never
+   * fakes an event — the 200 is the acceptance. 404 for an unknown run; 409
+   * names the real status when the run is not queued, or says the run is
+   * already starting when its record has left the waiting FIFO.
+   */
+  routes.push(
+    compileRoute("POST", "/api/runs/{run_id}/run-next", (ctx) => {
+      const result = state.runs.promoteQueued(ctx.params.run_id);
+      if (!result.accepted) {
+        const record = result.record;
+        if (result.reason === "unknown_run" || record === null) {
+          throw new HttpError(404, "not found");
+        }
+        if (result.reason === "not_queued") {
+          throw new HttpError(
+            409,
+            `run is ${record.status}; only a queued run can be moved to the front of its session's queue`,
+          );
+        }
+        if (result.reason === "not_pending") {
+          throw new HttpError(
+            409,
+            "the queued run is already starting; it can no longer be moved to the front",
+          );
+        }
+        throw new HttpError(409, "cannot move the queued run next");
+      }
+      const accepted = result.record;
+      if (accepted === null) throw new HttpError(404, "not found");
+      return {
+        run_id: accepted.runId,
+        session: accepted.session,
+        position: result.position,
+      };
     }),
   );
 

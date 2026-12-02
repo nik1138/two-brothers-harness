@@ -42,6 +42,7 @@ import {
   startRun,
   steerRun,
   forceQueuedRun as apiForceQueuedRun,
+  promoteQueuedRun as apiPromoteQueuedRun,
   stopRun,
 } from './api'
 import type { AppliedApprovalScope, ApprovalScope } from './api'
@@ -71,6 +72,8 @@ import type {
 } from './types'
 import {
   EMPTY_QUEUE_VIEW,
+  queueNextFailureNotice,
+  queueNextNotice,
   withQueuedRun,
   withoutRun,
 } from './queueState'
@@ -328,6 +331,8 @@ const queueBySession = ref<Record<string, SessionQueueView>>({})
 const queueStopping = ref<Record<string, boolean>>({})
 /** Queued-run force requests in flight, keyed by run id. */
 const queueForcing = ref<Record<string, boolean>>({})
+/** Queued-run "Run next" promote requests in flight, keyed by run id. */
+const queueNexting = ref<Record<string, boolean>>({})
 const queueForceable = computed(() => canForceQueued(queueView.value.current?.status))
 /** Live token draft of the followed run (ephemeral SSE `token` frames). */
 const streamingState = ref<StreamingState>(createStreamingState())
@@ -2908,6 +2913,36 @@ async function forceQueuedTask(runId: string) {
   }
 }
 
+/**
+ * Move one queued run to the front of its own session's waiting queue
+ * ("Run next", `POST /api/runs/{run_id}/run-next`). This is a reorder, never a
+ * cancellation: the current run keeps going and the promoted task starts next
+ * for that session. Rows are NOT reordered optimistically: the backend's
+ * additive live `queue_position` is authoritative, so the refresh after a
+ * successful promote is what reorders the dock.
+ */
+async function promoteQueuedTask(runId: string) {
+  if (!runId || queueNexting.value[runId]) return
+  queueNexting.value = { ...queueNexting.value, [runId]: true }
+  try {
+    await apiPromoteQueuedRun(runId)
+    showNotice(queueNextNotice())
+    // Authoritative order: replace the local projection with the pool snapshot.
+    await refreshLiveRuns()
+  } catch (e) {
+    showNotice(
+      queueNextFailureNotice({
+        status: e instanceof ApiError ? e.status : 0,
+        detail: e instanceof ApiError ? e.message : String(e),
+      }),
+    )
+  } finally {
+    const nextNexting = { ...queueNexting.value }
+    delete nextNexting[runId]
+    queueNexting.value = nextNexting
+  }
+}
+
 /** Workspace dialog closed (created or cancelled): re-list so the sidebar filter and
  * the New Session dialog see the latest workspaces without a page reload. */
 function onWorkspaceDialogClose() {
@@ -3835,8 +3870,10 @@ onUnmounted(() => {
         :stopping="queueStopping"
         :forceable="queueForceable"
         :forcing="queueForcing"
+        :nexting="queueNexting"
         @stop="stopQueuedRun"
         @force="forceQueuedTask"
+        @next="promoteQueuedTask"
       />
 
       <UsageFooter

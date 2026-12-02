@@ -260,6 +260,7 @@ const TS_CLI = process.env.TWO_BROTHERS_E2E_CLI
   : path.join(ROOT, 'packages', 'harness', 'dist', 'cli.js')
 const NODE_SCRIPTED = path.join(HERE, 'fixtures', 'scripted-server.mjs')
 const ACCEPTANCE_FIXTURE = path.resolve(HERE, 'fixtures', 'acceptance-pass.mjs')
+const ACCEPTANCE_DELAYED_FIXTURE = path.resolve(HERE, 'fixtures', 'acceptance-delayed.mjs')
 const WEB_DIST_INDEX = path.join(ROOT, 'web', 'dist', 'index.html')
 const WEB_DIST_DIR = path.join(ROOT, 'web', 'dist')
 /** The copy the TS server serves first in a checkout (see server.ts). */
@@ -633,11 +634,15 @@ function tsEnv(overrides = {}) {
  *            fast-failing local stub server)
  *   pluginsDir optional --plugins-dir forwarded to `serve` (scenarios that
  *            exercise plugin discovery/load against a temp plugins directory)
+ *   acceptanceDelayMs optional: swap the executable-acceptance command for
+ *            fixtures/acceptance-delayed.mjs with that hold, so a mock work run
+ *            stays `running` long enough to queue tasks behind it (0/absent =
+ *            the fixed acceptance-pass fixture every other scenario uses)
  * The returned handle may carry a `modelServer` (fixture runs) that
  * killBackend() tears down with the backend itself, plus its `modelBase`
  * (the OpenAI-compatible `/v1` URL a helper route can point at).
  */
-async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunkMs, recordFile, mcpConfig, pluginsDir }) {
+async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunkMs, recordFile, mcpConfig, pluginsDir, acceptanceDelayMs }) {
   const port = await freePort()
   const dir = tmpDir('tb-e2e-ts')
   // Every handle spawned below; on failure the scenario never sees a backend
@@ -682,7 +687,13 @@ async function startBackend({ kind, scenario, lingerMs, helperModel, streamChunk
       '--sessions-dir',
       dir,
     ]
-    serveArgs.push('--accept-command', JSON.stringify([process.execPath, ACCEPTANCE_FIXTURE]))
+    // The executable-acceptance gate: the fixed pass fixture, or the delayed
+    // variant when a scenario needs a mock work run held `running`.
+    const acceptanceCommand =
+      Number.isFinite(acceptanceDelayMs) && acceptanceDelayMs > 0
+        ? [process.execPath, ACCEPTANCE_DELAYED_FIXTURE, String(acceptanceDelayMs)]
+        : [process.execPath, ACCEPTANCE_FIXTURE]
+    serveArgs.push('--accept-command', JSON.stringify(acceptanceCommand))
     if (typeof mcpConfig === 'string' && mcpConfig !== '')
       serveArgs.push('--mcp-config', mcpConfig)
     if (typeof pluginsDir === 'string' && pluginsDir !== '')
@@ -2869,6 +2880,209 @@ async function scenarioQueueForce(runner) {
 
     consoleGuard.assertClean()
     runner.pass('queue-force')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
+// -- scenario: queue-run-next ------------------------------------------------------------
+// "Run next" reorders one session's waiting queue without touching the running
+// run: the promoted task becomes the first waiter and starts next once the
+// current run finishes. The action is NOT a cancel/force — no row disappears —
+// the running run keeps going, and the promoted run really is the next one to
+// start. The backend's additive `queue_position` on active records drives the
+// dock order, so the refresh after the POST re-renders the promoted task as the
+// first waiter; the client never reorders rows optimistically.
+
+const QUEUE_NEXT_TITLE = 'E2E queue run-next'
+const QUEUE_NEXT_ACTIVE = 'Queue next active run'
+const QUEUE_NEXT_SECOND = 'Queue next second task'
+const QUEUE_NEXT_PROMOTED = 'Queue next promoted task'
+
+async function scenarioQueueRunNext(runner) {
+  const wsDir = tmpDir('tb-e2e-ws-queue-next')
+  const wsName = path.basename(wsDir)
+  // The built-in mock provider finishes a whole run between two animation
+  // frames. The delayed executable-acceptance fixture holds every work run at
+  // the acceptance gate, so the first run stays `running` while two same-session
+  // waiters queue behind it — the exact state the reorder acts on.
+  const be = await startBackend({ kind: 'mock', acceptanceDelayMs: 25000 })
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  const consoleGuard = attachConsoleGuard(page)
+  try {
+    const workspaceId = await createApiWorkspace(be.base, wsDir, wsName)
+    const created = await apiCall(be.base, 'POST', '/api/sessions', {
+      title: QUEUE_NEXT_TITLE,
+      workspace_id: workspaceId,
+    })
+    assert.equal(
+      created.status,
+      201,
+      `POST /api/sessions -> HTTP ${created.status}: ${created.text}`,
+    )
+    const sessionName = String(created.json.name)
+
+    // One active run + two waiters, all in the same session. Work mode is what
+    // makes the acceptance gate apply, which is what holds the run open.
+    const postRun = async (task) => {
+      const res = await apiCall(be.base, 'POST', '/api/runs', {
+        task,
+        session: sessionName,
+        workspace_id: workspaceId,
+        mode: 'work',
+      })
+      assert.equal(res.status, 202, `POST /api/runs (${task}) -> HTTP ${res.status}: ${res.text}`)
+      return String(res.json.run_id)
+    }
+    const activeId = await postRun(QUEUE_NEXT_ACTIVE)
+    await waitFor(
+      async () =>
+        (await apiCall(be.base, 'GET', `/api/runs/${activeId}`)).json?.status === 'running',
+      { timeout: 20000, desc: 'the first run to become active' },
+    )
+    const secondId = await postRun(QUEUE_NEXT_SECOND)
+    const promotedId = await postRun(QUEUE_NEXT_PROMOTED)
+    await waitFor(
+      async () => {
+        const [second, promoted] = await Promise.all([
+          apiCall(be.base, 'GET', `/api/runs/${secondId}`),
+          apiCall(be.base, 'GET', `/api/runs/${promotedId}`),
+        ])
+        return second.json?.status === 'queued' && promoted.json?.status === 'queued'
+      },
+      { timeout: 20000, desc: 'both waiters queued behind the active run' },
+    )
+
+    // Open the app only once the queue exists: the shell's mount refresh reads
+    // the authoritative pool snapshot, so no extra poll wait is required.
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+    await page
+      .locator('.session-row', {
+        has: page.locator(`.session-title:text-is("${QUEUE_NEXT_TITLE}")`),
+      })
+      .first()
+      .click()
+    const queueDock = page.locator('.queue-dock')
+    await queueDock.waitFor({ timeout: 20000 })
+    const queueRows = queueDock.locator('.queue-row')
+    await waitFor(async () => (await queueRows.count()) === 2, {
+      timeout: 20000,
+      desc: 'two queued rows in the dock',
+    })
+
+    const promotedRow = queueRows.filter({ hasText: QUEUE_NEXT_PROMOTED })
+    await promotedRow.waitFor({ timeout: 10000 })
+    const nextButton = promotedRow.locator('button.queue-next')
+    await waitFor(async () => await nextButton.isEnabled(), {
+      timeout: 15000,
+      desc: 'Run next button enabled for a waiting row',
+    })
+    assert.equal(await nextButton.getAttribute('aria-disabled'), null, 'Run next is enabled')
+
+    const [promoteResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          response.url().includes(`/api/runs/${promotedId}/run-next`),
+        { timeout: 20000 },
+      ),
+      nextButton.click(),
+    ])
+    assert.equal(
+      promoteResponse.status(),
+      200,
+      `POST run-next -> HTTP ${promoteResponse.status()}`,
+    )
+    assert.deepEqual(await promoteResponse.json(), {
+      run_id: promotedId,
+      session: sessionName,
+      position: 1,
+    })
+
+    // Honest notice: the task was MOVED to the front, not delivered/started.
+    const notice = page.locator('.command-notice-text', {
+      hasText: "moved to the front of this session's queue",
+    })
+    await notice.waitFor({ timeout: 15000 })
+    assert.doesNotMatch((await notice.innerText()).toLowerCase(), /delivered|cancelled/)
+
+    // No row is removed by the reorder: both waiting tasks are still listed.
+    await waitFor(async () => (await queueRows.count()) === 2, {
+      timeout: 15000,
+      desc: 'both queued rows still present after the reorder',
+    })
+
+    // The dock re-renders from the backend's additive `queue_position` after the
+    // refresh (never optimistically from the click): the promoted task becomes
+    // the first waiter (#2; #1 is the running run) and the other follows.
+    await waitFor(
+      async () => (await queueRows.first().innerText()).includes(QUEUE_NEXT_PROMOTED),
+      { timeout: 15000, desc: 'the promoted row to become the first waiting row' },
+    )
+    assert.equal(
+      (await queueRows.first().locator('.queue-position').innerText()).trim(),
+      '#2',
+      'the promoted row is the first waiter (the current run stays #1)',
+    )
+    assert.ok(
+      (await queueRows.last().innerText()).includes(QUEUE_NEXT_SECOND),
+      'the other waiter follows the promoted one',
+    )
+    assert.equal(
+      (await apiCall(be.base, 'GET', `/api/runs/${promotedId}`)).json?.queue_position,
+      2,
+      'the promoted run reports the first waiting position',
+    )
+    assert.equal(
+      (await apiCall(be.base, 'GET', `/api/runs/${activeId}`)).json?.status,
+      'running',
+      'Run next never pre-empts the running run',
+    )
+
+    // The promotion did not pre-empt the running run; stop it explicitly, then
+    // the promoted task (not the other waiter) must start next.
+    const stopped = await apiCall(be.base, 'POST', `/api/runs/${activeId}/stop`)
+    assert.equal(stopped.status, 200, `POST stop -> HTTP ${stopped.status}: ${stopped.text}`)
+    await waitFor(
+      async () =>
+        ['cancelled', 'completed'].includes(
+          String((await apiCall(be.base, 'GET', `/api/runs/${activeId}`)).json?.status),
+        ),
+      { timeout: 30000, desc: 'the active run to end after stop' },
+    )
+    await waitFor(
+      async () =>
+        (await apiCall(be.base, 'GET', `/api/runs/${promotedId}`)).json?.status === 'running',
+      { timeout: 30000, desc: 'the promoted run to start next' },
+    )
+    assert.equal(
+      (await apiCall(be.base, 'GET', `/api/runs/${secondId}`)).json?.status,
+      'queued',
+      'the other waiter must not start before the promoted task',
+    )
+
+    // In the UI the promoted task is now the followed run: its task bubble is in
+    // the transcript and the dock keeps exactly the other waiter.
+    await page
+      .locator('.chat-group.side-operator', { hasText: QUEUE_NEXT_PROMOTED })
+      .first()
+      .waitFor({ timeout: 30000 })
+    await waitFor(
+      async () => {
+        const remaining = page.locator('.queue-row')
+        if ((await remaining.count()) !== 1) return false
+        return (await remaining.first().innerText()).includes(QUEUE_NEXT_SECOND)
+      },
+      { timeout: 30000, desc: 'the promoted task leaves the waiting dock, the other stays' },
+    )
+
+    consoleGuard.assertClean()
+    runner.pass('queue-run-next')
   } finally {
     await context.close().catch(() => {})
     await killBackend(be)
@@ -11331,6 +11545,13 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('queue-force')),
           scenarioQueueForce(currentRunner)
+        ),
+      },
+      {
+        label: 'queue-run-next',
+        run: () => (
+          (currentRunner = makeRunner('queue-run-next')),
+          scenarioQueueRunNext(currentRunner)
         ),
       },
       {
