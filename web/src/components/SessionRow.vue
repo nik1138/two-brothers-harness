@@ -37,6 +37,8 @@ const emit = defineEmits<{
   forked: [name: string]
   /** Pin or unpin this session (optimistic update handled by the parent). */
   setPinned: [name: string, pinned: boolean]
+  /** Archive or unarchive this session (optimistic update handled by the parent). */
+  setArchived: [name: string, archived: boolean]
 }>()
 
 const message = useMessage()
@@ -78,10 +80,11 @@ const menuId = `session-menu-${useId()}`
 
 const MENU_WIDTH = 196
 /**
- * Enough for the growing action list (rename, pin, three export rows, fork with
- * its hint line, delete) plus gaps/padding; used only to pick above/below placement.
+ * Enough for the growing action list (rename, pin, archive, three export rows,
+ * fork with its hint line, delete) plus gaps/padding; used only to pick
+ * above/below placement.
  */
-const MENU_HEIGHT = 304
+const MENU_HEIGHT = 336
 
 /**
  * Whether forking is available for this row (never while a run is active or
@@ -225,6 +228,11 @@ function togglePin() {
   emit('setPinned', props.session.name, !props.session.pinned)
 }
 
+function toggleArchive() {
+  closeMenu(false)
+  emit('setArchived', props.session.name, !(props.session.archived === true))
+}
+
 /** Leave the inline editor and put focus back on the row's menu trigger. */
 function endRename() {
   editing.value = false
@@ -339,7 +347,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <li class="session-row" :data-name="session.name">
+  <li class="session-row" :class="{ 'is-archived': session.archived }" :data-name="session.name">
     <form v-if="editing" class="session-rename" @submit.prevent="commitRename">
       <input
         ref="renameInput"
@@ -373,9 +381,9 @@ onUnmounted(() => {
       <button
         type="button"
         class="session-item"
-        :class="{ active }"
+        :class="{ active, 'is-archived': session.archived }"
         :aria-current="active ? 'page' : undefined"
-        :title="title"
+        :title="session.archived ? `${title} (archived)` : title"
         @click="emit('select')"
       >
         <span class="session-title">{{ title }}</span>
@@ -386,6 +394,14 @@ onUnmounted(() => {
           title="Pinned"
         >
           <AppIcon name="pin" :size="11" />
+        </span>
+        <span
+          v-if="session.archived"
+          class="archive-indicator"
+          aria-label="Archived"
+          title="Archived"
+        >
+          <AppIcon name="archive" :size="11" />
         </span>
         <span
           v-if="showStatus"
@@ -455,6 +471,18 @@ onUnmounted(() => {
           >
             <AppIcon name="pin" class="icon" />
             <span>{{ session.pinned ? 'Unpin' : 'Pin' }}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="row-menu-item"
+            :aria-label="session.archived ? 'Unarchive session' : 'Archive session'"
+            data-menu-action="archive"
+            :disabled="busy || exporting || forking"
+            @click="toggleArchive"
+          >
+            <AppIcon name="archive" class="icon" />
+            <span>{{ session.archived ? 'Unarchive' : 'Archive' }}</span>
           </button>
           <button
             type="button"
@@ -615,6 +643,24 @@ onUnmounted(() => {
   align-items: center;
   color: var(--text-secondary);
   opacity: 0.9;
+}
+
+.archive-indicator {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  opacity: 0.9;
+}
+
+.session-row.is-archived .session-item {
+  opacity: 0.72;
+}
+
+.session-row.is-archived .session-item:hover,
+.session-row.is-archived .session-item:focus-visible,
+.session-row.is-archived .session-item.active {
+  opacity: 1;
 }
 
 .session-status {

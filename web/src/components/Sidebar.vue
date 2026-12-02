@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { NScrollbar } from 'naive-ui'
-import { filterSessions } from '../sessionFilter'
+import { archivedSessionCount, filterSessionsWithArchive } from '../archivedView'
 import { sortSessionsPinnedFirst } from '../sessionSort'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
@@ -40,6 +40,8 @@ const emit = defineEmits<{
   forked: [name: string]
   /** Pin or unpin a session (optimistic update handled by the shell). */
   setPinned: [name: string, pinned: boolean]
+  /** Archive or unarchive a session (optimistic update handled by the shell). */
+  setArchived: [name: string, archived: boolean]
   /** Footer: open the settings dialog. */
   openSettings: []
   /** Footer: the user picked a theme preference. */
@@ -56,6 +58,9 @@ const PREVIEW_LIMIT = 5
 /** Session filter (case-insensitive substring over title, workspace name, stem). */
 const query = ref('')
 const filterInput = ref<HTMLInputElement | null>(null)
+
+/** Component-local archive reveal; hidden by default, never persisted. */
+const showArchived = ref(false)
 
 /** Collapsed workspace groups, keyed by workspace id ('' = Unassigned). */
 const collapsedGroups = ref<Record<string, boolean>>({})
@@ -75,12 +80,20 @@ const STATUS_LEGEND = [
 ] as const
 
 const filterResult = computed(() =>
-  filterSessions(props.sessions, props.workspaces, query.value),
+  filterSessionsWithArchive(props.sessions, props.workspaces, query.value, {
+    showArchived: showArchived.value,
+  }),
 )
 
 const filtering = computed(() => filterResult.value.active)
 const filteredSessions = computed(() => filterResult.value.sessions)
 const filterTotal = computed(() => filterResult.value.total)
+const hiddenArchivedCount = computed(() => filterResult.value.hiddenArchived)
+const archivedTotalCount = computed(() => archivedSessionCount(props.sessions))
+const archivedToggleVisible = computed(() => archivedTotalCount.value > 0)
+const visibleSessionTotal = computed(() =>
+  showArchived.value ? props.sessions.length : props.sessions.length - hiddenArchivedCount.value,
+)
 
 const filteredWorkspaceName = computed(() => {
   if (props.workspaceFilter === 'all') return null
@@ -468,6 +481,19 @@ onUnmounted(() => {
       >
         {{ filteredSessions.length }} of {{ filterTotal }} sessions
       </p>
+      <div v-if="archivedToggleVisible" class="archived-toggle-row">
+        <button
+          type="button"
+          class="archived-toggle"
+          :aria-pressed="showArchived"
+          :aria-label="showArchived ? `Hide archived sessions (${archivedTotalCount})` : `Show archived sessions (${archivedTotalCount})`"
+          data-testid="toggle-archived"
+          @click="showArchived = !showArchived"
+        >
+          <AppIcon :name="showArchived ? 'archive' : 'archive'" class="icon" />
+          <span>{{ showArchived ? 'Hide archived' : 'Show archived' }} ({{ archivedTotalCount }})</span>
+        </button>
+      </div>
     </div>
 
     <n-scrollbar class="sidebar-scroll">
@@ -507,6 +533,29 @@ onUnmounted(() => {
             <div class="empty-state-actions">
               <button type="button" class="empty-secondary" @click="clearFilter">
                 Clear filter
+              </button>
+            </div>
+          </template>
+          <template v-else-if="hiddenArchivedCount > 0">
+            <p class="empty-state-title">All sessions are archived</p>
+            <p class="empty-state-hint">Archived sessions are hidden by default.</p>
+            <div class="empty-state-actions">
+              <button
+                v-if="!showArchived"
+                type="button"
+                class="empty-secondary"
+                data-testid="show-archived-empty"
+                @click="showArchived = true"
+              >
+                Show archived ({{ hiddenArchivedCount }})
+              </button>
+              <button
+                v-if="workspaceFilter !== 'all'"
+                type="button"
+                class="empty-secondary"
+                @click="emit('filterWorkspace', 'all')"
+              >
+                Show all workspaces
               </button>
             </div>
           </template>
@@ -557,6 +606,7 @@ onUnmounted(() => {
             @deleted="onRowDeleted"
             @forked="emit('forked', $event)"
             @set-pinned="(name: string, pinned: boolean) => emit('setPinned', name, pinned)"
+            @set-archived="(name: string, archived: boolean) => emit('setArchived', name, archived)"
             @rename-workspace="onGroupRename"
             @move-workspace="onGroupMove"
             @drag-start="startWorkspaceDrag"
@@ -866,6 +916,45 @@ onUnmounted(() => {
   margin: 0 0 0 0.1rem;
   font-size: 0.7rem;
   color: var(--text-secondary);
+}
+
+.archived-toggle-row {
+  margin: 0.15rem 0 0 0.1rem;
+}
+
+.archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.archived-toggle:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.archived-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.archived-toggle[aria-pressed='true'] {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.archived-toggle .icon {
+  width: 12px;
+  height: 12px;
 }
 
 .sidebar-scroll {

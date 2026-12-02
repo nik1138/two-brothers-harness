@@ -35,6 +35,7 @@ import {
   listWorkspaces,
   previewRunUndo,
   reorderWorkspaces,
+  setSessionArchived,
   setSessionPinned,
   setSessionWorkspace,
   startRun,
@@ -161,6 +162,7 @@ import {
   saveLastSeen,
   shouldApplyTerminalProjections,
 } from './sessionStatus'
+import { rollbackArchivedSession } from './archivedView'
 import { rollbackPinnedSession } from './sessionSort'
 import type {
   CompletedRunInfo,
@@ -3147,6 +3149,29 @@ async function onSessionPinned(name: string, pinned: boolean): Promise<void> {
   }
 }
 
+/** Archive/unarchive a session optimistically; roll back and report one bounded error on failure. */
+async function onSessionArchived(name: string, archived: boolean): Promise<void> {
+  const before = sessions.value.find((session) => session.name === name)?.archived === true
+  if (!sessions.value.some((session) => session.name === name)) return
+  sessions.value = sessions.value.map((session) =>
+    session.name === name ? { ...session, archived } : session,
+  )
+  try {
+    await setSessionArchived(name, archived)
+  } catch (e) {
+    // Reconcile against the server (the authoritative list); only when that
+    // refresh itself fails fall back to the captured prior value, and only
+    // while this optimistic write is still the row's current state.
+    try {
+      await refreshSessions()
+    } catch {
+      sessions.value = rollbackArchivedSession(sessions.value, name, archived, before)
+    }
+    const detail = e instanceof ApiError ? e.message : 'request failed'
+    showNotice(`Could not ${archived ? 'archive' : 'unarchive'} session: ${detail}`)
+  }
+}
+
 /** Sidebar deleted a session: drop the selection/view state if it was open, then re-list. */
 function onSessionDeleted(name: string) {
   if (rewindTarget.value?.session === name) rewindTarget.value = null
@@ -3444,6 +3469,7 @@ onUnmounted(() => {
       @deleted="onSessionDeleted"
       @forked="onSessionForked"
       @set-pinned="onSessionPinned"
+      @set-archived="onSessionArchived"
       @rename-workspace="openWorkspaceRename"
       @move-workspace="onMoveWorkspace"
       :theme-mode="themeMode"
