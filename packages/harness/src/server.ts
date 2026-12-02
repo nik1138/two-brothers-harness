@@ -4300,18 +4300,29 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     }),
   );
 
+  async function pluginDiscoveryPayload(): Promise<unknown> {
+    await state.pluginsReady;
+    const view = state.plugins.describe();
+    // Additive diagnostics: load-time notes (deprecations, rejected
+    // options) plus the last run's binding notes. Omitted when empty, so
+    // the shipped `{plugins, errors}` fields stay byte-compatible.
+    const diagnostics = [
+      ...state.plugins.diagnostics.map((entry) => `${entry.plugin}: ${entry.message}`),
+      ...state.pluginDiagnostics,
+    ];
+    return diagnostics.length > 0 ? { ...view, diagnostics } : view;
+  }
+
   routes.push(
-    compileRoute("GET", "/api/plugins", async () => {
+    compileRoute("GET", "/api/plugins", async () => pluginDiscoveryPayload()),
+  );
+
+  routes.push(
+    compileRoute("POST", "/api/plugins/reload", async () => {
       await state.pluginsReady;
-      const view = state.plugins.describe();
-      // Additive diagnostics: load-time notes (deprecations, rejected
-      // options) plus the last run's binding notes. Omitted when empty, so
-      // the shipped `{plugins, errors}` fields stay byte-compatible.
-      const diagnostics = [
-        ...state.plugins.diagnostics.map((entry) => `${entry.plugin}: ${entry.message}`),
-        ...state.pluginDiagnostics,
-      ];
-      return diagnostics.length > 0 ? { ...view, diagnostics } : view;
+      await state.plugins.reload();
+      state.pluginDiagnostics = [];
+      return pluginDiscoveryPayload();
     }),
   );
 

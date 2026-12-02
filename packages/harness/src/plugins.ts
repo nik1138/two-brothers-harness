@@ -1610,15 +1610,20 @@ export class PluginManager {
    * `options: {}` and empty buckets.
    */
   describe(): {
+    directory: string;
     plugins: Array<{
       name: string;
       description: string;
       roles: string[];
       kind: "code" | "bundle";
+      file: string;
       version?: string;
       configSchema: JsonSchemaSubset | null;
       options: Record<string, unknown>;
       toolsByScope: Record<ToolScope, string[]>;
+      hooks: string[];
+      mcpServers: string[];
+      surfaces?: { commands: boolean; skills: boolean };
     }>;
     errors: PluginErrorEntry[];
   } {
@@ -1627,24 +1632,46 @@ export class PluginManager {
       description: string;
       roles: string[];
       kind: "code" | "bundle";
+      file: string;
       version?: string;
       configSchema: JsonSchemaSubset | null;
       options: Record<string, unknown>;
       toolsByScope: Record<ToolScope, string[]>;
+      hooks: string[];
+      mcpServers: string[];
+      surfaces?: { commands: boolean; skills: boolean };
     }> = [];
     for (const name of [...this.plugins.keys()].sort()) {
       const loaded = this.plugins.get(name) as LoadedPlugin;
       const roles = loaded.tools.length > 0 ? ["shared"] : [];
       const toolsByScope: Record<ToolScope, string[]> = { shared: [], senior: [], junior: [] };
       for (const tool of loaded.tools) toolsByScope[effectiveToolScope(tool)].push(tool.name);
+      const hooks: string[] = [];
+      for (const hook of loaded.hooks) {
+        if (!hooks.includes(hook.name)) hooks.push(hook.name);
+      }
+      const mcpServers: string[] = [];
+      for (const server of loaded.mcpServers) {
+        if (!mcpServers.includes(server.name)) mcpServers.push(server.name);
+      }
+      const manifestVersion =
+        loaded.manifest !== null &&
+        typeof loaded.manifest.version === "string" &&
+        loaded.manifest.version.trim() !== ""
+          ? loaded.manifest.version
+          : undefined;
       items.push({
         name,
         description: loaded.description,
         roles,
         kind: "code",
+        file: loaded.path,
+        ...(manifestVersion !== undefined ? { version: manifestVersion } : {}),
         configSchema: serializeConfigSchema(loaded.module),
         options: { ...loaded.options },
         toolsByScope,
+        hooks,
+        mcpServers,
       });
     }
     for (const name of [...this.bundles.keys()].sort()) {
@@ -1654,14 +1681,21 @@ export class PluginManager {
         description: bundle.description,
         roles: [],
         kind: "bundle",
+        file: bundle.dir,
         version: bundle.version,
         configSchema: null,
         options: {},
         toolsByScope: { shared: [], senior: [], junior: [] },
+        hooks: [],
+        mcpServers: [],
+        surfaces: {
+          commands: bundle.commandsDir !== null,
+          skills: bundle.skillsDir !== null,
+        },
       });
     }
     items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    return { plugins: items, errors: [...this.errors] };
+    return { directory: this.pluginsDir, plugins: items, errors: [...this.errors] };
   }
 
   /**
