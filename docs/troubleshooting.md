@@ -327,6 +327,15 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 | Composer status seats are missing | Every seat hides when its data is unknown: models need loaded role settings, the permission seat needs a known workspace context, and the context seat needs at least one prompt audit | Send a run so a provider call is audited; the seats appear as their data becomes known (a linked workspace shows the effective preset: "Always ask" by default, or "Read only"/"Workspace write"/"Full access" from Settings → Permissions). No numbers are guessed by design. |
 | A welcome-hero starter did not send the task | Starters only prefill the editable composer — they never submit for you | Edit the prefilled text and press `Enter` (or the Send/Queue control). |
 
+## Web workspace folder picker
+
+| Symptom | Why | Fix |
+|---|---|---|
+| **Choose folder…** reports that the system dialog is not available (501) | The local server host cannot open a native folder dialog (unsupported platform/helper, or a headless host with no desktop session). On Linux the picker needs `zenity` or `kdialog`. | Use the in-app folder browser below the button; it remains the fallback everywhere **Choose folder…** is shown. |
+| **Choose folder…** reports that another system folder dialog is already open (409) | The server allows only one native folder dialog at a time. | Finish or cancel the dialog that is already open, then try again. |
+| **Choose folder…** reports that the system folder dialog timed out (408) | The dialog stayed open until the server's 5-minute bound elapsed, or the desktop session could not show it. | Close any stale dialog, confirm the server is running in an interactive desktop session, and retry; use the in-app browser as a fallback. |
+| **Choose folder…** reports that the picked folder does not exist | The selected path was removed or is no longer a directory by the time the server validates it. | Re-select an existing folder with **Choose folder…** or the in-app browser. |
+
 ## Web approval card (reasons and preview)
 
 | Symptom | Why | Fix |

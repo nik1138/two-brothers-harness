@@ -2406,3 +2406,14 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 - **Only task text transfers.** The forced path carries the queued task text only. The queued task's mode, workspace and other request fields are not transferred to the active run. Unapplied forced text stays queued as the original task; this is a deliberate limit, not a silent fallback.
 - **Honest 409 contract.** The route returns 409 for not-queued targets, no active running/approval-parked run in the session, empty or over-limit task text, a full steering queue, and already-forced tasks; unknown runs return 404.
 - **Browser coverage.** The hermetic `queue-force` browser scenario queues a task while the first run works, waits for the approval park, clicks **Send now**, verifies the forced run stays queued before approval, allows the approval, observes the operator bubble and **steer** chip, verifies the queued run is cancelled only after apply, and confirms the run completes.
+
+## Decisions recorded 2026-12-02 (native folder picker)
+
+- **Local server, loopback-only.** The native folder picker runs on the local server host and `POST /api/fs/pick-directory` is served only to loopback requests; non-local requests receive `403`.
+- **One dialog at a time.** The server keeps a single in-flight picker; a second request while one is open returns `409` so the operator finishes or cancels the existing dialog.
+- **Bounded wait.** The picker waits at most 5 minutes for the OS dialog; an expired wait returns `408` with guidance to use the in-app browser.
+- **Platform helpers, honest fallback.** Windows uses `System.Windows.Forms.FolderBrowserDialog` with `ShowNewFolderButton`; macOS uses `osascript choose folder`; Linux tries `zenity` then `kdialog`. When no helper is available the route returns `501` and the web UI keeps the in-app browser as the fallback.
+- **System dialog primary, browser fallback.** **Choose folder…** is the primary action in the workspace finder; the in-app folder browser remains available everywhere and is the fallback on platforms or hosts where the system dialog is unavailable.
+- **Picked path selected for confirmation.** A successful pick becomes the current and selected folder so the operator can add it immediately; cancel leaves the current folder unchanged.
+- **Browser E2E stubs the OS dialog.** The hermetic `workspace-system-picker` scenario intercepts `POST /api/fs/pick-directory` and never opens a real OS dialog, because CI cannot show one.
+- **Headless/remote limitation.** A dialog opened on a headless or remote server cannot be seen by the operator; the route returns `501`/`408` guidance and the in-app browser remains usable.

@@ -398,12 +398,20 @@ starter only prefills the editable task box — it is never sent for you — and
 the same hero appears inside a selected session that has no transcript yet.
 
 1. **Register a workspace** with the workspace finder (a directory you pick —
-   it is never scanned) and create a session linked to it. Sessions are
-   grouped by workspace in the sidebar; each workspace group's `⋯` menu
-   renames it or moves it up/down, and the order is persisted. You can also
-   drag a group by its grip handle and drop it before/after another workspace
-   (pointer only, with an accent-line insert indicator; the `⋯` menu stays the
-   keyboard path). A session row's menu can also archive or unarchive it; archived sessions are hidden by default, and the sidebar shows a compact "Show archived (N)" toggle to reveal them while keeping the active transcript open.
+   it is never scanned). **Choose folder…** opens the local OS folder dialog on
+   the server host — you can create a new folder there — and the picked folder
+   is selected so you can add it immediately. Cancelling leaves the current
+   folder unchanged. The in-app browser remains available as a fallback, and is
+   the fallback on platforms where the system dialog is unavailable. The system
+   dialog is local-only and allows only one dialog at a time. Create a session
+   linked to the workspace. Sessions are grouped by workspace in the sidebar;
+   each workspace group's `⋯` menu renames it or moves it up/down, and the
+   order is persisted. You can also drag a group by its grip handle and drop it
+   before/after another workspace (pointer only, with an accent-line insert
+   indicator; the `⋯` menu stays the keyboard path). A session row's menu can
+   also archive or unarchive it; archived sessions are hidden by default, and
+   the sidebar shows a compact "Show archived (N)" toggle to reveal them while
+   keeping the active transcript open.
 2. **Set the models** — the Settings dialog opens from the bottom-left of the
    sidebar; per-role Senior/Junior provider, model, base URL, and API key
    (keys are never echoed back; the server seals them at rest). A blank API-key
