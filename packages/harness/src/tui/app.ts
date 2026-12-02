@@ -67,7 +67,12 @@ import {
   type McpConfigFileShape,
   type McpToolSet,
 } from "../mcp.ts";
-import { PluginManager, type PluginBindings } from "../plugins.ts";
+import {
+  PluginManager,
+  type PluginBindings,
+  type PluginDiagnosticEntry,
+  type PluginErrorEntry,
+} from "../plugins.ts";
 import { mergeBundleCommands, mergeBundleSkills } from "../pluginbundle.ts";
 import {
   DEFAULT_APPROVAL_MODE,
@@ -370,6 +375,7 @@ import {
   type HistorySearchState,
 } from "./view/historysearch.ts";
 import { renderRunsOverlay } from "./view/runshistory.ts";
+import { renderPluginsView } from "./view/plugins.ts";
 import {
   closeRunHistoryDetail,
   createRunHistoryState,
@@ -500,6 +506,8 @@ function approvalQuestionFields(event: unknown): {
 export interface TuiResources {
   /** Null when plugin discovery itself failed (fail-soft). */
   plugins: PluginManager | null;
+  /** Load-time diagnostics captured when plugin discovery failed. */
+  pluginLoadDiagnostics: readonly (PluginDiagnosticEntry | PluginErrorEntry)[];
   /**
    * The effective plugin selection this session binds with: the persisted
    * `<sessionsDir>/settings.json` list + env overlay, through the shared
@@ -1230,12 +1238,17 @@ export async function loadTuiResources(options: {
     ),
   );
   let plugins: PluginManager | null = null;
+  const pluginLoadDiagnostics: (PluginDiagnosticEntry | PluginErrorEntry)[] = [];
   try {
     plugins =
       options.pluginsDir === undefined
         ? await PluginManager.create(undefined, pluginSelection, { selectedOnly: true })
         : await PluginManager.create(options.pluginsDir, pluginSelection, { selectedOnly: true });
   } catch (exc) {
+    pluginLoadDiagnostics.push({
+      plugin: options.pluginsDir ?? "(default plugins directory)",
+      error: messageOf(exc),
+    });
     if (options.cfg.verbose) {
       options.io.error(
         `[plugin] cannot load ${options.pluginsDir ?? "(default)"}: ${messageOf(exc)}`,
@@ -1287,7 +1300,7 @@ export async function loadTuiResources(options: {
     for (const line of skills.diagnostics) options.io.error(`[skills] ${line}`);
     for (const line of commands.diagnostics) options.io.error(`[commands] ${line}`);
   }
-  return { plugins, pluginSelection, skills, commands };
+  return { plugins, pluginLoadDiagnostics, pluginSelection, skills, commands };
 }
 
 /**
@@ -5156,6 +5169,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
       case "keys":
         dispatchKeys("");
         break;
+      case "plugins":
+        dispatchPlugins();
+        break;
       case "history-search":
         openHistorySearchOverlay();
         break;
@@ -5461,6 +5477,27 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
     }
     const result = reloadTuiCommands(keysSource, commands);
     applyKeysLoadResult(result, "manual");
+    render();
+  };
+
+  /**
+   * `/plugins`: report the effective plugin state for this TUI session (loaded
+   * code plugins, active bundles, strict-opt-in selection, diagnostics). Read-
+   * only — no file writes, enable/disable, or reload.
+   */
+  const dispatchPlugins = (): void => {
+    const width = Math.max(20, transcriptWidth());
+    const lines = renderPluginsView(
+      {
+        manager: resources.plugins,
+        selection: resources.pluginSelection,
+        commands: resources.commands,
+        skills: resources.skills,
+        startupDiagnostics: resources.pluginLoadDiagnostics,
+      },
+      width,
+    );
+    for (const line of lines) model = addNotice(model, "info", line);
     render();
   };
 
@@ -5824,6 +5861,9 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         return true;
       case "keys":
         dispatchKeys(args);
+        return true;
+      case "plugins":
+        dispatchPlugins();
         return true;
       case "settings":
         if (!gateIdleCommand(command)) return true;
