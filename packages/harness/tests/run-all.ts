@@ -124,6 +124,7 @@ import "./roleendpoints.test.ts";
 import "./sessionapi.test.ts";
 import "./sessionfork.test.ts";
 import "./sessionpin.test.ts";
+import "./sessionarchive.test.ts";
 import "./sessionsearch.test.ts";
 import "./serversearch.test.ts";
 import "./sessionscommands.test.ts";

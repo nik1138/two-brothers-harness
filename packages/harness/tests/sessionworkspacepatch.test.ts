@@ -231,7 +231,7 @@ test("PATCH rejects an empty body, a blank/invalid workspace id and an unknown s
     const name = String(created.body.name);
 
     for (const [body, expected] of [
-      [{}, /provide title, workspace_id, or pinned/],
+      [{}, /provide title, workspace_id, pinned, or archived/],
       [{ title: "" }, /title must not be empty/],
       [{ workspace_id: "" }, /workspace_id must not be empty/],
       [{ workspace_id: "nope" }, /unknown workspace_id/],

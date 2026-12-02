@@ -3036,6 +3036,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       };
       const meta = state.metadata.get(name);
       detail.pinned = meta?.pinned === true;
+      detail.archived = meta?.archived === true;
       if (meta !== null) {
         const stem = name.replace(/\.jsonl$/, "");
         detail.title = typeof meta.title === "string" ? meta.title : stem;
@@ -3505,8 +3506,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const hasTitle = isRecord(record) && "title" in record;
       const hasWorkspace = isRecord(record) && "workspace_id" in record;
       const hasPinned = isRecord(record) && "pinned" in record;
-      if (!hasTitle && !hasWorkspace && !hasPinned) {
-        throw new HttpError(400, "provide title, workspace_id, or pinned");
+      const hasArchived = isRecord(record) && "archived" in record;
+      if (!hasTitle && !hasWorkspace && !hasPinned && !hasArchived) {
+        throw new HttpError(400, "provide title, workspace_id, pinned, or archived");
       }
       // Title keeps its historical contract: present and non-blank.
       let title: string | undefined;
@@ -3540,23 +3542,33 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         }
         pinned = raw;
       }
+      let archived: boolean | undefined;
+      if (hasArchived) {
+        const raw = record.archived;
+        if (typeof raw !== "boolean") {
+          throw new HttpError(400, "archived must be a boolean");
+        }
+        archived = raw;
+      }
       if (workspaceId === null) {
         const cleared = clearSessionWorkspace(name) ?? {};
         const meta =
-          title === undefined && pinned === undefined
+          title === undefined && pinned === undefined && archived === undefined
             ? cleared
             : state.metadata.save(name, {
                 ...(title !== undefined ? { title } : {}),
                 ...(pinned !== undefined ? { pinned } : {}),
+                ...(archived !== undefined ? { archived } : {}),
               });
-        return { name, ...meta, pinned: meta.pinned === true };
+        return { name, ...meta, pinned: meta.pinned === true, archived: meta.archived === true };
       }
       const meta = state.metadata.save(name, {
         ...(title !== undefined ? { title } : {}),
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(pinned !== undefined ? { pinned } : {}),
+        ...(archived !== undefined ? { archived } : {}),
       });
-      return { name, ...meta, pinned: meta.pinned === true };
+      return { name, ...meta, pinned: meta.pinned === true, archived: meta.archived === true };
     }),
   );
 

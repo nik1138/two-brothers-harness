@@ -3012,6 +3012,7 @@ interface SessionListing {
   updated: string;
   error: string | null;
   pinned: boolean;
+  archived: boolean;
 }
 
 /** One parsed session JSONL: the listing view plus every protocol envelope
@@ -3056,6 +3057,7 @@ export function scanSessionFile(
       updated,
       error: `cannot read file: ${exc instanceof Error ? exc.message : String(exc)}`,
       pinned: false,
+      archived: false,
       events: [],
     };
   }
@@ -3091,6 +3093,7 @@ export function scanSessionFile(
     updated,
     error: corruptLine ? `corrupt line ${corruptLine}` : null,
     pinned: false,
+    archived: false,
     events,
   };
 }
@@ -3109,6 +3112,7 @@ function listSessions(sessionsDir: string): SessionListing[] {
       updated: scan.updated,
       error: scan.error,
       pinned: metadata.get(location.name)?.pinned === true,
+      archived: metadata.get(location.name)?.archived === true,
     };
   });
 }
@@ -3265,6 +3269,7 @@ function listSessionsCommand(
           updated: item.updated,
           error: item.error,
           pinned: item.pinned,
+          archived: item.archived,
         })),
       ),
     );
@@ -3276,7 +3281,8 @@ function listSessionsCommand(
   );
   for (const item of rows) {
     const marker = item.error ? `  [error: ${item.error}]` : "";
-    const sessionLabel = item.pinned ? `* ${item.name}` : item.name;
+    const prefix = `${item.pinned ? "*" : ""}${item.archived ? "A" : ""}`;
+    const sessionLabel = prefix ? `${prefix} ${item.name}` : item.name;
     io.log(
       `${padTrunc(sessionLabel, 28)} ${padTrunc(item.title, 44)} ` +
         `${String(item.count).padStart(9)} ${item.updated}${marker}`,
@@ -3319,9 +3325,10 @@ function showSession(
   }
   const total = scan.events.length;
   const events = limit === undefined ? scan.events : scan.events.slice(0, limit);
-  const pinned =
-    new SessionMetadataStore(sessionsDir, new SessionLayout(sessionsDir)).get(entry.name)
-      ?.pinned === true;
+  const meta =
+    new SessionMetadataStore(sessionsDir, new SessionLayout(sessionsDir)).get(entry.name) ?? null;
+  const pinned = meta?.pinned === true;
+  const archived = meta?.archived === true;
   if (jsonMode) {
     io.log(
       JSON.stringify({
@@ -3331,6 +3338,7 @@ function showSession(
         updated: scan.updated,
         error: scan.error,
         pinned,
+        archived,
         events,
       }),
     );
@@ -3341,6 +3349,7 @@ function showSession(
   io.log(`envelopes: ${scan.count}`);
   io.log(`updated: ${scan.updated}`);
   io.log(`pinned: ${pinned}`);
+  io.log(`archived: ${archived}`);
   if (scan.error) io.log(`error: ${scan.error}`);
   if (events.length === 0) {
     io.log(
@@ -3399,6 +3408,43 @@ function setSessionPinnedCommand(
     io.log(JSON.stringify({ name: entry.name, pinned }));
   } else {
     io.log(`${pinned ? "pinned" : "unpinned"} ${entry.name}`);
+  }
+  return 0;
+}
+
+/**
+ * `sessions archive|unarchive <name> [--json]`: set or clear a session's archived flag.
+ * Idempotent; unknown sessions return a typed error.
+ */
+function setSessionArchivedCommand(
+  sessionsDir: string,
+  args: string[],
+  archived: boolean,
+  jsonMode: boolean,
+  io: CliIO,
+): number {
+  if (args.length === 0) {
+    return sessionsUsageError(
+      `no session name: sessions ${archived ? "archive" : "unarchive"} <name> [--json]`,
+      io,
+    );
+  }
+  if (args.length > 1) {
+    return sessionsUsageError(`unexpected argument: ${args.slice(1).join(" ")}`, io);
+  }
+  const requested = args[0];
+  const entry = resolveSessionEntry(sessionsDir, requested);
+  if (entry === null) {
+    io.error(`[error] session not found: ${requested} (in ${path.resolve(sessionsDir)})`);
+    return 1;
+  }
+  const layout = new SessionLayout(sessionsDir);
+  const metadata = new SessionMetadataStore(sessionsDir, layout);
+  metadata.save(entry.name, { archived });
+  if (jsonMode) {
+    io.log(JSON.stringify({ name: entry.name, archived }));
+  } else {
+    io.log(`${archived ? "archived" : "unarchived"} ${entry.name}`);
   }
   return 0;
 }
@@ -4404,10 +4450,16 @@ async function doSessions(
   if (subcommand === "unpin") {
     return setSessionPinnedCommand(sessionsDir, positionals.slice(1), false, jsonMode, io);
   }
+  if (subcommand === "archive") {
+    return setSessionArchivedCommand(sessionsDir, positionals.slice(1), true, jsonMode, io);
+  }
+  if (subcommand === "unarchive") {
+    return setSessionArchivedCommand(sessionsDir, positionals.slice(1), false, jsonMode, io);
+  }
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin' or 'unpin')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin', 'unpin', 'archive' or 'unarchive')`,
   );
 }
 
