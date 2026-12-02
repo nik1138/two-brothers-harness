@@ -31,7 +31,7 @@ project/session directory:
   .layout.json
   <project>/<stem>/
     session.jsonl
-    meta.json          # title, workspace_id, pinned, parent, timestamps
+    meta.json          # title, workspace_id, pinned, archived, parent, timestamps
     events.jsonl       # runtime/tool/approval events
   settings.json
   workspaces.json

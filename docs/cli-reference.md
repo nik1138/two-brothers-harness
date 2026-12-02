@@ -640,23 +640,24 @@ node dist/cli.js sessions show <name> [--limit N] [--json]
 ```
 
 `sessions --json` prints one JSON array with one flat object per session, keys
-in this order: `{name, title, envelopes, updated, error, pinned}` — `name` keeps
+in this order: `{name, title, envelopes, updated, error, pinned, archived}` — `name` keeps
 the `.jsonl` suffix, `updated` is local `YYYY-MM-DD HH:MM`, `error` is `null`
-or a message such as `corrupt line 3`, and `pinned` is an additive boolean
-field (default `false`); existing consumers that ignore unknown fields are
-unaffected, and list order remains unchanged (mtime descending). Human output
-marks pinned rows with a leading `*` in the session column. An empty or missing
+or a message such as `corrupt line 3`, and `pinned`/`archived` are additive
+boolean fields (default `false`); existing consumers that ignore unknown fields
+are unaffected, and list order remains unchanged (mtime descending). Human
+output marks pinned rows with a leading `*` and archived rows with a leading
+`A` in the session column (combined as `*A` when both). An empty or missing
 directory prints `[]` and exits 0.
 
 `sessions show <name>` prints the session summary (`session:`, `title:`,
-`envelopes:`, `updated:`, `pinned:`, an `error:` line only when the file has
-corrupt lines) and one render line per protocol envelope
+`envelopes:`, `updated:`, `pinned:`, `archived:`, an `error:` line only when the
+file has corrupt lines) and one render line per protocol envelope
 (`seq from -> to kind — preview`). The name resolves with or without the
 `.jsonl` suffix. `sessions show <name> --json` prints one JSON object with the
 same summary fields plus `events` (the envelope array):
 
 ```
-{name, title, envelopes, updated, error, pinned, events}
+{name, title, envelopes, updated, error, pinned, archived, events}
 ```
 
 `--limit N` caps the listed rows (`sessions`) or the envelopes printed/shown
@@ -677,6 +678,20 @@ node dist/cli.js sessions unpin session --json --sessions-dir sessions
 
 Human output prints `pinned <name>` or `unpinned <name>`. `--json` prints
 `{"name":"<name>.jsonl","pinned":true|false}`.
+
+#### `sessions archive <name>` / `sessions unarchive <name>`
+
+Set or clear a session's archived metadata flag. Both commands are idempotent,
+accept `--json`, and resolve session names with or without the `.jsonl` suffix.
+An unknown session returns a typed error (exit 1).
+
+```powershell
+node dist/cli.js sessions archive session --sessions-dir sessions
+node dist/cli.js sessions unarchive session --json --sessions-dir sessions
+```
+
+Human output prints `archived <name>` or `unarchived <name>`. `--json` prints
+`{"name":"<name>.jsonl","archived":true|false}`.
 
 #### `sessions search <query>`
 
@@ -1378,7 +1393,7 @@ but stores `meta.json` and `events.jsonl` inside
 | `GET /api/search?q=&limit=` | full-text search over session titles and envelope payload strings; returns `{query, scanned_sessions, truncated, hits[]}`; `q` shorter than 2 characters is a 400 |
 | `GET /api/sessions/{name}/export?format=markdown\|json\|html` | download one session as Markdown (default), JSON or one self-contained HTML page with `Content-Disposition: attachment` (the HTML page inlines its CSS, escapes payloads and has no scripts/links; markdown/json stay byte-identical to the pre-wave-23 exporter); 404 for an unknown session, 400 for an unknown format (`format must be markdown, json or html`) (HEAD supported) |
 | `POST /api/sessions` | create a session (`{"title"?, "workspace_id"?}`) |
-| `PATCH /api/sessions/{name}` | update a session: `{"title"?, "workspace_id"?}` — at least one field. `title` keeps the historical rename (non-empty). `workspace_id` binds a registered workspace to the session (the unblock path for an old unbound session; an unknown id is a 400 `unknown workspace_id`), and `workspace_id: null` clears the link (removed from the sidecar). Responds `200 {name, ...meta}`; 404 unknown session |
+| `PATCH /api/sessions/{name}` | update a session: `{"title"?, "workspace_id"?, "pinned"?, "archived"?}` — at least one field. `title` keeps the historical rename (non-empty). `workspace_id` binds a registered workspace to the session (the unblock path for an old unbound session; an unknown id is a 400 `unknown workspace_id`), and `workspace_id: null` clears the link (removed from the sidecar). `pinned` and `archived` are booleans (400 otherwise) and may be set alone or combined with the other fields. Responds `200 {name, ...meta, pinned, archived}`; 404 unknown session |
 | `DELETE /api/sessions/{name}` | delete a session — the JSONL, its `<name>.meta.json` and the runtime sidecar (`200 {"deleted": name}`; 404 on unknown) |
 | `GET /api/sessions/{name}` | all protocol envelopes of one session |
 | `GET /api/sessions/{name}/events` | runtime sidecar events (tool calls, approvals) for browser reload |

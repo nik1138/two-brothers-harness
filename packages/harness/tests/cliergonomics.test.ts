@@ -1023,10 +1023,13 @@ test("sessions --json: a stable array of session summaries", async () => {
       "updated",
       "error",
       "pinned",
+      "archived",
     ]);
     assert.equal(parsed[0].title, "Alpha task");
     assert.equal(parsed[0].envelopes, 3);
     assert.equal(parsed[0].error, null);
+    assert.equal(parsed[0].pinned, false);
+    assert.equal(parsed[0].archived, false);
     assert.match(String(parsed[0].updated), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   });
 });
