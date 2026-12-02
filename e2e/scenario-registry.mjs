@@ -52,6 +52,7 @@ export const HERMETIC_LABELS = Object.freeze([
   'settings-subagent',
   'settings-preset-sync',
   'settings-mcp',
+  'plugins',
   'settings-quality',
   'session-switch-race',
   'subagent-switch-race',
