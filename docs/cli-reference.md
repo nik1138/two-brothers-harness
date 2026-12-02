@@ -240,12 +240,12 @@ aggregate is family-normalized and priced locally; the parent's own
 tokens/context/cost numbers never include a helper. A helper mutation parks on
 the ordinary approval panel with one dim `helper: <label>` row. Without a
 session file (`--session-file`) the list is live-only and says so; a
-file-backed session lists the children of previous runs. Slash input: `/mode consult|work|auto`, `/models`,
+file-backed session lists the children of previous runs. `/runs` opens a read-only run-history overlay for the current session (newest first): run id, status, age, duration, tools/approvals, tokens when present. `↑`/`↓` move, `Enter` opens detail with a bounded event timeline, `Esc` closes detail then the overlay, `r` refreshes. It reads persisted sidecars only (no writer lock, no writes) and reports honest states for in-memory sessions, missing sessions dir, missing/unreadable sidecars, no recorded runs, and limited/skipped scans. Slash input: `/mode consult|work|auto`, `/models`,
 `/sessions`, `/fork [--at <seq>] [new-name]` (branch the current session
 through the same fork service `sessions fork` uses and switch to the copy; the
 source file and sidecar stay untouched), `/rewind [--turns <n>]` (remove the
 last operator turn(s) after an explicit confirmation, then reload the
-session), `/theme dark|light|system`,
+session), `/runs`, `/theme dark|light|system`,
 `/settings` (provider summary,
 effective permission preset and the **Connect provider…** / **Permissions…**
 actions), `/provider` (the provider connect surface — see
