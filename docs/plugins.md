@@ -208,6 +208,65 @@ Bundles are local and trusted-by-operator like code plugins, but the
 no-execution rule makes them the right shape for sharing command/skill packs
 without reviewing executable code.
 
+## Managing plugins
+
+The plugin directory is `<cwd>/plugins` by default. Override it with
+`--plugins-dir` or `TWO_BROTHERS_PLUGINS_DIR`; the server keeps its
+module-relative default unless one of those is set.
+
+### Web panel (Settings → Plugins)
+
+The Settings dialog shows the plugin directory and a **Reload plugins**
+button with a status line. Reload re-imports plugin modules and bundles,
+clears the previous run's binding notes, and refreshes the panel; it does
+not write settings or change the enabled selection.
+
+- **Discover and enable.** Every discovered code plugin appears as a card
+  with an enable checkbox (staged until **Save**), description, per-scope
+  tool lines, hooks/MCP lines, version, and a per-plugin options editor.
+  Options apply immediately when you use **Apply options** and are
+  validated against the plugin's `configSchema`. A missing-selection
+  warning appears when settings name a plugin that is not in the directory.
+- **Bundles.** Declarative bundles are always on. They appear as read-only
+  bundle cards with version and surfaces; bundles take no options and
+  cannot be disabled.
+- **Notes and errors.** Plugin notes (diagnostics) and load-error details
+  are shown in their own lists so a broken plugin does not hide the rest.
+
+### CLI (`plugins list` / `plugins check`)
+
+Use the read-only CLI for inspection and CI checks. See
+[`plugins` in the CLI reference](cli-reference.md#plugins) for flags and
+the JSON shape.
+
+```powershell
+two-brothers plugins list
+two-brothers plugins check
+two-brothers plugins check --all --json
+```
+
+- `plugins list` reports discovered code plugins, bundles, errors,
+  diagnostics, missing selections and unselected discovered code files.
+  It exits `0` (a listing, even when errors or missing selections are
+  present).
+- `plugins check` prints the same report and exits `1` when any plugin
+  error or missing selection is present, else `0`. With `--json` the same
+  JSON object is printed and the exit code still reflects errors/missing.
+- `--all` imports every discovered code plugin (executes plugin code),
+  including unselected ones, so it can diagnose plugins that would
+  otherwise never be imported. Default behavior remains strict opt-in:
+  unselected code plugins are never imported.
+
+### Troubleshooting
+
+| Symptom | Next step |
+|---|---|
+| Plugin not listed | Confirm the file is in the plugin directory (`--plugins-dir` / `TWO_BROTHERS_PLUGINS_DIR` / `<cwd>/plugins`), has a supported code-plugin name/extension or a bundle `plugin.json`, then use **Reload plugins** or `two-brothers plugins list`. |
+| Plugin failed to load | Open the load-error details in Settings → Plugins or run `two-brothers plugins check`; fix the reported import/register error and reload. |
+| Plugin options rejected | Check the inline options error; the value must satisfy the plugin's `configSchema`. Fix the value and apply again. |
+| "Selected plugin was not found" | The saved selection names a plugin that is not discovered. Re-enable an existing plugin, remove the stale name from settings, or restore the plugin file, then reload/check. |
+| Plugin file change not picked up | Click **Reload plugins** in Settings → Plugins, or restart the CLI/TUI process; normal runs do not hot-reload plugin files. |
+
 ## Scopes: shared by default, per-tool opt-in
 
 **Adding a plugin makes it work for both agents unless a tool says
@@ -363,11 +422,14 @@ Settings entries may carry per-plugin settings:
   and the old keys are dropped on the next save.
   `SettingsStore.readPlugins()` returns the merged selection; `write()`
   accepts either shape.
-- **UI.** The Settings dialog has one shared plugins multi-select populated
-  from `GET /api/plugins` (discovered plugin names + descriptions).
-  Declarative plugin bundles are always on: the Settings dialog lists them as
-  read-only "Always on" entries, and the enabled-plugin multiselect covers code
-  plugins only.
+- **UI.** Settings → Plugins shows the plugin directory, a **Reload plugins**
+  action with a status line, and discovery cards for every code plugin.
+  Each code-plugin card has an enable checkbox (staged until **Save**),
+  description, per-scope tool lines, hooks/MCP lines, version, and a
+  per-plugin options editor whose **Apply options** changes take effect
+  immediately and are validated against `configSchema`. The panel also
+  shows missing-selection warnings, always-on bundle cards with version and
+  surfaces, plugin notes (diagnostics), and load-error details.
 - **Env aliases (deprecated).** `TWO_BROTHERS_PLUGINS_SENIOR` /
   `TWO_BROTHERS_PLUGINS_JUNIOR` (comma-separated) are still accepted as
   additive aliases merged into the shared set; like the other
@@ -376,23 +438,31 @@ Settings entries may carry per-plugin settings:
   `TWO_BROTHERS_PLUGINS_DIR`, else `<cwd>/plugins` for the CLI; the server
   keeps its module-relative default unless one of those is set.
 - **API.**
-  - `GET /api/plugins` → `{plugins: [{name, description, roles, kind,
-    configSchema, options, toolsByScope}], errors: [{plugin, error}]}`.
-    `roles` stays `["shared"]` for any tool-carrying code plugin (`[]` when it
-    registered none, and for bundles) — the byte-compatible historical view.
-    The additive per-plugin options surface: code plugins report their
-    declared `configSchema` (serialized JSON; `null` when the module exports
-    none or one that cannot serialize) and the current effective `options`
-    (the validated object of the last load; `{}` when none/rejected), plus
-    `toolsByScope` — the per-tool scope assignment straight from
-    `effectiveToolScope` (`{shared, senior, junior}` tool-name lists).
-    Bundles report `configSchema: null`, `options: {}` and empty buckets.
-    The additive `kind` is `"code"` or `"bundle"`; bundle entries also carry
-    their manifest `version`. When there are notes, an additive `diagnostics:
-    string[]` field carries load-time notes plus the last run's binding notes
-    (`plugin: message`) — bundle load notes (runtime-field info, missing path
-    targets, code-plugin collisions) ride the same list; it is omitted when
-    empty so the shipped fields stay byte-compatible.
+  - `GET /api/plugins` → `{directory, plugins: [...], errors: [{plugin, error}]}`.
+    `directory` is the scanned plugin directory. Each plugin entry carries
+    `name`, `description`, `roles`, `kind` (`"code"` or `"bundle"`),
+    `configSchema`, `options`, `toolsByScope`, `file`, `hooks`, and
+    `mcpServers`. `file` is the absolute module path for a code plugin or the
+    bundle directory for a declarative bundle. Code plugins report `version`
+    when the exported manifest `version` is a non-empty string; bundles carry
+    their manifest `version` and `surfaces: {commands, skills}`. `hooks`
+    lists distinct hook names; `mcpServers` lists contributed MCP server
+    names. `roles` stays `["shared"]` for any tool-carrying code plugin
+    (`[]` when it registered none, and for bundles) — the byte-compatible
+    historical view. `configSchema` is the serialized JSON schema (`null`
+    when absent or not serializable) and `options` is the current effective
+    validated object (`{}` when none/rejected). `toolsByScope` is the
+    per-tool scope assignment from `effectiveToolScope`
+    (`{shared, senior, junior}` tool-name lists); bundles report
+    `configSchema: null`, `options: {}`, empty scope buckets, `hooks: []`,
+    and `mcpServers: []`. When there are notes, an additive top-level
+    `diagnostics: string[]` carries load-time notes plus the last run's
+    binding notes (`plugin: message`); it is omitted when empty so the
+    shipped fields stay byte-compatible.
+  - `POST /api/plugins/reload` re-imports plugin modules and bundles,
+    clears the previous run's binding notes, and returns the same payload as
+    `GET /api/plugins`. It does not write settings or change the enabled
+    selection.
   - `GET /api/mcp` → `{configured, lastRun}` (the opencode MCP visibility
     model). `configured` lists every merged server — config file plus plugin
     contributions, config winning name collisions — as
@@ -432,13 +502,17 @@ Settings entries may carry per-plugin settings:
   `TWO_BROTHERS_PLUGINS_SENIOR`/`_JUNIOR` env overlay. There are no
   `--plugin` flags. `--sessions-dir` on `run`/`chat` (default
   `<cwd>/sessions`) picks the settings store to read; it does not redirect
-  `--session-file`. The server keeps importing every discovered plugin so
-  `GET /api/plugins` can list them all; its per-run binding is opt-in
-  through `bindingsFor`. Hooks apply to every run; plugin **tools** are only
-  offered to workspace-bound runs, so `serve` runs over a workspace and a
-  `tui --workspace <dir>` run get them, while a plain CLI run (no workspace
-  concept) gets hooks/skills only. Declarative bundles flow through the same
-  manager on every surface and never execute code.
+  `--session-file`. The read-only `plugins list|check` commands provide the
+  same discovery/diagnostics view from the CLI (see
+  [Managing plugins](#managing-plugins)); strict opt-in is unchanged, and
+  `plugins check --all` is an explicit code-execution diagnostic, not a
+  change to default loading. The server keeps importing every discovered
+  plugin so `GET /api/plugins` can list them all; its per-run binding is
+  opt-in through `bindingsFor`. Hooks apply to every run; plugin **tools**
+  are only offered to workspace-bound runs, so `serve` runs over a
+  workspace and a `tui --workspace <dir>` run get them, while a plain CLI
+  run (no workspace concept) gets hooks/skills only. Declarative bundles
+  flow through the same manager on every surface and never execute code.
 
 ## Confinement and permissions
 
