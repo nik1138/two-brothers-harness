@@ -2311,3 +2311,44 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 - **Browser coverage is 48 registry labels / 49 hermetic result names.** The
   new `session-pin` and `settings-telemetry` scenarios are hermetic and
   offline; the full matrix remains 49 PASS / 0 FAIL / 1 opt-in `real` skip.
+
+## Decisions recorded 2026-12-02 (program 9)
+
+- **Program 9 (2026-12-02, night shift) вЂ” deletion safety, retention and
+  terminal history.** Shipped and reviewed: restorable session trash
+  (move-on-delete for flat/dirs stores with a v1 manifest, `/api/sessions/trash`
+  list/restore/purge routes, `sessions trash` CLI, web Undo + Recently deleted
+  dialog), `sessions gc` for derived artifacts only, a chordless read-only TUI
+  `/runs` overlay, and three hermetic browser scenarios (archive, run-history,
+  trash). Reviews closed two trash P1s before merge (manifest ownership and a
+  dirs project redirect), a TUI P1 (approval/stale-async races) and web P2s
+  (404 context, dead imports); the first full browser matrix exposed a footer
+  selector collision that `158d82d` fixed. Gates: package
+  **3 368 / 3 354 / 0 / 14**, web **904/904**, browser **52 / 0 / 1** in
+  **385.8 s**, WSL Linux **3 368 / 3 364 / 0 / 4 Windows-only skips**, CLI E2E
+  **20/20**, reference **35/35**, faults **7/7**. No tag, publish or version
+  bump; D1 cleanup remains open (142 worktrees, nothing removed).
+- **Delete is restorable by default.** `DELETE /api/sessions/{name}` moves the
+  session (flat or dirs layout, including metadata and the runtime sidecar)
+  into `<sessions-dir>/trash/<id>/` with a manifest; the server exposes
+  list/restore/purge and the web offers Undo/Recently deleted. Restore is
+  byte-identical, never overwrites, validates the manifest's canonical
+  owned-file set, layout/name/project-stem consistency, and restores dirs
+  entries only into `_global` or an existing non-symlink project directory
+  (missing project is refused with the entry kept). Permanent deletion is an
+  explicit purge/confirmation.
+- **GC is derived-artifact-only.** `sessions gc --older-than-days N` prunes
+  `undo/`, `spill/`, `runtime/` and `subagents/` only, requires a positive
+  integer age, takes the writer lock and refuses a live writer, never follows
+  symlinks/reparse points, and reports per-category counts/bytes honestly.
+  Session files, metadata, settings, workspaces, layout/lock markers and trash
+  are never touched.
+- **Run history has a terminal surface.** TUI `/runs` is a chordless built-in
+  opening a read-only overlay over the bounded sidecar projection for the
+  current session, with a detail timeline, refresh and honest
+  no-session/no-store/no-runs states. Approval arrival closes it; async
+  open/detail/refresh responses are identity-guarded.
+- **Browser coverage is 51 registry labels / 52 hermetic result names.** The
+  new `session-archive`, `run-history` and `session-trash` scenarios are
+  hermetic and offline; the suite remains 52 PASS / 0 FAIL / 1 opt-in `real`
+  skip.

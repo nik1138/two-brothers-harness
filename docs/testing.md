@@ -1222,7 +1222,7 @@ and complete a run). The
 hermetic scenario list is owned by `e2e/scenario-registry.mjs`
 (`HERMETIC_LABELS`) — the single source of truth for `e2e/run.mjs` and its
 missing-backend SKIP report, guarded by `e2e/skip-registry.test.mjs`; it
-currently holds **48 labels**. The prose above narrates the recent waves, not
+currently holds **51 labels**. The prose above narrates the recent waves, not
 every scenario, so it is neither the count nor the enumeration. The last
 **full-matrix** validated run is the web-controls integration merge `f05a719` —
 **46 PASS, 0 FAIL, 1 expected real-model SKIP** over those 45 blocks (the
@@ -1244,7 +1244,17 @@ merged tree at `2f81c0a`: **47 PASS, 0 FAIL, 1 opt-in `real` skip** in
 **20/20**, faults **7/7**, reference selftest PASS, and the new suites
 `serverlog`, `runhistory`, `runsreport`, `metrics`, `metricsapi`,
 `sessionpin`, `supportbundle`, `sessionFilter`, `sessionPin` and
-`metricsView`. Program 8 added two more hermetic scenarios (`session-pin` and
+`metricsView`. Program 9 added three more hermetic scenarios (`session-archive`,
+`run-history`, `session-trash`; 51 labels, 52 hermetic result names) and
+re-validated the full matrix on the merged tree at `158d82d`: **52 PASS,
+0 FAIL, 1 opt-in `real` skip** in **385.8 s**, with web suite **904/904**,
+the merged-tree package suite **3 368 tests / 3 354 pass / 0 fail / 13
+skipped**, CLI E2E **20/20**, faults **7/7**, reference **35/35**, and
+`npm run build` green. An independent WSL Ubuntu-24.04 pass on the clean tree
+ran the full package suite (**3 368 / 3 364 pass / 0 fail / 4 Windows-only
+skips**), CLI E2E **20/20**, reference **35/35**, and faults **7/7**; the new
+suites `sessionstrash`, `sessionsgc`, `tuiruns`, `trashView`, `archiveView`
+and `runHistoryView` are registered. Program 8 added two more hermetic scenarios (`session-pin` and
 `settings-telemetry`; 48 labels, 49 hermetic result names) and re-validated
 the full matrix on the merged tree at `0e9bc3b`: **49 PASS, 0 FAIL, 1 opt-in
 `real` skip** in **354.2 s** (and **49 PASS / 0 FAIL / 1 skip** in **379.3 s**
