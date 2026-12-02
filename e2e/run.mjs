@@ -2764,6 +2764,101 @@ async function scenarioStop(runner) {
   }
 }
 
+// -- scenario: queue-force ---------------------------------------------------------------
+// A queued task can be forced into the current approval-parked run via the
+// queue dock. The forced text lands in the transcript as an operator steer,
+// the queued run is cancelled only after the steer is applied, and the run
+// still completes normally.
+
+async function scenarioQueueForce(runner) {
+  const wsDir = tmpDir('tb-e2e-ws-queue-force')
+  const wsName = path.basename(wsDir)
+  const be = await startBackend({ kind: 'fixture', scenario: 'approval' })
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  const consoleGuard = attachConsoleGuard(page)
+  try {
+    await page.goto(be.base)
+    await page.locator('nav[aria-label="Sessions"]').waitFor()
+
+    await ensureWorkspace(page, wsDir, wsName)
+    await selectWorkspaceFilter(page, wsName)
+    await createSession(page, 'E2E queue force')
+
+    await sendTask(page, 'Write the hello file in the workspace', { mode: 'work' })
+
+    // Queue the next task while the first run is still running. Sending is
+    // locked once the run parks on an approval (draft/steer only), so queue
+    // before the approval card appears, then wait for the approval park.
+    const FORCED_TASK = 'Forced queue task check'
+    await sendTask(page, FORCED_TASK, { mode: 'work' })
+
+    const queueRow = page.locator('.queue-row', { hasText: FORCED_TASK })
+    await queueRow.first().waitFor({ timeout: 15000 })
+
+    const approvalCard = page.locator('.approval-dock article.approval')
+    await approvalCard.first().waitFor({ timeout: 30000 })
+    const forcedRunId = await queueRow.locator('[data-force-run]').first().getAttribute('data-force-run')
+    assert.ok(forcedRunId, 'queue row missing data-force-run for the forced task')
+
+    const forceButton = queueRow.locator('.queue-force').first()
+    await waitFor(
+      async () => (await forceButton.isEnabled()) && (await forceButton.innerText()).trim() === 'Send now',
+      { timeout: 15000, desc: 'queue-force button enabled with Send now label' },
+    )
+
+    await forceButton.click()
+    await waitFor(
+      async () => {
+        const notice = page.locator('.command-notice-text', { hasText: 'Send requested' })
+        if ((await notice.count()) > 0) return true
+        const toast = page.locator('.toast', { hasText: 'Send requested' })
+        return (await toast.count()) > 0
+      },
+      { timeout: 15000, desc: 'Send requested notice after forcing queued task' },
+    )
+
+    const beforeAllow = await apiCall(be.base, 'GET', `/api/runs/${encodeURIComponent(forcedRunId)}`)
+    assert.equal(beforeAllow.status, 200, `GET /api/runs/${forcedRunId} before approval: HTTP ${beforeAllow.status}`)
+    assert.equal(
+      beforeAllow.json?.status,
+      'queued',
+      `forced run should remain queued before approval resolves, got ${JSON.stringify(beforeAllow.json?.status)}`,
+    )
+
+    await page.locator('.approval-dock button.approval-btn', { hasText: 'Allow' }).click()
+
+    await page
+      .locator('.chat-group.side-operator')
+      .filter({ hasText: FORCED_TASK })
+      .first()
+      .waitFor({ timeout: 30000 })
+
+    await queueRow.first().waitFor({ state: 'detached', timeout: 30000 })
+
+    await waitFor(
+      async () => {
+        const after = await apiCall(be.base, 'GET', `/api/runs/${encodeURIComponent(forcedRunId)}`)
+        return after.status === 200 && after.json?.status === 'cancelled'
+      },
+      { timeout: 30000, desc: 'forced queued run cancelled after steer is applied' },
+    )
+
+    await page
+      .locator('.chat-group.side-senior .bubble.bubble-highlight')
+      .first()
+      .waitFor({ timeout: 90000 })
+
+    consoleGuard.assertClean()
+    runner.pass('queue-force')
+  } finally {
+    await context.close().catch(() => {})
+    await killBackend(be)
+    rmTree(wsDir)
+    rmTree(be.dir)
+  }
+}
+
 // -- scenario: mobile drawer (390px) -----------------------------------------------------
 // Below 768px the sidebar starts closed, opens as an accessible drawer
 // (Escape / backdrop / inert chat / focus), and closes on session select.
@@ -10947,6 +11042,13 @@ async function main() {
         run: () => (
           (currentRunner = makeRunner('stop')),
           scenarioStop(currentRunner)
+        ),
+      },
+      {
+        label: 'queue-force',
+        run: () => (
+          (currentRunner = makeRunner('queue-force')),
+          scenarioQueueForce(currentRunner)
         ),
       },
       {
