@@ -333,7 +333,7 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 |---|---|---|
 | **Choose folder…** reports that the system dialog is not available (501) | The local server host cannot open a native folder dialog (unsupported platform/helper, or a headless host with no desktop session). On Linux the picker needs `zenity` or `kdialog`. | Use the in-app folder browser below the button; it remains the fallback everywhere **Choose folder…** is shown. |
 | **Choose folder…** reports that another system folder dialog is already open (409) | The server allows only one native folder dialog at a time. | Finish or cancel the dialog that is already open, then try again. |
-| **Choose folder…** reports that the system folder dialog timed out (408) | The dialog stayed open until the server's 5-minute bound elapsed, or the desktop session could not show it. | Close any stale dialog, confirm the server is running in an interactive desktop session, and retry; use the in-app browser as a fallback. |
+| **Choose folder…** reports that the system folder dialog timed out (408) | The dialog stayed open until the server's 4-minute bound elapsed, or the desktop session could not show it. | Close any stale dialog, confirm the server is running in an interactive desktop session, and retry; use the in-app browser as a fallback. |
 | **Choose folder…** reports that the picked folder does not exist | The selected path was removed or is no longer a directory by the time the server validates it. | Re-select an existing folder with **Choose folder…** or the in-app browser. |
 
 ## Web approval card (reasons and preview)

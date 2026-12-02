@@ -2411,7 +2411,7 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 
 - **Local server, loopback-only.** The native folder picker runs on the local server host and `POST /api/fs/pick-directory` is served only to loopback requests; non-local requests receive `403`.
 - **One dialog at a time.** The server keeps a single in-flight picker; a second request while one is open returns `409` so the operator finishes or cancels the existing dialog.
-- **Bounded wait.** The picker waits at most 5 minutes for the OS dialog; an expired wait returns `408` with guidance to use the in-app browser.
+- **Bounded wait.** The picker waits at most 4 minutes for the OS dialog; an expired wait returns `408` with guidance to use the in-app browser.
 - **Platform helpers, honest fallback.** Windows uses `System.Windows.Forms.FolderBrowserDialog` with `ShowNewFolderButton`; macOS uses `osascript choose folder`; Linux tries `zenity` then `kdialog`. When no helper is available the route returns `501` and the web UI keeps the in-app browser as the fallback.
 - **System dialog primary, browser fallback.** **Choose folder…** is the primary action in the workspace finder; the in-app folder browser remains available everywhere and is the fallback on platforms or hosts where the system dialog is unavailable.
 - **Picked path selected for confirmation.** A successful pick becomes the current and selected folder so the operator can add it immediately; cancel leaves the current folder unchanged.
