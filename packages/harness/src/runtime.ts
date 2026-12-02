@@ -1430,7 +1430,43 @@ export class RunManager {
   /** Newest first, like Python's `reversed(self._order)`. */
   list(): Array<Record<string, unknown>> {
     const ordered = [...this._order].reverse();
-    return ordered.map((runId) => this._records.get(runId) as RunRecord).map((r) => r.public());
+    return ordered.map((runId) => {
+      const record = this._records.get(runId) as RunRecord;
+      const view = record.public();
+      // Additive queue position for ACTIVE records only: terminal/unknown runs
+      // keep their historical public shape byte-for-byte (a client can tell
+      // "not live" by the field's absence, not by a made-up number).
+      if (ACTIVE_STATES.has(record.status)) {
+        const position = this.queuePosition(runId);
+        if (position !== null) view.queue_position = position;
+      }
+      return view;
+    });
+  }
+
+  /**
+   * 1-based FIFO position of one run among ALL active runs of its session:
+   * a `running`/`waiting` run is the session's current run (1), and a `queued`
+   * run is 1 + its index among that session's records in `_pending`, so the
+   * first waiter is 2. Null for an unknown/terminal run, and for a `queued`
+   * record that already left `_pending` (a worker owns it: it is starting and
+   * can no longer be positioned honestly). Read-only — this never reorders or
+   * mutates anything. `list()` adds it as the additive `queue_position` field
+   * (and `GET /api/runs/{id}` mirrors it), so a UI can show the promoted order
+   * that `promoteQueued` established instead of the submission order.
+   */
+  queuePosition(runId: string): number | null {
+    const record = this._records.get(runId);
+    if (record === undefined) return null;
+    if (record.status === "running" || record.status === "waiting") return 1;
+    if (record.status !== "queued") return null;
+    let position = 2;
+    for (const entry of this._pending) {
+      if (entry.session !== record.session) continue;
+      if (entry === record) return position;
+      position += 1;
+    }
+    return null;
   }
 
   /**

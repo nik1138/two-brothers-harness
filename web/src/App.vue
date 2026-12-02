@@ -2917,18 +2917,16 @@ async function forceQueuedTask(runId: string) {
  * Move one queued run to the front of its own session's waiting queue
  * ("Run next", `POST /api/runs/{run_id}/run-next`). This is a reorder, never a
  * cancellation: the current run keeps going and the promoted task starts next
- * for that session. Rows are NOT reordered optimistically (the record list
- * keeps submission order), so a successful promote simply refreshes the live
- * pool and the dock reconciles statuses/terminal rows from that snapshot.
+ * for that session. Rows are NOT reordered optimistically: the backend's
+ * additive live `queue_position` is authoritative, so the refresh after a
+ * successful promote is what reorders the dock.
  */
 async function promoteQueuedTask(runId: string) {
   if (!runId || queueNexting.value[runId]) return
-  const row = queueView.value.rows.find((r) => r.run_id === runId)
-  const position = row?.position ?? 1
   queueNexting.value = { ...queueNexting.value, [runId]: true }
   try {
     await apiPromoteQueuedRun(runId)
-    showNotice(queueNextNotice(position))
+    showNotice(queueNextNotice())
     // Authoritative order: replace the local projection with the pool snapshot.
     await refreshLiveRuns()
   } catch (e) {

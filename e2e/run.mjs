@@ -2893,9 +2893,9 @@ async function scenarioQueueForce(runner) {
 // run: the promoted task becomes the first waiter and starts next once the
 // current run finishes. The action is NOT a cancel/force — no row disappears —
 // the running run keeps going, and the promoted run really is the next one to
-// start. `GET /api/runs` keeps the submission order (records carry no queue
-// position), so the dock is explicitly NOT reordered optimistically; the
-// refreshed snapshot is the reconciliation, and the notice carries the promise.
+// start. The backend's additive `queue_position` on active records drives the
+// dock order, so the refresh after the POST re-renders the promoted task as the
+// first waiter; the client never reorders rows optimistically.
 
 const QUEUE_NEXT_TITLE = 'E2E queue run-next'
 const QUEUE_NEXT_ACTIVE = 'Queue next active run'
@@ -3011,16 +3011,32 @@ async function scenarioQueueRunNext(runner) {
     await notice.waitFor({ timeout: 15000 })
     assert.doesNotMatch((await notice.innerText()).toLowerCase(), /delivered|cancelled/)
 
-    // No row is removed and none is reordered optimistically: the dock keeps
-    // both waiting tasks exactly where the submission order puts them, and the
-    // running run is untouched (the supervisor decides the start order).
+    // No row is removed by the reorder: both waiting tasks are still listed.
     await waitFor(async () => (await queueRows.count()) === 2, {
       timeout: 15000,
       desc: 'both queued rows still present after the reorder',
     })
+
+    // The dock re-renders from the backend's additive `queue_position` after the
+    // refresh (never optimistically from the click): the promoted task becomes
+    // the first waiter (#2; #1 is the running run) and the other follows.
+    await waitFor(
+      async () => (await queueRows.first().innerText()).includes(QUEUE_NEXT_PROMOTED),
+      { timeout: 15000, desc: 'the promoted row to become the first waiting row' },
+    )
+    assert.equal(
+      (await queueRows.first().locator('.queue-position').innerText()).trim(),
+      '#2',
+      'the promoted row is the first waiter (the current run stays #1)',
+    )
     assert.ok(
-      (await queueRows.first().innerText()).includes(QUEUE_NEXT_SECOND),
-      'the dock is not reordered optimistically (submission order stays on screen)',
+      (await queueRows.last().innerText()).includes(QUEUE_NEXT_SECOND),
+      'the other waiter follows the promoted one',
+    )
+    assert.equal(
+      (await apiCall(be.base, 'GET', `/api/runs/${promotedId}`)).json?.queue_position,
+      2,
+      'the promoted run reports the first waiting position',
     )
     assert.equal(
       (await apiCall(be.base, 'GET', `/api/runs/${activeId}`)).json?.status,

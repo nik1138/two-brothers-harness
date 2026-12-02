@@ -28,6 +28,7 @@ interface RecordOverrides {
   task?: string
   status?: string
   created?: number
+  queue_position?: unknown
 }
 
 /** One backend run record; GET /api/runs order is newest first. */
@@ -38,6 +39,9 @@ function record(overrides: RecordOverrides): Record<string, unknown> {
     task: overrides.task ?? `task ${overrides.run_id}`,
     status: overrides.status ?? 'queued',
     created: overrides.created ?? 100,
+    ...(overrides.queue_position !== undefined
+      ? { queue_position: overrides.queue_position }
+      : {}),
   }
 }
 
@@ -199,6 +203,97 @@ test('a pathological session name cannot pollute the projection prototype', () =
   assert.deepEqual(views['__proto__'].rows.map((item) => item.run_id), ['x'])
 })
 
+// -- additive backend queue_position -----------------------------------------
+
+test('queue_position orders a promoted run first among the waiters', () => {
+  // Newest first from the API, but the live queue order is active(1),
+  // promoted(2), second(3): the promoted run was submitted LAST yet waits first.
+  const runs = [
+    record({ run_id: 'promoted', status: 'queued', queue_position: 2 }),
+    record({ run_id: 'second', status: 'queued', queue_position: 3 }),
+    record({ run_id: 'active', status: 'running', queue_position: 1 }),
+  ]
+  assert.deepEqual(
+    activeQueueRows(runs).map((item) => [item.run_id, item.position]),
+    [
+      ['active', 1],
+      ['promoted', 2],
+      ['second', 3],
+    ],
+  )
+  const view = sessionQueueViews(runs).s1
+  assert.equal(view.current?.run_id, 'active')
+  assert.deepEqual(
+    view.waiting.map((item) => [item.run_id, item.position]),
+    [
+      ['promoted', 2],
+      ['second', 3],
+    ],
+  )
+  assert.equal(view.queuedCount, 2)
+})
+
+test('missing or invalid queue_position keeps the submission-order fallback', () => {
+  // One row of the session has no position -> the whole session keeps the
+  // historical submission order (active, then second, then promoted).
+  const missing = [
+    record({ run_id: 'promoted', status: 'queued' }),
+    record({ run_id: 'second', status: 'queued', queue_position: 3 }),
+    record({ run_id: 'active', status: 'running', queue_position: 1 }),
+  ]
+  assert.deepEqual(
+    activeQueueRows(missing).map((item) => item.run_id),
+    ['active', 'second', 'promoted'],
+  )
+
+  // Every non-positive / non-integer / non-number shape is treated as absent.
+  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '2', null]) {
+    const rows = activeQueueRows([
+      record({ run_id: 'b', status: 'queued', queue_position: invalid }),
+      record({ run_id: 'a', status: 'running', queue_position: 1 }),
+    ])
+    assert.deepEqual(
+      rows.map((item) => item.run_id),
+      ['a', 'b'],
+      `invalid queue_position ${String(invalid)} must fall back to submission order`,
+    )
+  }
+})
+
+test('queue_position sorting never moves another session\'s rows', () => {
+  // Alpha's submission order is a1, a3, a2 but its live positions say a1, a2,
+  // a3. Beta has no positions at all and keeps the submission-order fallback;
+  // alpha's reorder must not leak into beta (or move beta's rows).
+  const runs = [
+    record({ run_id: 'a2', session: 'alpha', status: 'queued', queue_position: 2 }),
+    record({ run_id: 'a3', session: 'alpha', status: 'queued', queue_position: 3 }),
+    record({ run_id: 'b2', session: 'beta', status: 'queued' }),
+    record({ run_id: 'a1', session: 'alpha', status: 'running', queue_position: 1 }),
+    record({ run_id: 'b1', session: 'beta', status: 'running' }),
+  ]
+  assert.deepEqual(
+    activeQueueRows(runs, 'alpha').map((item) => item.run_id),
+    ['a1', 'a2', 'a3'],
+  )
+  const views = sessionQueueViews(runs)
+  assert.deepEqual(
+    views.alpha.rows.map((item) => [item.run_id, item.position]),
+    [
+      ['a1', 1],
+      ['a2', 2],
+      ['a3', 3],
+    ],
+  )
+  // beta keeps the submission-order fallback and its own session-local positions
+  assert.deepEqual(
+    views.beta.rows.map((item) => [item.run_id, item.position]),
+    [
+      ['b1', 1],
+      ['b2', 2],
+    ],
+  )
+})
+
 // -- bounded dock view --------------------------------------------------------
 
 test('queueViewForRows marks the head current and bounds the waiting rows', () => {
@@ -327,20 +422,14 @@ test('activeQueueRows tolerates a non-array list', () => {
 
 // -- "Run next" notices -------------------------------------------------------
 
-test('queueNextNotice names the promoted position and never claims delivery', () => {
+test('queueNextNotice is a stable reorder notice with no stale row number', () => {
   assert.equal(
-    queueNextNotice(3),
-    "Queued task #3 moved to the front of this session's queue — it starts next.",
+    queueNextNotice(),
+    "Queued task moved to the front of this session's queue — it starts next.",
   )
-  // Malformed/absent backend positions clamp to the documented 1.
-  for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
-    assert.equal(
-      queueNextNotice(bad),
-      "Queued task #1 moved to the front of this session's queue — it starts next.",
-    )
-  }
-  // It is a reorder, not a delivery: the current run is untouched.
-  assert.doesNotMatch(queueNextNotice(2), /delivered|started|cancelled/i)
+  // The dock re-renders from the backend's live order, so the notice must not
+  // print a position (it would be stale the moment the refresh lands).
+  assert.doesNotMatch(queueNextNotice(), /#\d|delivered|cancelled|started/i)
 })
 
 test('queueNextFailureNotice maps status codes and trims the backend detail', () => {

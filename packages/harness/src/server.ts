@@ -56,6 +56,11 @@
  *   emits no event: 200 `{run_id, session, position}` (`position` is 1);
  *   unknown run is 404; a non-queued run is a 409 naming its real status; a
  *   queued run already handed to a worker (starting) is a 409.
+ * - Active run records carry the additive `queue_position` — the 1-based FIFO
+ *   position among the session's live runs (current run 1, first waiter 2) — in
+ *   both `GET /api/runs` and `GET /api/runs/{run_id}`. It reflects the order
+ *   `run-next` establishes. Terminal records omit the field, so their historical
+ *   shape is unchanged.
  * - `POST /api/runs` and the legacy `POST /api/run` require a resolved
  *   workspace: an omitted `workspace_id` inherits the session's linked
  *   workspace, while no resolved workspace is refused with 400
@@ -5139,7 +5144,16 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   routes.push(
     compileRoute("GET", "/api/runs/{run_id}", (ctx) => {
       const record = state.runs.get(ctx.params.run_id);
-      if (record !== null) return record.public();
+      if (record !== null) {
+        const view = record.public();
+        // Additive live queue position (same field `GET /api/runs` adds): only
+        // active records carry it; a terminal record keeps its historical shape.
+        if (ACTIVE_STATES.has(record.status)) {
+          const position = state.runs.queuePosition(record.runId);
+          if (position !== null) view.queue_position = position;
+        }
+        return view;
+      }
       // unknown to the in-memory pool: a backend restart may have dropped the
       // record, so fall back to the durable runtime sidecar
       const recovered = recoverRun(ctx.params.run_id);

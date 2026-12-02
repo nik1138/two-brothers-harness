@@ -326,6 +326,15 @@ export interface RunRecord {
   task: string
   status: RunStatus
   /**
+   * Additive backend live-queue position for an ACTIVE record (newer backends
+   * only; omitted for terminal/unknown runs): 1-based among the session's
+   * running/waiting/queued runs — the current run is 1 and the first waiter is
+   * 2. It reflects a "Run next" promotion, so the queue projection orders by it
+   * when every active row of a session carries one. Absent = fall back to
+   * submission order (older backend).
+   */
+  queue_position?: number
+  /**
    * Effective mode the run was started with, so a reloaded failure can be
    * retried as submitted. Empty when the backend rebuilt the record from the
    * runtime sidecar (`mode` is not an event field).
