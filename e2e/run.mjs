@@ -2919,7 +2919,7 @@ async function scenarioMobile(runner) {
 
 /** Open Settings -> Appearance and return the dialog + visible section pane. */
 async function openAppearanceSettings(page) {
-  await page.locator('.sidebar-footer .footer-action').click()
+  await page.locator('button.footer-action[title="Settings"]').click()
   const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
   await dialog.waitFor({ state: 'visible' })
   await dialog.getByRole('button', { name: 'Appearance' }).click()
@@ -3518,7 +3518,7 @@ async function scenarioKeybindings(runner) {
     waitFor(async () => (await paletteShown()) === shown, { desc, timeout: 8000 })
   /** Open Settings → Keyboard and return the dialog + its visible pane. */
   const openKeyboardSettings = async () => {
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     await dialog.getByRole('button', { name: 'Keyboard', exact: true }).click()
@@ -3798,7 +3798,7 @@ async function scenarioProviderReset(runner) {
     await page.goto(be.base)
     await page.locator('nav[aria-label="Sessions"]').waitFor()
 
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const settings = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await settings.waitFor({ state: 'visible' })
     await settings.getByRole('button', { name: 'Providers', exact: true }).click()
@@ -4139,7 +4139,7 @@ async function scenarioSettingsQuality(runner) {
 
     // -- fix 6 (preserved): opening Settings on Models & roles focuses the
     //    first role-card field after the load.
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     await waitFor(
@@ -8755,7 +8755,7 @@ async function scenarioSettingsAdvanced(runner) {
     return res.json()
   }
   const openAdvanced = async () => {
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     await dialog.getByRole('button', { name: 'Advanced', exact: true }).click()
@@ -8946,7 +8946,7 @@ async function scenarioSettingsTelemetry(runner) {
     await page.goto(be.base)
     await page.locator('nav[aria-label="Sessions"]').waitFor()
 
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     await dialog.getByRole('button', { name: 'Advanced', exact: true }).click()
@@ -9049,7 +9049,7 @@ async function scenarioSettingsSubagent(runner) {
   try {
     await page.goto(be.base)
     await page.locator('nav[aria-label="Sessions"]').waitFor()
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     // Settings opens on Models & roles by default; the helper route is the
@@ -9085,7 +9085,7 @@ async function scenarioSettingsSubagent(runner) {
     // Reload: the persisted route seeds the card, and the key stays masked.
     await page.reload()
     await page.locator('nav[aria-label="Sessions"]').waitFor()
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     await dialog.waitFor({ state: 'visible' })
     const reopened = dialog.locator('.role-card--subagent')
     await reopened.waitFor({ state: 'visible' })
@@ -9127,7 +9127,7 @@ async function scenarioSettingsPresetSync(runner) {
   try {
     await page.goto(be.base)
     await page.locator('nav[aria-label="Sessions"]').waitFor()
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     const card = dialog.locator('.role-card--senior')
@@ -9174,7 +9174,7 @@ async function scenarioSettingsPresetSync(runner) {
     // Reload: the persisted route seeds the card with the preset + its URL.
     await page.reload()
     await page.locator('nav[aria-label="Sessions"]').waitFor()
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     await dialog.waitFor({ state: 'visible' })
     const reopened = dialog.locator('.role-card--senior')
     await reopened.waitFor({ state: 'visible' })
@@ -9204,7 +9204,7 @@ async function scenarioSettingsMcp(runner) {
   try {
     await page.goto(be.base)
     await page.locator('nav[aria-label="Sessions"]').waitFor()
-    await page.locator('.sidebar-footer .footer-action').click()
+    await page.locator('button.footer-action[title="Settings"]').click()
     const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     await dialog.locator('.settings-nav-item', { hasText: 'MCP' }).click()
@@ -9247,7 +9247,7 @@ async function scenarioSettingsMcp(runner) {
   try {
     await page2.goto(be2.base)
     await page2.locator('nav[aria-label="Sessions"]').waitFor()
-    await page2.locator('.sidebar-footer .footer-action').click()
+    await page2.locator('button.footer-action[title="Settings"]').click()
     const dialog = page2.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
     await dialog.waitFor({ state: 'visible' })
     await dialog.locator('.settings-nav-item', { hasText: 'MCP' }).click()
@@ -9756,7 +9756,7 @@ async function scenarioStopSwitchLeak(runner) {
 
 /** Open the Settings dialog (sidebar footer) and wait for it. */
 async function openSettingsDialog(page) {
-  await page.locator('.sidebar-footer .footer-action').click()
+  await page.locator('button.footer-action[title="Settings"]').click()
   const dialog = page.locator('[role="dialog"][aria-labelledby="settings-dialog-title"]')
   await dialog.waitFor({ state: 'visible' })
   return dialog
