@@ -296,6 +296,15 @@ export interface RunSteerResult {
   pending: number
 }
 
+/** `POST /api/runs/{run_id}/force` acceptance: queued task moved into active run steering. */
+export interface RunForceResult {
+  run_id: string
+  /** Target run/into identifier returned by backend (opaque string). */
+  into: string
+  /** Steering messages pending on the target run after the force. */
+  pending: number
+}
+
 export interface RunRecord {
   run_id: string
   session: string

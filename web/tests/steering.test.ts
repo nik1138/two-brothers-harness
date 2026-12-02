@@ -15,11 +15,14 @@ import { test } from 'node:test'
 import {
   STEER_MAX_CHARS,
   STEERABLE_RUN_STATUSES,
+  canForceQueued,
   canSteerText,
   clampSteerPending,
   droppedSteeringNotice,
+  forceQueueFailureNotice,
   isSteerableStatus,
   liveSteeringDropNotice,
+  queuedForceNotice,
   steerAvailability,
   steerFailureNotice,
   steerHelp,
@@ -247,4 +250,46 @@ test('shellSteeringDropNotice keeps the live "so far" notice and gates terminal 
     '2 steering messages were dropped and not applied to this run.',
   )
   assert.equal(shellSteeringDropNotice({ lastRun: { status: 'queued' } }), null)
+})
+
+test('canForceQueued is true only for running or waiting current runs', () => {
+  assert.equal(canForceQueued('running'), true)
+  assert.equal(canForceQueued('waiting'), true)
+  assert.equal(canForceQueued('queued'), false)
+  assert.equal(canForceQueued('completed'), false)
+  assert.equal(canForceQueued('failed'), false)
+  assert.equal(canForceQueued('cancelled'), false)
+  assert.equal(canForceQueued(null), false)
+  assert.equal(canForceQueued(undefined), false)
+})
+
+test('queuedForceNotice clamps position and never claims delivery', () => {
+  assert.equal(queuedForceNotice(1), "Send requested — task #1 is applied at the current run's next step.")
+  assert.equal(queuedForceNotice(2), "Send requested — task #2 is applied at the current run's next step.")
+  assert.equal(queuedForceNotice(0), "Send requested — task #1 is applied at the current run's next step.")
+  assert.equal(queuedForceNotice(-5), "Send requested — task #1 is applied at the current run's next step.")
+  assert.equal(queuedForceNotice(Number.NaN), "Send requested — task #1 is applied at the current run's next step.")
+  assert.doesNotMatch(queuedForceNotice(1), /delivered|sent now/i)
+})
+
+test('forceQueueFailureNotice maps status codes and trims detail', () => {
+  assert.match(forceQueueFailureNotice({ status: 0 }), /unreachable/)
+  assert.match(forceQueueFailureNotice(null), /unreachable/)
+  assert.equal(
+    forceQueueFailureNotice({ status: 404 }),
+    'That queued task is no longer known — it may have already run or been removed.',
+  )
+  assert.equal(
+    forceQueueFailureNotice({ status: 409, detail: '  no active run  ' }),
+    'no active run',
+  )
+  assert.equal(
+    forceQueueFailureNotice({ status: 409 }),
+    'That queued task cannot be sent now.',
+  )
+  assert.equal(
+    forceQueueFailureNotice({ status: 500, detail: 'boom' }),
+    'boom',
+  )
+  assert.match(forceQueueFailureNotice({ status: 500 }), /HTTP 500/)
 })

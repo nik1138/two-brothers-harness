@@ -4,8 +4,9 @@
  * session. Purely presentational — the FIFO projection, bounds and honest
  * counts come from `queueState.ts`, the state and stop calls from `App.vue`.
  *
- * Never called "steering": a queued run is a submission the backend will run
- * only after the one before it finishes. No mid-turn injection exists.
+ * Queued runs normally start after the one before them finishes. When the
+ * current run is active, **Send now** can move a queued task into that run's
+ * steering queue at its next step (backend applies it when ready).
  */
 import { computed } from 'vue'
 import type { QueuedRunRow } from '../queueState'
@@ -17,9 +18,13 @@ const props = defineProps<{
   hidden: number
   /** Run ids with a cancel request in flight (rows stay keyboard-reachable). */
   stopping?: Record<string, boolean>
+  /** True when the current run can accept forced queued tasks (running/waiting). */
+  forceable: boolean
+  /** Run ids with a force request in flight. */
+  forcing?: Record<string, boolean>
 }>()
 
-const emit = defineEmits<{ stop: [runId: string] }>()
+const emit = defineEmits<{ stop: [runId: string]; force: [runId: string] }>()
 
 /** Visible + hidden waiting runs; the summary states the true total. */
 const total = computed(() => props.rows.length + Math.max(0, props.hidden || 0))
@@ -31,6 +36,10 @@ const total = computed(() => props.rows.length + Math.max(0, props.hidden || 0))
 const summary = computed(() => {
   const count = total.value
   const noun = count === 1 ? 'task queued' : 'tasks queued'
+  if (props.forceable) {
+    const verb = count === 1 ? 'it runs' : 'they run'
+    return `${count} ${noun} — ${verb} automatically in order after the current run finishes, or use Send now to apply a queued task to the current run at its next step.`
+  }
   const verb = count === 1 ? 'it starts' : 'they start'
   return `${count} ${noun} — ${verb} automatically, in order, after the current run finishes.`
 })
@@ -54,9 +63,18 @@ function isStopping(row: QueuedRunRow): boolean {
   return props.stopping?.[row.run_id] === true
 }
 
+function isForcing(row: QueuedRunRow): boolean {
+  return props.forcing?.[row.run_id] === true
+}
+
 function onStop(row: QueuedRunRow): void {
   if (isStopping(row)) return
   emit('stop', row.run_id)
+}
+
+function onForce(row: QueuedRunRow): void {
+  if (!props.forceable || isForcing(row)) return
+  emit('force', row.run_id)
 }
 </script>
 
@@ -75,6 +93,16 @@ function onStop(row: QueuedRunRow): void {
         >
           <span class="visually-hidden">queued at </span>{{ queuedAt(row.created) }}
         </time>
+        <button
+          type="button"
+          class="queue-force"
+          :data-force-run="row.run_id"
+          :disabled="!forceable || isForcing(row)"
+          :aria-label="`Send queued task #${row.position} to the current run at its next step: ${row.task || 'untitled task'}`"
+          @click="onForce(row)"
+        >
+          {{ isForcing(row) ? 'Sending…' : 'Send now' }}
+        </button>
         <button
           type="button"
           class="queue-stop"
@@ -153,6 +181,35 @@ function onStop(row: QueuedRunRow): void {
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+
+.queue-force {
+  flex: none;
+  height: 22px;
+  padding: 0 0.5rem;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--surface-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.queue-force:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.queue-force:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.queue-force:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .queue-stop {

@@ -23,6 +23,7 @@ import type {
   RunRequest,
   RunStart,
   RunSteerResult,
+  RunForceResult,
   SearchResult,
   SessionCreateRequest,
   SessionCompactResult,
@@ -977,6 +978,19 @@ export async function steerRun(runId: string, text: string): Promise<RunSteerRes
   return request<RunSteerResult>(
     `/api/runs/${encodeURIComponent(runId)}/steer`,
     json('POST', { text }),
+  )
+}
+
+/**
+ * Force a queued run into the active run's steering queue
+ * (`POST /api/runs/{run_id}/force`). No body. On success the queued run is
+ * cancelled only once the harness applies the text; if the active run ends
+ * first, the queued run remains queued.
+ */
+export async function forceQueuedRun(runId: string): Promise<RunForceResult> {
+  return request<RunForceResult>(
+    `/api/runs/${encodeURIComponent(runId)}/force`,
+    { method: 'POST' },
   )
 }
 

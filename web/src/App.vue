@@ -41,6 +41,7 @@ import {
   setSessionWorkspace,
   startRun,
   steerRun,
+  forceQueuedRun as apiForceQueuedRun,
   stopRun,
 } from './api'
 import type { AppliedApprovalScope, ApprovalScope } from './api'
@@ -88,6 +89,9 @@ import {
   steerFailureNotice,
   steerTextError,
   shellSteeringDropNotice,
+  canForceQueued,
+  queuedForceNotice,
+  forceQueueFailureNotice,
 } from './steering'
 import { formatCompactionWarning } from './compactionNotice'
 import {
@@ -322,6 +326,9 @@ const liveRuns = ref<Record<string, LiveRun>>({})
 const queueBySession = ref<Record<string, SessionQueueView>>({})
 /** Queued-run cancel requests in flight, keyed by run id (rows stay focusable). */
 const queueStopping = ref<Record<string, boolean>>({})
+/** Queued-run force requests in flight, keyed by run id. */
+const queueForcing = ref<Record<string, boolean>>({})
+const queueForceable = computed(() => canForceQueued(queueView.value.current?.status))
 /** Live token draft of the followed run (ephemeral SSE `token` frames). */
 const streamingState = ref<StreamingState>(createStreamingState())
 /** Render-ready live draft; null sections are not shown by ChatView. */
@@ -2874,6 +2881,33 @@ async function stopQueuedRun(runId: string) {
   }
 }
 
+async function forceQueuedTask(runId: string) {
+  if (!runId || queueForcing.value[runId]) return
+  const row = queueView.value.rows.find((r) => r.run_id === runId)
+  const position = row?.position ?? 1
+  queueForcing.value = { ...queueForcing.value, [runId]: true }
+  try {
+    const result = await apiForceQueuedRun(runId)
+    steerPending.value = result.pending
+    showNotice(queuedForceNotice(position))
+    // Do NOT remove the row optimistically; backend cancels only when applied.
+    setTimeout(() => {
+      void refreshLiveRuns()
+    }, 600)
+  } catch (e) {
+    showNotice(
+      forceQueueFailureNotice({
+        status: e instanceof ApiError ? e.status : 0,
+        detail: e instanceof ApiError ? e.message : String(e),
+      }),
+    )
+  } finally {
+    const nextForcing = { ...queueForcing.value }
+    delete nextForcing[runId]
+    queueForcing.value = nextForcing
+  }
+}
+
 /** Workspace dialog closed (created or cancelled): re-list so the sidebar filter and
  * the New Session dialog see the latest workspaces without a page reload. */
 function onWorkspaceDialogClose() {
@@ -3799,7 +3833,10 @@ onUnmounted(() => {
         :rows="queueView.waiting"
         :hidden="queueView.hidden"
         :stopping="queueStopping"
+        :forceable="queueForceable"
+        :forcing="queueForcing"
         @stop="stopQueuedRun"
+        @force="forceQueuedTask"
       />
 
       <UsageFooter
