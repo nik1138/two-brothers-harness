@@ -17,6 +17,7 @@ export const HERMETIC_LABELS = Object.freeze([
   'approval-deny',
   'approval-reduced-motion',
   'stop',
+  'queue-force',
   'mobile',
   'appearance-density',
   'appearance-accent',
