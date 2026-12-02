@@ -22,6 +22,7 @@ import { COMPACTION_SUMMARY_PREFIX } from "../src/compaction.ts";
 import { resolveConfig } from "../src/config.ts";
 import { RuntimeSettings } from "../src/runtime.ts";
 import { SettingsStore } from "../src/settings_store.ts";
+import { PluginManager } from "../src/plugins.ts";
 import { MockProvider, ProviderAbortError, type Provider, type Tool, type ToolChatOptions, type ToolChatResponse } from "../src/provider.ts";
 import { toNdjsonLine, type ToolCallStreamEvent } from "../src/runstream.ts";
 import { CANCELLED_TURN_HINT, awaitTurnDrain, runTuiApp, type TuiIO } from "../src/tui/app.ts";
@@ -33,6 +34,7 @@ import {
 import {
   HELPERS_MEMORY_COPY,
 } from "../src/tui/view/helpers.ts";
+import { renderPluginsView } from "../src/tui/view/plugins.ts";
 import {
   loadTuiKeyCommands,
   resolveTuiCommands,
@@ -2976,6 +2978,123 @@ test("identical @file/@skill retry appends a new task turn and keeps attachment 
       (event) => event.from === "senior" && event.kind === "decision",
     );
     assert.equal(decisions.length, 2, "both turns complete with a decision");
+
+    assert.equal(await quit(input, app), 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("plugins view renders discovery-failed and loaded-plugin states", async () => {
+  const failed = renderPluginsView(
+    {
+      manager: null,
+      selection: ["alpha"],
+      startupDiagnostics: [{ plugin: "alpha", error: "boom" }],
+    },
+    80,
+  );
+  assert.ok(failed.some((line) => line.includes("plugins: discovery failed")));
+  assert.ok(failed.some((line) => line.includes("selection: alpha")));
+  assert.ok(failed.some((line) => line.includes("[alpha] boom")));
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-plugins-view-"));
+  try {
+    const pluginsDir = path.join(root, "plugins");
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginsDir, "alpha.mjs"),
+      [
+        "export function register(ctx) {",
+        '  ctx.add_tool("ping", () => "pong", "Ping");',
+        '  ctx.on_hook("session_start", () => {});',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const manager = await PluginManager.create(pluginsDir, ["alpha"], { selectedOnly: true });
+    const lines = renderPluginsView(
+      {
+        manager,
+        selection: ["alpha"],
+        commands: { commands: [], diagnostics: [] },
+        skills: { skills: [], diagnostics: [] },
+      },
+      120,
+    );
+    assert.ok(lines.some((line) => line.includes("plugins: 1 loaded · 0 error(s)")));
+    assert.ok(lines.some((line) => line.includes("selection: alpha")));
+    assert.ok(lines.some((line) => line.includes("plugin: alpha · 1 tool(s) · 1 hook(s)")));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("plugins view bounds diagnostics with +N more", () => {
+  const diagnostics = Array.from({ length: 10 }, (_, i) => ({
+    plugin: `p${i}`,
+    message: `diagnostic ${i}`,
+  }));
+  const fakeManager = {
+    pluginsDir: "/tmp/plugins",
+    plugins: new Map(),
+    bundles: new Map(),
+    errors: [],
+    diagnostics,
+  } as unknown as PluginManager;
+  const lines = renderPluginsView(
+    {
+      manager: fakeManager,
+      selection: [],
+    },
+    120,
+  );
+  assert.ok(lines.some((line) => line.includes("diagnostics: 10")));
+  assert.ok(lines.some((line) => line.includes("+2 more")));
+  assert.ok(lines.some((line) => line.includes("selection: none selected")));
+});
+
+test("/plugins shows effective plugin state in the TUI transcript", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-tui-plugins-cmd-"));
+  try {
+    const sessionsDir = path.join(root, "sessions");
+    const pluginsDir = path.join(root, "plugins");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.mkdirSync(pluginsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginsDir, "alpha.mjs"),
+      [
+        "export function register(ctx) {",
+        '  ctx.set_description("alpha plugin");',
+        '  ctx.add_tool("alpha_ping", () => "pong", "Ping");',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(sessionsDir, "settings.json"),
+      JSON.stringify({ version: 1, plugins: ["alpha"] }),
+    );
+    const { app, input, output } = startApp({
+      cfg: resolveConfig({ provider: "mock" }),
+      sessionsDir,
+      pluginsDir,
+    });
+    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+
+    input.type("/plugins");
+    input.enter();
+    assert.ok(
+      await waitFor(() => {
+        const text = textOf(output);
+        return (
+          text.includes("plugins: 1 loaded · 0 error(s)") &&
+          text.includes("selection: alpha") &&
+          text.includes("plugin: alpha")
+        );
+      }),
+      "the /plugins notice reports count, selection and loaded plugin name",
+    );
 
     assert.equal(await quit(input, app), 0);
   } finally {

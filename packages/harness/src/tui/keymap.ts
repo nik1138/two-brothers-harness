@@ -642,6 +642,15 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
     when: "always",
   },
   {
+    id: "plugins",
+    title: "Plugins",
+    description: "Show loaded plugins, selection and diagnostics.",
+    group: "Settings",
+    slash: "plugins",
+    keys: [],
+    when: "always",
+  },
+  {
     id: "provider",
     title: "Connect a provider",
     description: "Connect or change the provider endpoint used by this session.",
