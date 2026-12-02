@@ -28,9 +28,15 @@ export interface PickCommand {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /** Exit code(s) that mean the user dismissed the dialog. */
+  cancelExitCodes: number[];
+  /** macOS reports a cancel on stderr; match it when present. */
+  cancelStderr?: RegExp;
+  /** zenity/kdialog cancel cleanly (no stderr); stderr means a real failure. */
+  cancelWhenStderrEmpty?: boolean;
 }
 
-const DEFAULT_TIMEOUT_MS = 300_000;
+const DEFAULT_TIMEOUT_MS = 240_000;
 const OUTPUT_CAP_BYTES = 8 * 1024;
 const MESSAGE_CAP = 512;
 
@@ -102,20 +108,32 @@ export function pickDirectoryCommands(
         command: "powershell.exe",
         args: ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", win32Script()],
         env,
+        cancelExitCodes: [2],
       },
     ];
   }
 
   if (platform === "darwin") {
+    // A path with control characters cannot be embedded safely in the
+    // AppleScript source; omit the (optional) default location instead.
+    const safeInitial =
+      initial && !/[\u0000-\u001f\u007f]/.test(initial) ? initial : undefined;
     const lines = ['set chosenFolder to choose folder with prompt "Select a workspace folder"'];
-    if (initial) {
+    if (safeInitial) {
       lines[0] =
         'set chosenFolder to choose folder with prompt "Select a workspace folder" ' +
-        `default location (POSIX file "${escapeAppleScriptString(initial)}")`;
+        `default location (POSIX file "${escapeAppleScriptString(safeInitial)}")`;
     }
     lines.push("POSIX path of chosenFolder");
     const script = lines.join("\n");
-    return [{ command: "osascript", args: ["-e", script] }];
+    return [
+      {
+        command: "osascript",
+        args: ["-e", script],
+        cancelExitCodes: [1],
+        cancelStderr: /user cancel|\(-128\)/i,
+      },
+    ];
   }
 
   if (platform === "linux") {
@@ -123,8 +141,8 @@ export function pickDirectoryCommands(
     if (initial) zenityArgs.push(`--filename=${initial}${initial.endsWith("/") ? "" : "/"}`);
     const kdialogArgs = ["--getexistingdirectory", initial ?? process.cwd(), "--title", "Select a workspace folder"];
     return [
-      { command: "zenity", args: zenityArgs },
-      { command: "kdialog", args: kdialogArgs },
+      { command: "zenity", args: zenityArgs, cancelExitCodes: [1], cancelWhenStderrEmpty: true },
+      { command: "kdialog", args: kdialogArgs, cancelExitCodes: [1], cancelWhenStderrEmpty: true },
     ];
   }
 
@@ -180,6 +198,9 @@ function spawnCapture(
       return;
     }
 
+    let settleTimer: NodeJS.Timeout | null = null;
+    let killTimer: NodeJS.Timeout | null = null;
+
     child.stdout?.on("data", (chunk: Buffer | string) => {
       if (stdoutBytes >= OUTPUT_CAP_BYTES) return;
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
@@ -207,7 +228,7 @@ function spawnCapture(
         // Best effort: never leave the child running on timeout.
       }
       // Escalate on stubborn processes.
-      const killTimer = setTimeout(() => {
+      killTimer = setTimeout(() => {
         try {
           child.kill("SIGKILL");
         } catch {
@@ -215,11 +236,26 @@ function spawnCapture(
         }
       }, 2_000);
       (killTimer as unknown as { unref?: () => void }).unref?.();
+      // A killed child can, in principle, never emit `close` (stuck stdio or
+      // a hostile fake). Settle the promise anyway so the endpoint's
+      // single-flight guard is released instead of wedging until restart.
+      settleTimer = setTimeout(() => {
+        finish({
+          code: null,
+          signal: null,
+          stdout,
+          stderr,
+          timedOut: true,
+        });
+      }, 3_000);
+      (settleTimer as unknown as { unref?: () => void }).unref?.();
     }, timeoutMs);
     (timer as unknown as { unref?: () => void }).unref?.();
 
     child.once("error", (err) => {
       clearTimeout(timer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      if (settleTimer !== null) clearTimeout(settleTimer);
       finish({
         code: null,
         signal: null,
@@ -232,6 +268,8 @@ function spawnCapture(
 
     child.once("close", (code, signal) => {
       clearTimeout(timer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      if (settleTimer !== null) clearTimeout(settleTimer);
       finish({ code, signal, stdout, stderr, timedOut });
     });
   });
@@ -286,8 +324,33 @@ export async function pickDirectory(options?: {
     }
 
     if (result.code !== 0) {
-      // Dialog cancel/non-zero exit is an explicit cancellation.
-      return { cancelled: true };
+      const code = result.code ?? -1;
+      if (command.cancelExitCodes.includes(code)) {
+        if (command.cancelStderr !== undefined) {
+          if (command.cancelStderr.test(result.stderr)) return { cancelled: true };
+          throw new PickDirectoryError(
+            "failed",
+            boundedMessage(
+              result.stderr.trim() ||
+                `${command.command} exited ${code} without a cancellation signal`,
+            ),
+          );
+        }
+        if (command.cancelWhenStderrEmpty === true) {
+          if (result.stderr.trim() === "") return { cancelled: true };
+          throw new PickDirectoryError(
+            "failed",
+            boundedMessage(result.stderr.trim()),
+          );
+        }
+        return { cancelled: true };
+      }
+      throw new PickDirectoryError(
+        "failed",
+        boundedMessage(
+          result.stderr.trim() || `${command.command} exited ${code}`,
+        ),
+      );
     }
 
     const selected = result.stdout.trim();

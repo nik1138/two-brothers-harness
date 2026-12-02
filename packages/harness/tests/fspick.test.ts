@@ -1,10 +1,53 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { pickDirectory, pickDirectoryCommands } from "../src/fspick.ts";
+import { pickDirectory, PickDirectoryError, pickDirectoryCommands } from "../src/fspick.ts";
+
+/** Minimal ChildProcess double: optional stdout/stderr, exit code, or ENOENT. */
+function fakeChild(options: {
+  stdout?: string;
+  stderr?: string;
+  code?: number;
+  enoent?: boolean;
+  neverClose?: boolean;
+} = {}) {
+  type Handler = (...args: any[]) => void;
+  const handlers: Record<string, Handler> = {};
+  const child: any = {
+    stdout: {
+      on(event: string, cb: (chunk: Buffer) => void) {
+        if (event === "data" && options.stdout) {
+          queueMicrotask(() => cb(Buffer.from(options.stdout!, "utf8")));
+        }
+      },
+    },
+    stderr: {
+      on(event: string, cb: (chunk: Buffer) => void) {
+        if (event === "data" && options.stderr) {
+          queueMicrotask(() => cb(Buffer.from(options.stderr!, "utf8")));
+        }
+      },
+    },
+    once(event: string, cb: Handler) {
+      handlers[event] = cb;
+      if (event === "error" && options.enoent) {
+        queueMicrotask(() => cb(Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" })));
+      }
+      if (event === "close" && !options.enoent && !options.neverClose) {
+        queueMicrotask(() => cb(options.code ?? 0, null));
+      }
+      return child;
+    },
+    kill() {
+      return true;
+    },
+  };
+  return child;
+}
+
 
 test("pickDirectoryCommands: win32 uses FolderBrowserDialog with env initial path", () => {
   const initial = "C:\\Users\\alice\\workspace";
@@ -67,6 +110,114 @@ test("pickDirectoryCommands: linux returns zenity then kdialog", () => {
 test("pickDirectoryCommands: unknown platform returns empty array", () => {
   assert.deepEqual(pickDirectoryCommands("freebsd" as NodeJS.Platform), []);
   assert.deepEqual(pickDirectoryCommands("aix" as NodeJS.Platform), []);
+});
+
+test("pickDirectory distinguishes cancel from a failed dialog", async () => {
+  const existing = fs.mkdtempSync(path.join(os.tmpdir(), "tb-fspick-"));
+  try {
+    const winCancel = await pickDirectory({
+      deps: {
+        platform: "win32",
+        spawn: (() => fakeChild({ code: 2 })) as any,
+      },
+    });
+    assert.deepEqual(winCancel, { cancelled: true });
+
+    await assert.rejects(
+      pickDirectory({
+        deps: {
+          platform: "win32",
+          spawn: (() => fakeChild({ code: 1, stderr: "dialog exploded" })) as any,
+        },
+      }),
+      (err: unknown) =>
+        err instanceof PickDirectoryError &&
+        err.code === "failed" &&
+        /dialog exploded/.test(err.message),
+    );
+
+    const macCancel = await pickDirectory({
+      deps: {
+        platform: "darwin",
+        spawn: (() => fakeChild({ code: 1, stderr: "execution error: User canceled. (-128)" })) as any,
+      },
+    });
+    assert.deepEqual(macCancel, { cancelled: true });
+
+    await assert.rejects(
+      pickDirectory({
+        deps: {
+          platform: "darwin",
+          spawn: (() => fakeChild({ code: 1, stderr: "osascript failed" })) as any,
+        },
+      }),
+      (err: unknown) => err instanceof PickDirectoryError && err.code === "failed",
+    );
+
+    await assert.rejects(
+      pickDirectory({
+        deps: { platform: "win32", spawn: (() => fakeChild({ code: 0 })) as any },
+      }),
+      (err: unknown) =>
+        err instanceof PickDirectoryError &&
+        err.code === "failed" &&
+        /returned no path/.test(err.message),
+    );
+
+    const filePath = path.join(existing, "not-a-dir.txt");
+    fs.writeFileSync(filePath, "x", "utf8");
+    await assert.rejects(
+      pickDirectory({
+        deps: {
+          platform: "win32",
+          spawn: (() => fakeChild({ code: 0, stdout: filePath })) as any,
+        },
+      }),
+      (err: unknown) =>
+        err instanceof PickDirectoryError &&
+        err.code === "failed" &&
+        /not a directory/.test(err.message),
+    );
+  } finally {
+    fs.rmSync(existing, { recursive: true, force: true });
+  }
+});
+
+test("pickDirectory falls back to kdialog when zenity is missing", async () => {
+  let call = 0;
+  const existing = fs.mkdtempSync(path.join(os.tmpdir(), "tb-fspick-"));
+  try {
+    const result = await pickDirectory({
+      deps: {
+        platform: "linux",
+        spawn: (() => {
+          call += 1;
+          return call === 1 ? fakeChild({ enoent: true }) : fakeChild({ code: 0, stdout: existing });
+        }) as any,
+      },
+    });
+    assert.deepEqual(result, { path: path.resolve(existing) });
+    assert.equal(call, 2);
+  } finally {
+    fs.rmSync(existing, { recursive: true, force: true });
+  }
+});
+
+test("pickDirectory settles with a timeout even when the child never closes", async () => {
+  const started = Date.now();
+  await assert.rejects(
+    pickDirectory({
+      timeoutMs: 20,
+      deps: {
+        platform: "win32",
+        spawn: (() => fakeChild({ neverClose: true })) as any,
+      },
+    }),
+    (err: unknown) => err instanceof PickDirectoryError && err.code === "timeout",
+  );
+  // The 3 s post-kill settle fallback bounds this; a wedged child must not
+  // leave the endpoint's single-flight guard held forever.
+  assert.ok(Date.now() - started < 8000, "timeout settlement is bounded");
 });
 
 test("pickDirectory omits missing/invalid initial path and never fails", async () => {
