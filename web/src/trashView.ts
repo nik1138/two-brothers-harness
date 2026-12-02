@@ -6,7 +6,6 @@
  */
 
 import { relativeTime } from './chat'
-import type { SessionTrashEntry } from './types'
 
 /** Display row for one trash entry (normalized from the API). */
 export interface TrashViewEntry {
