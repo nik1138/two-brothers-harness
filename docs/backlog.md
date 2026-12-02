@@ -2397,3 +2397,12 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 - **Open follow-ups (not shipped).** Plugin scaffold/install flows and a TUI
   plugin management surface remain backlog items; this program does not claim
   them shipped.
+
+## Decisions recorded 2026-12-02 (queue Send now)
+
+- **Send now is a steering force, not a queue reorder.** `POST /api/runs/{run_id}/force` takes a queued task's text and queues it as ordinary operator steering on the active running or approval-parked run of the same session. It does not move the queued run to the front of the FIFO, start a new run, or mutate queue order.
+- **Cancel only after apply.** The queued run is cancelled only when the harness actually applies the steered text. If the active run ends before applying it, the queued task stays queued and runs normally; the operator does not lose the queued work.
+- **Duplicates rejected while pending.** A Send now request for a queued task whose text is already pending against a still-active run is rejected with an honest 409 (`already_forced` / "this queued task was already sent to the current run"), so the same task is not steered twice.
+- **Only task text transfers.** The forced path carries the queued task text only. The queued task's mode, workspace and other request fields are not transferred to the active run. Unapplied forced text stays queued as the original task; this is a deliberate limit, not a silent fallback.
+- **Honest 409 contract.** The route returns 409 for not-queued targets, no active running/approval-parked run in the session, empty or over-limit task text, a full steering queue, and already-forced tasks; unknown runs return 404.
+- **Browser coverage.** The hermetic `queue-force` browser scenario queues a task while the first run works, waits for the approval park, clicks **Send now**, verifies the forced run stays queued before approval, allows the approval, observes the operator bubble and **steer** chip, verifies the queued run is cancelled only after apply, and confirms the run completes.
