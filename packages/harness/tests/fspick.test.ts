@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -13,6 +14,10 @@ function fakeChild(options: {
   code?: number;
   enoent?: boolean;
   neverClose?: boolean;
+  /** Shared log of kill signals; a bare kill() records "SIGTERM". */
+  killSignals?: string[];
+  /** Close like a cooperative process when killed. */
+  closesOnKill?: boolean;
 } = {}) {
   type Handler = (...args: any[]) => void;
   const handlers: Record<string, Handler> = {};
@@ -41,7 +46,11 @@ function fakeChild(options: {
       }
       return child;
     },
-    kill() {
+    kill(signal?: string) {
+      options.killSignals?.push(signal ?? "SIGTERM");
+      if (options.closesOnKill && handlers.close) {
+        queueMicrotask(() => handlers.close!(null, signal ?? "SIGTERM"));
+      }
       return true;
     },
   };
@@ -218,6 +227,130 @@ test("pickDirectory settles with a timeout even when the child never closes", as
   // The 3 s post-kill settle fallback bounds this; a wedged child must not
   // leave the endpoint's single-flight guard held forever.
   assert.ok(Date.now() - started < 8000, "timeout settlement is bounded");
+});
+
+test("pickDirectory: abort cancels an open dialog and kills the child", async () => {
+  const controller = new AbortController();
+  const killSignals: string[] = [];
+  let spawned = 0;
+  const pending = pickDirectory({
+    // Far above the test's patience: only the abort may settle this.
+    timeoutMs: 60_000,
+    signal: controller.signal,
+    deps: {
+      platform: "win32",
+      spawn: (() => {
+        spawned += 1;
+        return fakeChild({ neverClose: true, closesOnKill: true, killSignals });
+      }) as any,
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(spawned, 1, "the dialog must have spawned before the abort");
+  const started = Date.now();
+  controller.abort();
+  // A cancellation is a normal outcome, never a PickDirectoryError.
+  const outcome = await pending;
+  assert.deepEqual(outcome, { cancelled: true });
+  assert.deepEqual(killSignals, ["SIGTERM"], "abort terminates the dialog process");
+  assert.ok(Date.now() - started < 2_000, "abort settles promptly instead of waiting for the timeout");
+});
+
+test("pickDirectory: an already-aborted signal returns cancelled without spawning", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let spawned = 0;
+  const outcome = await pickDirectory({
+    signal: controller.signal,
+    deps: {
+      platform: "win32",
+      spawn: (() => {
+        spawned += 1;
+        return fakeChild({ code: 0 });
+      }) as any,
+    },
+  });
+  assert.deepEqual(outcome, { cancelled: true });
+  assert.equal(spawned, 0, "an already-cancelled pick must not open a dialog");
+});
+
+test("pickDirectory: abort of a wedged child settles bounded and escalates to SIGKILL", async () => {
+  const controller = new AbortController();
+  const killSignals: string[] = [];
+  const pending = pickDirectory({
+    timeoutMs: 60_000,
+    signal: controller.signal,
+    deps: {
+      platform: "win32",
+      // Never closes by itself: only the settle fallback can release the guard.
+      spawn: (() => fakeChild({ neverClose: true, killSignals })) as any,
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  const started = Date.now();
+  controller.abort();
+  const outcome = await pending;
+  const elapsed = Date.now() - started;
+  assert.deepEqual(outcome, { cancelled: true });
+  assert.deepEqual(killSignals, ["SIGTERM", "SIGKILL"], "a stubborn dialog is escalated to SIGKILL");
+  assert.ok(elapsed >= 2_000 && elapsed < 8_000, `abort settlement is bounded (${elapsed} ms)`);
+});
+
+test("pickDirectory: abort listeners are removed on every settlement path", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-fspick-"));
+  try {
+    const success = new AbortController();
+    const picked = await pickDirectory({
+      signal: success.signal,
+      deps: {
+        platform: "win32",
+        spawn: (() => fakeChild({ code: 0, stdout: root })) as any,
+      },
+    });
+    assert.deepEqual(picked, { path: path.resolve(root) });
+    assert.equal(
+      getEventListeners(success.signal, "abort").length,
+      0,
+      "the success path removes the abort listener",
+    );
+
+    const cancelled = new AbortController();
+    const pending = pickDirectory({
+      timeoutMs: 60_000,
+      signal: cancelled.signal,
+      deps: {
+        platform: "win32",
+        spawn: (() => fakeChild({ neverClose: true, closesOnKill: true })) as any,
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    cancelled.abort();
+    assert.deepEqual(await pending, { cancelled: true });
+    assert.equal(
+      getEventListeners(cancelled.signal, "abort").length,
+      0,
+      "the abort path removes the abort listener",
+    );
+
+    const failed = new AbortController();
+    await assert.rejects(
+      pickDirectory({
+        signal: failed.signal,
+        deps: {
+          platform: "win32",
+          spawn: (() => fakeChild({ code: 1, stderr: "dialog exploded" })) as any,
+        },
+      }),
+      (err: unknown) => err instanceof PickDirectoryError && err.code === "failed",
+    );
+    assert.equal(
+      getEventListeners(failed.signal, "abort").length,
+      0,
+      "the failure path removes the abort listener",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("pickDirectory omits missing/invalid initial path and never fails", async () => {

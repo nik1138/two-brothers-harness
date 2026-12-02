@@ -1316,6 +1316,22 @@ export async function pickDirectory(initialPath?: string): Promise<PickDirectory
   return {}
 }
 
+/**
+ * Abort the active OS native folder dialog
+ * (`POST /api/fs/pick-directory/cancel`, no request body). Resolves to
+ * `{ cancelled: true }` when a dialog was aborted. A 409 means no dialog was
+ * open (it already closed or timed out) and is reported like any other
+ * `ApiError`, so callers can settle gracefully without refreshing anything.
+ */
+export async function cancelPickDirectory(): Promise<PickDirectoryResult> {
+  const body = await request<Record<string, unknown> | null>(
+    '/api/fs/pick-directory/cancel',
+    json('POST', {}),
+    { allowNull: true },
+  )
+  return body?.cancelled === true ? { cancelled: true } : {}
+}
+
 // -- provider presets -----------------------------------------------------------
 
 export interface ProviderCreateRequest {

@@ -1098,9 +1098,14 @@ export interface ServerOptions {
    */
   beforeRewindRewrite?: (name: string) => void;
   /**
-   * Test seam: native folder picker. Defaults to the real OS dialog.
+   * Test seam: native folder picker. Defaults to the real OS dialog. The
+   * server passes an AbortSignal so `POST /api/fs/pick-directory/cancel` can
+   * close the dialog; a cancelled pick resolves `{cancelled: true}`.
    */
-  pickDirectory?: (options: { initialPath?: string }) => Promise<PickDirectoryOutcome>;
+  pickDirectory?: (options: {
+    initialPath?: string;
+    signal?: AbortSignal;
+  }) => Promise<PickDirectoryOutcome>;
   /**
    * Pinned approval mode for every run this server starts (the `serve`
    * `--approval-mode` flag / `TWO_BROTHERS_APPROVAL_MODE` env). Takes
@@ -1431,7 +1436,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   // error, never a silently weakened gate.
   const acceptanceOverride = normalizeServerAcceptanceOptions(options.acceptance);
   const pickDirectoryImpl = options.pickDirectory ?? pickDirectoryDefault;
-  let pickDirectoryInFlight = false;
+  // One native folder dialog at a time. The controller lets the cancel route
+  // abort the in-flight spawn; the slot is released the moment it is aborted.
+  let activePick: AbortController | null = null;
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : path.join(process.cwd(), "sessions");
@@ -5007,14 +5014,18 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     }),
   );
 
+  // Native folder dialog routes (loopback-only, one dialog at a time):
+  // - POST /api/fs/pick-directory        opens the OS dialog; 200 `{path}`,
+  //   200 `{cancelled:true}` when it was dismissed or cancelled, 409 while
+  //   another dialog is open, 501 when the platform has no helper.
+  // - POST /api/fs/pick-directory/cancel aborts the active dialog (no request
+  //   body); 200 `{cancelled:true}`, 409 when no dialog is open.
+  const pickLoopback = (remote: string): boolean =>
+    remote === "::1" || remote.startsWith("127.") || remote.startsWith("::ffff:127.");
+
   routes.push(
     compileRoute("POST", "/api/fs/pick-directory", async (ctx) => {
-      const remote = ctx.req.socket.remoteAddress ?? "";
-      const loopback =
-        remote === "::1" ||
-        remote.startsWith("127.") ||
-        remote.startsWith("::ffff:127.");
-      if (!loopback) {
+      if (!pickLoopback(ctx.req.socket.remoteAddress ?? "")) {
         throw new HttpError(403, "the system folder dialog is only available to local requests");
       }
       const body = await ctx.json();
@@ -5026,19 +5037,44 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         throw new HttpError(400, "invalid request body");
       }
       const initialPath = typeof rawInitial === "string" ? rawInitial : undefined;
-      if (pickDirectoryInFlight) {
+      if (activePick !== null) {
         throw new HttpError(409, "a system folder dialog is already open");
       }
-      pickDirectoryInFlight = true;
+      const controller = new AbortController();
+      activePick = controller;
       try {
-        const outcome = await pickDirectoryImpl(
-          initialPath === undefined ? {} : { initialPath },
-        );
-        if ("cancelled" in outcome) return { cancelled: true as const };
+        const outcome = await pickDirectoryImpl({
+          ...(initialPath === undefined ? {} : { initialPath }),
+          signal: controller.signal,
+        });
+        // A cancel may land after the dialog closed on its own: the operator's
+        // action wins, so the response is a cancellation, never an error.
+        if (controller.signal.aborted || "cancelled" in outcome) {
+          return { cancelled: true as const };
+        }
         return { path: outcome.path };
       } finally {
-        pickDirectoryInFlight = false;
+        // Only clear the state we installed: a later dialog owns its own slot.
+        if (activePick === controller) activePick = null;
       }
+    }),
+  );
+
+  routes.push(
+    compileRoute("POST", "/api/fs/pick-directory/cancel", (ctx) => {
+      if (!pickLoopback(ctx.req.socket.remoteAddress ?? "")) {
+        throw new HttpError(403, "the system folder dialog is only available to local requests");
+      }
+      const controller = activePick;
+      if (controller === null) {
+        throw new HttpError(409, "no system folder dialog is open");
+      }
+      // Release the slot now, not when the pick route unwinds: a cancelled
+      // dialog is already closing, and the bounded settle fallback may keep
+      // the pick request open for a few seconds. A second cancel is a 409.
+      controller.abort();
+      if (activePick === controller) activePick = null;
+      return { cancelled: true as const };
     }),
   );
 

@@ -6875,6 +6875,96 @@ async function scenarioWorkspaceSystemPicker(runner) {
     )
     await page.unroute(routePattern, handler)
 
+    // Phase 2b — cancel a pending system dialog: while the dialog is open the
+    // finder offers a Cancel action that aborts it on the server instead of
+    // waiting for the dialog to close (or the 4-minute timeout).
+    const cancelRoutePattern = '**/api/fs/pick-directory/cancel'
+    const cancelRequests = []
+    let releasePick = null
+    const pickRelease = new Promise((resolve) => {
+      releasePick = resolve
+    })
+    let pickSettled = false
+    await page.route(cancelRoutePattern, async (route) => {
+      const req = route.request()
+      cancelRequests.push({ method: req.method(), body: req.postData() })
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ cancelled: true }),
+      })
+    })
+    await page.route(routePattern, async (route) => {
+      requests.push({ method: route.request().method(), body: null })
+      // Stay pending until the test releases it: the real backend would be
+      // blocked on the OS dialog here.
+      await pickRelease
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ cancelled: true }),
+      })
+      pickSettled = true
+    })
+    const workspacesBeforeCancel = await apiCall(be.base, 'GET', '/api/workspaces')
+    const cancelDialog = await openAddWorkspaceDialog()
+    const pathBeforeCancelPick = (
+      await cancelDialog.locator('.wsf-current-path').innerText()
+    ).trim()
+    await cancelDialog.locator('.wsf-system-pick').click()
+    await cancelDialog.locator('.wsf-system-cancel').waitFor({ state: 'visible' })
+    assert.equal(
+      (await cancelDialog.locator('.wsf-system-cancel').innerText()).trim(),
+      'Cancel the system folder dialog',
+      'the pending dialog must offer the cancel action',
+    )
+    await waitFor(
+      async () =>
+        await cancelDialog
+          .locator('.wsf-system-cancel')
+          .evaluate((el) => el === document.activeElement),
+      { desc: 'Cancel action to receive focus while the system dialog is pending' },
+    )
+    await cancelDialog.locator('.wsf-system-cancel').click()
+    await waitFor(
+      async () =>
+        (await cancelDialog.locator('.wsf-system-notice').innerText()).trim() ===
+        'System folder dialog cancelled.',
+      { desc: 'cancel notice after cancelling the system dialog' },
+    )
+    assert.equal(cancelRequests.length, 1, 'cancel must issue exactly one cancel request')
+    assert.equal(cancelRequests[0].method, 'POST')
+    // Release the pending pick: its late result must be ignored by the stale
+    // pick token, not applied as a selection.
+    releasePick()
+    await waitFor(async () => pickSettled, { desc: 'pending pick response to settle' })
+    await page.waitForTimeout(50)
+    assert.equal(
+      (await cancelDialog.locator('.wsf-system-notice').innerText()).trim(),
+      'System folder dialog cancelled.',
+      'a late pick result must not overwrite the cancel notice',
+    )
+    assert.equal(
+      (await cancelDialog.locator('.wsf-current-path').innerText()).trim(),
+      pathBeforeCancelPick,
+      'cancelling must keep the current folder',
+    )
+    assert.equal(
+      await cancelDialog.getByRole('button', { name: 'Add workspace', exact: true }).isDisabled(),
+      true,
+      'Add workspace must stay disabled after a cancelled system dialog',
+    )
+    const workspacesAfterCancel = await apiCall(be.base, 'GET', '/api/workspaces')
+    assert.deepEqual(
+      workspacesAfterCancel.json,
+      workspacesBeforeCancel.json,
+      'cancelling the system dialog must not change the workspace list',
+    )
+    await cancelDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await cancelDialog.waitFor({ state: 'hidden', timeout: 10000 })
+    await page.unroute(cancelRoutePattern)
+    await page.unroute(routePattern)
+
     // Phase 3 — unsupported: 501 shows notice, in-app controls still work.
     await page.route(routePattern, async (route) => {
       const req = route.request()
