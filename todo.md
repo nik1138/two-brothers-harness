@@ -90,9 +90,9 @@ finished; worktree cleanup has **not** started.
 - [x] **Docs** — quickstart, troubleshooting, testing evidence, CHANGELOG,
       backlog decisions; timeout wording aligned with the shipped 4-minute
       bound.
-- [x] **Review hardening** — independent review ACCEPT-after-fixes: no P0/P1;
-      P2/P3 cancel/failure, timeout collision, child settlement, AppleScript
-      control chars, stale pick all fixed.
+- [x] **Review hardening** — independent review **CHANGES REQUESTED** with no
+      P0/P1; all P2/P3 findings (cancel vs failure, timeout collision, child
+      settlement, AppleScript control chars, stale pick) fixed.
 - [x] **Final gates** — package 3 409/3 395/14, web 919/919, browser 55/0/1 in
       380.0 s, WSL 3 409/3 405/4, CLI E2E 20/20 ×2, faults 7/7, smoke/check
       PASS.
