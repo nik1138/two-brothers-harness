@@ -398,6 +398,12 @@ export const FLAGS: Record<string, FlagHelp> = {
       "spill gc: required age threshold as a positive integer with m (minutes), " +
       "h (hours) or d (days)",
   },
+  "older-than-days": {
+    name: "older-than-days",
+    value: "<n>",
+    description:
+      "sessions trash purge: required age threshold in whole days (entries older than n days are purged)",
+  },
   "spill-retention-days": {
     name: "spill-retention-days",
     value: "<n>",
@@ -978,7 +984,7 @@ defineCommand({
 
 defineCommand({
   name: "sessions",
-  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, inspect lock and unlock stored sessions",
+  summary: "list, read, search, export, fork, rewind, repair, undo, migrate, import, back up, restore, trash, inspect lock and unlock stored sessions",
   commandLine: "two-brothers sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
   usage: [
     "sessions [--sessions-dir <dir>] [--json] [--limit <n>]",
@@ -993,6 +999,9 @@ defineCommand({
     "sessions import <file> [--name <name>] [--sessions-dir <dir>] [--force] [--dry-run] [--json]",
     "sessions backup --sessions-dir <dir> --out <dir> [--dry-run] [--json] [--force] [--compress]",
     "sessions restore --from <backup-dir> --sessions-dir <target-dir> [--dry-run] [--json] [--force]",
+    "sessions trash list [--sessions-dir <dir>] [--json]",
+    "sessions trash restore <id> [--sessions-dir <dir>] [--json]",
+    "sessions trash purge [--sessions-dir <dir>] --older-than-days <n> [--dry-run] [--json]",
     "sessions pin <name> [--sessions-dir <dir>] [--json]",
     "sessions unpin <name> [--sessions-dir <dir>] [--json]",
     "sessions archive <name> [--sessions-dir <dir>] [--json]",
@@ -1050,7 +1059,12 @@ defineCommand({
     "entries are decompressed with a bounded output, and uncompressed hashes " +
     "are verified before anything replaces the target. Verification or lock " +
     "refusal writes nothing, and `--force` replaces a non-empty target but " +
-    "preserves the previous target on failure. Session names resolve with or " +
+    "preserves the previous target on failure. `sessions trash list` shows " +
+    "deleted sessions that can be restored, `sessions trash restore <id>` " +
+    "restores one entry without overwriting an existing session, and " +
+    "`sessions trash purge --older-than-days <n>` removes old trash entries " +
+    "(with `--dry-run` to report without deleting). Trash mutations take the " +
+    "store writer lock and refuse a live writer. Session names resolve with or " +
     "without the .jsonl suffix.",  flags: [
     "sessions-dir",
     "json",
@@ -1068,10 +1082,11 @@ defineCommand({
     "dry-run",
     "force",
     "compress",
+    "older-than-days",
     "help",
   ],
   flagNotes: {
-    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/migrate/import/backup/restore/lock/unlock result",
+    json: "print JSON instead of human text: a list array, a show object, or the search/fork/rewind/repair/undo/migrate/import/backup/restore/trash/lock/unlock result",
     limit:
       "list: cap the rows; show: cap the envelopes printed; search: cap the hits (1-100)",
     format: "export format: markdown (default), json, or a self-contained html page",

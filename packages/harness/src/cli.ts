@@ -147,6 +147,13 @@ import {
 } from "./runhistory.ts";
 import { backupSessionsStore } from "./sessionbackup.ts";
 import { restoreSessionsStore } from "./sessionrestore.ts";
+import {
+  listTrash,
+  purgeTrash,
+  restoreTrashEntry,
+  SessionTrashError,
+  withTrashLock,
+} from "./sessionstrash.ts";
 import { importSession } from "./sessionimport.ts";
 import { mergeSeedPresets, presetById, presetIds, seedPresets } from "./presets.ts";
 import { repeatToolGuardFromEnv } from "./repeatguard.ts";
@@ -3146,6 +3153,7 @@ const SESSIONS_OPTIONS = {
   "dry-run": { type: "boolean" as const, default: false },
   force: { type: "boolean" as const, default: false },
   compress: { type: "boolean" as const, default: false },
+  "older-than-days": { type: "string" as const },
   ...HELP_OPTIONS,
 } satisfies ParseArgsOptionsConfig;
 
@@ -4377,6 +4385,109 @@ async function restoreSessionsCommand(
   return 0;
 }
 
+function formatTrashBytes(bytes: number): string {
+  return `${bytes} bytes`;
+}
+
+function printTrashEntryHuman(entry: { id: string; name: string; deleted_at: string; bytes: number }, io: CliIO): void {
+  io.log(`${entry.id}\t${entry.name}\t${entry.deleted_at}\t${formatTrashBytes(entry.bytes)}`);
+}
+
+function trashSessionsCommand(
+  sessionsDir: string,
+  args: string[],
+  values: Record<string, unknown>,
+  jsonMode: boolean,
+  io: CliIO,
+): number {
+  const action = args[0];
+  if (action === undefined) {
+    return sessionsUsageError(
+      "missing trash subcommand: sessions trash list|restore|purge",
+      io,
+    );
+  }
+  if (action === "list") {
+    if (args.length > 1) {
+      return sessionsUsageError(`unexpected argument: ${args.slice(1).join(" ")}`, io);
+    }
+    try {
+      const result = listTrash(sessionsDir);
+      if (jsonMode) {
+        io.log(JSON.stringify(result));
+      } else if (result.entries.length === 0) {
+        io.log(`no trash entries in ${path.resolve(sessionsDir)}`);
+      } else {
+        for (const entry of result.entries) printTrashEntryHuman(entry, io);
+        if (result.limited) io.log(`(limited to ${result.entries.length} entries)`);
+      }
+      return 0;
+    } catch (exc) {
+      if (exc instanceof SessionTrashError) {
+        io.error(`[error] ${exc.message}`);
+        return exc.code === "locked" || exc.code === "not-found" || exc.code === "io" || exc.code === "unsafe" || exc.code === "conflict" ? 1 : 2;
+      }
+      io.error(`[error] ${exc instanceof Error ? exc.message : String(exc)}`);
+      return 1;
+    }
+  }
+  if (action === "restore") {
+    const id = args[1];
+    if (!id) return sessionsUsageError("no trash id: sessions trash restore <id> [--sessions-dir D] [--json]", io);
+    if (args.length > 2) return sessionsUsageError(`unexpected argument: ${args.slice(2).join(" ")}`, io);
+    try {
+      const result = withTrashLock(sessionsDir, () => restoreTrashEntry(sessionsDir, id));
+      if (jsonMode) io.log(JSON.stringify(result));
+      else io.log(`restored ${result.name} (${id})`);
+      return 0;
+    } catch (exc) {
+      if (exc instanceof SessionTrashError) {
+        io.error(`[error] ${exc.message}`);
+        if (exc.code === "invalid-id") return 2;
+        return 1;
+      }
+      io.error(`[error] ${exc instanceof Error ? exc.message : String(exc)}`);
+      return 1;
+    }
+  }
+  if (action === "purge") {
+    if (args.length > 1) return sessionsUsageError(`unexpected argument: ${args.slice(1).join(" ")}`, io);
+    const rawDays = values["older-than-days"];
+    if (rawDays === undefined) {
+      return sessionsUsageError(
+        "missing --older-than-days N: sessions trash purge [--sessions-dir D] [--older-than-days N] [--dry-run] [--json]",
+        io,
+      );
+    }
+    const daysText = String(rawDays).trim();
+    if (!/^\d+$/.test(daysText)) {
+      return sessionsUsageError(`invalid --older-than-days: ${String(rawDays)}`, io);
+    }
+    const days = Number.parseInt(daysText, 10);
+    if (!Number.isInteger(days) || days <= 0) {
+      return sessionsUsageError(`invalid --older-than-days: ${String(rawDays)}`, io);
+    }
+    const dryRun = values["dry-run"] === true;
+    try {
+      const result = dryRun
+        ? purgeTrash(sessionsDir, days, { dryRun: true })
+        : withTrashLock(sessionsDir, () => purgeTrash(sessionsDir, days, { dryRun: false }));
+      if (jsonMode) io.log(JSON.stringify({ ...result, dry_run: dryRun }));
+      else io.log(`${dryRun ? "would purge" : "purged"} ${result.purged} entr${result.purged === 1 ? "y" : "ies"} (${formatTrashBytes(result.bytes)})`);
+      return 0;
+    } catch (exc) {
+      if (exc instanceof SessionTrashError) {
+        io.error(`[error] ${exc.message}`);
+        if (exc.code === "invalid-id") return 2;
+        return 1;
+      }
+      io.error(`[error] ${exc instanceof Error ? exc.message : String(exc)}`);
+      return 1;
+    }
+  }
+  return sessionsUsageError(`unknown trash subcommand: ${action}`, io);
+}
+
 async function doSessions(
   argv: string[],
   io: CliIO,
@@ -4527,10 +4638,13 @@ async function doSessions(
       io,
     );
   }
+  if (subcommand === "trash") {
+    return trashSessionsCommand(sessionsDir, positionals.slice(1), values, jsonMode, io);
+  }
   // Kept as a thrown argument error (the long-standing contract for extra
   // positionals, covered by tests/cli.test.ts).
   throw new Error(
-    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'lock' or 'unlock')`,
+    `unexpected argument '${subcommand}' (sessions takes 'list', 'show', 'search', 'export', 'fork', 'rewind', 'repair', 'undo', 'migrate', 'import', 'backup', 'restore', 'pin', 'unpin', 'archive', 'unarchive', 'lock', 'unlock' or 'trash')`,
   );
 }
 

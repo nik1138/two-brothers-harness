@@ -337,6 +337,15 @@ import {
 import { deriveTitle, SessionMetadataStore, sessionMetaPath } from "./metadata.ts";
 import { SessionLayout } from "./sessionlayout.ts";
 import {
+  listTrash,
+  moveSessionToTrash,
+  purgeTrash,
+  purgeTrashEntry,
+  restoreTrashEntry,
+  SessionTrashError,
+  validateTrashId,
+} from "./sessionstrash.ts";
+import {
   listRuns,
   showRun,
   RUNS_LIST_DEFAULT_LIMIT,
@@ -3029,6 +3038,67 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   );
 
   routes.push(
+    compileRoute("GET", "/api/sessions/trash", () => {
+      return listTrash(sessionsDir);
+    }),
+  );
+
+  routes.push(
+    compileRoute("POST", "/api/sessions/trash/purge", async (ctx) => {
+      const body = await ctx.json();
+      const raw = (body as Record<string, unknown>)?.older_than_days;
+      const n = typeof raw === "number" && Number.isInteger(raw) ? raw : Number.NaN;
+      if (!Number.isInteger(n) || n <= 0) {
+        throw new HttpError(400, "older_than_days must be a positive integer");
+      }
+      try {
+        return purgeTrash(sessionsDir, n);
+      } catch (exc) {
+        if (exc instanceof SessionTrashError) {
+          if (exc.code === "not-found") throw new HttpError(404, exc.message);
+          if (exc.code === "invalid-id") throw new HttpError(400, exc.message);
+          if (exc.code === "conflict") throw new HttpError(409, exc.message);
+          throw new HttpError(500, exc.message);
+        }
+        throw exc;
+      }
+    }),
+  );
+
+  routes.push(
+    compileRoute("POST", "/api/sessions/trash/{id}/restore", (ctx) => {
+      try {
+        return restoreTrashEntry(sessionsDir, ctx.params.id);
+      } catch (exc) {
+        if (exc instanceof SessionTrashError) {
+          if (exc.code === "not-found") throw new HttpError(404, "not found");
+          if (exc.code === "invalid-id") throw new HttpError(400, exc.message);
+          if (exc.code === "conflict") throw new HttpError(409, "target session already exists");
+          throw new HttpError(500, exc.message);
+        }
+        throw exc;
+      }
+    }),
+  );
+
+  routes.push(
+    compileRoute("DELETE", "/api/sessions/trash/{id}", (ctx) => {
+      try {
+        purgeTrashEntry(sessionsDir, ctx.params.id);
+        return { deleted: ctx.params.id };
+      } catch (exc) {
+        if (exc instanceof SessionTrashError) {
+          if (exc.code === "not-found") throw new HttpError(404, "not found");
+          if (exc.code === "invalid-id") throw new HttpError(400, exc.message);
+          if (exc.code === "conflict") throw new HttpError(409, exc.message);
+          throw new HttpError(500, exc.message);
+        }
+        throw exc;
+      }
+    }),
+  );
+
+  routes.push(
     compileRoute("GET", "/api/sessions/{name}", (ctx) => {
       const name = sessionFileName(ctx.params.name);
       const store = storeFor(name);
@@ -4014,24 +4084,24 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           if (exc instanceof SettingsWriteRefusedError) throw exc;
           throw new HttpError(500, `could not clear the session approvals: ${errorDetail(exc)}`);
         }
-        fs.unlinkSync(store.path);
+        let trash;
+        try {
+          trash = moveSessionToTrash(sessionsDir, safe);
+        } catch (exc) {
+          if (exc instanceof SessionTrashError) {
+            if (exc.code === "not-found") throw new HttpError(404, "not found");
+            if (exc.code === "conflict") throw new HttpError(409, exc.message);
+            if (exc.code === "invalid-id") throw new HttpError(400, exc.message);
+            throw new HttpError(500, exc.message);
+          }
+          throw exc;
+        }
         state.metadata.delete(safe);
         state.runtimeEvents.delete(safe);
         // Child helper transcripts belong to the parent session; they must not
         // survive its deletion (and a reused name must not inherit them).
         state.subagents.deleteForSession(safe);
-        // A directory-layout session owns its directory; remove it when empty so
-        // the name is fully released. `resolveForWrite` also finds the now-empty
-        // directory after the artifacts were unlinked.
-        const location = layout.resolveForWrite(safe);
-        if (location?.dir) {
-          try {
-            fs.rmdirSync(location.dir);
-          } catch {
-            // not empty (unexpected extra file) or already gone
-          }
-        }
-        return { deleted: safe };
+        return { deleted: safe, trash: { id: trash.id, deleted_at: trash.deleted_at } };
       } finally {
         state.deleting.delete(safe);
       }
