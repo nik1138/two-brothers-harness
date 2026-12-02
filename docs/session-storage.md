@@ -220,6 +220,46 @@ two-brothers sessions restore --from <backup-dir> --sessions-dir <target-dir> [-
   `2` usage.
 
 
+## Trash
+
+Deleting a session through the web API or a future trash-aware caller moves it
+into a restorable trash entry instead of unlinking it immediately. The trash
+root is `<sessions-dir>/trash/`.
+
+```text
+<sessions-dir>/trash/
+  <yyyyMMddTHHmmssSSSZ>-<8 lowercase alnum>/
+    manifest.json
+    <name>.jsonl                         # flat layout
+    <stem>.meta.json                     # flat layout, when present
+    runtime/<name>.events.jsonl          # flat layout, when present
+    session.jsonl                        # directory layout
+    meta.json                            # directory layout, when present
+    events.jsonl                         # directory layout, when present
+```
+
+Each entry directory name is sortable by deletion time and includes a random
+8-character lowercase alphanumeric suffix for uniqueness. `manifest.json` records
+`{version:1, name, deleted_at, layout:"flat"|"dirs", project?, stem?, files:[...]}`.
+`files` lists the moved session files as paths relative to the entry directory.
+
+Moves stay on the same volume and use renames. On a partial failure, already
+moved files are rolled back and the live session is left intact. Trash code
+refuses symlinks/reparse points and unexpected entry shapes.
+
+Retention is operator-controlled: `sessions trash purge --older-than-days <n>`
+removes entries whose `deleted_at` is older than `n` days (`n` is a positive
+integer). `--dry-run` reports what would be removed without deleting. Restore
+(`sessions trash restore <id>` or `POST /api/sessions/trash/{id}/restore`)
+moves the files back to their original layout and name; it refuses to overwrite
+an existing session. For directory-layout entries, restore requires the manifest
+`project` to be `_global` or an existing non-symlink directory directly under
+the sessions root. A missing or unknown project directory is refused with a
+typed error explaining that the original project directory no longer exists;
+recreate the project/workspace and retry restore (the trash entry stays intact).
+This prevents tampered manifests from creating arbitrary top-level project
+paths.
+
 ## Import
 
 `sessions import <file>` validates one exported session (JSON export object with

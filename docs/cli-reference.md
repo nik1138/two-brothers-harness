@@ -1140,6 +1140,43 @@ node dist/cli.js sessions gc --sessions-dir sessions --older-than-days 7 --dry-r
   `olderThanDays`, `cutoffMs`, `dryRun`, `partial`, `notes`, per-category
   `files`/`bytes`/`removed`/`failed`/`skipped`/`notes`/`errors`, and `totals`.
 
+#### `sessions trash list [--sessions-dir <dir>] [--json]`
+
+List restorable trash entries, newest first. Each entry reports `id`, `name`,
+`deleted_at`, and `bytes`. The listing is bounded to ≤200 entries and reports
+`limited: true` when older entries are omitted. `--json` prints
+`{"entries":[{"id","name","deleted_at","bytes"}],"limited":false}`.
+
+```powershell
+node dist/cli.js sessions trash list --sessions-dir sessions
+node dist/cli.js sessions trash list --sessions-dir sessions --json
+```
+
+#### `sessions trash restore <id> [--sessions-dir <dir>] [--json]`
+
+Restore one trash entry into the sessions store. The command takes the store
+writer lock and refuses a live writer. Restore never overwrites an existing
+session: if the target session name already exists, the command exits 1 with a
+conflict error. Unknown ids return 404-style exit 1 errors. `--json` prints
+`{"name":"<session>.jsonl","restored":true}`.
+
+```powershell
+node dist/cli.js sessions trash restore 20261202T120000000Z-abcd1234 --sessions-dir sessions
+node dist/cli.js sessions trash restore 20261202T120000000Z-abcd1234 --sessions-dir sessions --json
+```
+
+#### `sessions trash purge [--sessions-dir <dir>] --older-than-days <n> [--dry-run] [--json]`
+
+Purge trash entries older than `n` days (`n` is a required positive integer).
+The command takes the store writer lock and refuses a live writer unless
+`--dry-run` is used. `--dry-run` reports what would be purged without deleting.
+`--json` prints `{"purged":N,"bytes":N,"dry_run":true|false}`.
+
+```powershell
+node dist/cli.js sessions trash purge --sessions-dir sessions --older-than-days 30
+node dist/cli.js sessions trash purge --sessions-dir sessions --older-than-days 30 --dry-run
+node dist/cli.js sessions trash purge --sessions-dir sessions --older-than-days 30 --json
+```
 ### `runs`
 
 Read-only run history over session runtime sidecars
@@ -1481,7 +1518,11 @@ but stores `meta.json` and `events.jsonl` inside
 | `GET /api/sessions/{name}/export?format=markdown\|json\|html` | download one session as Markdown (default), JSON or one self-contained HTML page with `Content-Disposition: attachment` (the HTML page inlines its CSS, escapes payloads and has no scripts/links; markdown/json stay byte-identical to the pre-wave-23 exporter); 404 for an unknown session, 400 for an unknown format (`format must be markdown, json or html`) (HEAD supported) |
 | `POST /api/sessions` | create a session (`{"title"?, "workspace_id"?}`) |
 | `PATCH /api/sessions/{name}` | update a session: `{"title"?, "workspace_id"?, "pinned"?, "archived"?}` — at least one field. `title` keeps the historical rename (non-empty). `workspace_id` binds a registered workspace to the session (the unblock path for an old unbound session; an unknown id is a 400 `unknown workspace_id`), and `workspace_id: null` clears the link (removed from the sidecar). `pinned` and `archived` are booleans (400 otherwise) and may be set alone or combined with the other fields. Responds `200 {name, ...meta, pinned, archived}`; 404 unknown session |
-| `DELETE /api/sessions/{name}` | delete a session — the JSONL, its `<name>.meta.json` and the runtime sidecar (`200 {"deleted": name}`; 404 on unknown) |
+| `DELETE /api/sessions/{name}` | move a session to the restorable trash (the JSONL, its `<name>.meta.json` and the runtime/events sidecar; `200 {"deleted": name, "trash": {"id": "<entry-id>", "deleted_at": "<iso>"}}`; 404 on unknown; 409 when a run is still active or the session is being deleted) |
+| `GET /api/sessions/trash` | list restorable trash entries, newest first (`200 {"entries":[{"id","name","deleted_at","bytes"}], "limited"}`; bounded to ≤200 entries) |
+| `POST /api/sessions/trash/purge` | purge trash entries older than `N` days (`{"older_than_days": N}`, positive integer; `200 {"purged": N, "bytes": N}`; 400 on invalid body) |
+| `POST /api/sessions/trash/{id}/restore` | restore one trash entry to its original session name (`200 {"name": "<session>", "restored": true}`; 404 unknown; 409 when the target session already exists; never overwrites) |
+| `DELETE /api/sessions/trash/{id}` | purge one trash entry (404 unknown) |
 | `GET /api/sessions/{name}` | all protocol envelopes of one session |
 | `GET /api/sessions/{name}/events` | runtime sidecar events (tool calls, approvals) for browser reload |
 | `GET /api/sessions/{name}/runs?limit=N` | read-only persisted run history for one session (`200 {"runs":[...], "limited", "skipped_files", "scanned_bytes", "max_file_bytes", "max_total_bytes"}`; newest first; `limit` default 50, max 200; unknown session 404 with strict session-name resolution and no directory materialization; missing runtime sidecar returns an honest empty list; no writer lock; `Cache-Control: no-store`) |

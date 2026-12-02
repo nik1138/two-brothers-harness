@@ -2297,7 +2297,9 @@ test("delete session removes jsonl, metadata and runtime sidecar", async () => {
 
     const res = await api<Record<string, unknown>>(srv.base, "DELETE", `/api/sessions/${name}`);
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body, { deleted: name });
+    assert.equal(res.body.deleted, name);
+    assert.equal(typeof (res.body.trash as any)?.id, "string");
+    assert.equal(typeof (res.body.trash as any)?.deleted_at, "string");
     assert.ok(!Object.values(traces()).some(Boolean));
     assert.equal(subStore.get(childId), null);
     assert.equal((await get(srv.base, `/api/sessions/${name}`)).status, 404);
@@ -2869,7 +2871,8 @@ test("session races: delete past the unwind deadline is a 409 and the session st
       "/api/sessions/stubborn.jsonl",
     );
     assert.equal(deleted.status, 200);
-    assert.deepEqual(deleted.body, { deleted: "stubborn.jsonl" });
+    assert.equal(deleted.body.deleted, "stubborn.jsonl");
+    assert.equal(typeof (deleted.body.trash as any)?.id, "string");
   } finally {
     await srv.close();
   }
@@ -2956,7 +2959,8 @@ test("session races: reservations release — back-to-back sync runs and a delet
       "/api/sessions/normal.jsonl",
     );
     assert.equal(deleted.status, 200);
-    assert.deepEqual(deleted.body, { deleted: "normal.jsonl" });
+    assert.equal(deleted.body.deleted, "normal.jsonl");
+    assert.equal(typeof (deleted.body.trash as any)?.id, "string");
     assert.deepEqual((await get(srv.base, "/api/sessions")).body, []);
   } finally {
     await srv.close();

@@ -21,6 +21,7 @@ import "./sessionsmigrate.test.ts";
 import "./sessionsgc.test.ts";
 import "./sessionbackup.test.ts";
 import "./sessionrestore.test.ts";
+import "./sessionstrash.test.ts";
 import "./sessionimport.test.ts";
 import "./sessionrepair.test.ts";
 import "./prompts.test.ts";

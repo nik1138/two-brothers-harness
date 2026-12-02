@@ -179,6 +179,14 @@ node dist/cli.js serve --port 8600 --sessions-dir sessions
 | After `--resume` the repaired session seems to have a gap | A repair never drops a complete record. A gap means more than one line was damaged, or another process truncated the same file. | Keep one writer per `--session-file`; check for a second `run`/`chat`/`serve` pointing at the same path. |
 | `sessions rewind` refuses a session whose last line is torn | Rewind is destructive, so it keeps the strict reader: it refuses before rewriting rather than guessing at the source. | Run `--resume` once to repair the file, then retry the rewind. |
 
+## Restoring a deleted session
+
+| Symptom | Why | Fix |
+|---|---|---|
+| A session was deleted from the web UI or API and you need it back | `DELETE /api/sessions/{name}` moves the session to `<sessions-dir>/trash/` instead of unlinking it. The entry keeps the session JSONL and any `meta.json` / `events.jsonl` sidecars with a manifest. | List trash with `two-brothers sessions trash list --sessions-dir <dir>` (add `--json` for machine-readable output). Restore one entry with `two-brothers sessions trash restore <id> --sessions-dir <dir>`. Restore refuses to overwrite an existing session name; rename or remove the conflicting session first if you intentionally want to replace it. |
+| `sessions trash restore` reports `target session already exists` | Restore never overwrites a live session. | Restore to a store where the name is free, or remove/rename the conflicting live session deliberately before restoring. |
+| Trash keeps growing | Trash is retained until you purge it. | Remove old entries with `two-brothers sessions trash purge --sessions-dir <dir> --older-than-days <n>`; use `--dry-run` first to see what would be removed. |
+
 ## Ctrl+C left a build running
 
 | Symptom | Why | Fix |
