@@ -403,7 +403,7 @@ the same hero appears inside a selected session that has no transcript yet.
    renames it or moves it up/down, and the order is persisted. You can also
    drag a group by its grip handle and drop it before/after another workspace
    (pointer only, with an accent-line insert indicator; the `⋯` menu stays the
-   keyboard path).
+   keyboard path). A session row's menu can also archive or unarchive it; archived sessions are hidden by default, and the sidebar shows a compact "Show archived (N)" toggle to reveal them while keeping the active transcript open.
 2. **Set the models** — the Settings dialog opens from the bottom-left of the
    sidebar; per-role Senior/Junior provider, model, base URL, and API key
    (keys are never echoed back; the server seals them at rest). A blank API-key
