@@ -515,3 +515,134 @@ test("CLI sessions trash list/restore/purge JSON and live-lock refusal", async (
     assert.equal(purgeNone, 0, oldIo.err.join("\n"));
   });
 });
+
+test("trash restore refuses extra unknown file in manifest and leaves target unchanged", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src, "alpha.jsonl");
+    const moved = moveSessionToTrash(src, "alpha.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const manifestPath = path.join(entry, SESSION_TRASH_MANIFEST);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+    fs.writeFileSync(path.join(entry, "evil.jsonl"), RAW, "utf-8");
+    manifest.files.push("evil.jsonl");
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+
+    assert.throws(
+      () => restoreTrashEntry(src, moved.id),
+      (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
+    );
+    assert.equal(fs.existsSync(path.join(src, "alpha.jsonl")), false);
+    assert.equal(fs.existsSync(path.join(src, "evil.jsonl")), false);
+  });
+});
+
+test("trash restore refuses manifest file paths with traversal, absolute, or directory shape", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src, "alpha.jsonl");
+    const moved = moveSessionToTrash(src, "alpha.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const manifestPath = path.join(entry, SESSION_TRASH_MANIFEST);
+    const base = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+
+    for (const bad of ["../evil.jsonl", "/abs.jsonl", "C:\\\\evil.jsonl", "runtime"]) {
+      const manifest = { ...base, files: [base.files[0], bad] };
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+      if (bad === "runtime") {
+        fs.mkdirSync(path.join(entry, "runtime-dir"), { recursive: true });
+        manifest.files = [base.files[0], "runtime-dir"];
+        fs.mkdirSync(path.join(entry, "runtime-dir"), { recursive: true });
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+      }
+      assert.throws(
+        () => restoreTrashEntry(src, moved.id),
+        (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
+        `expected unsafe for ${bad}`,
+      );
+      assert.equal(fs.existsSync(path.join(src, "alpha.jsonl")), false);
+    }
+  });
+});
+
+test("trash restore refuses manifest missing required session file", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src, "alpha.jsonl");
+    const moved = moveSessionToTrash(src, "alpha.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const manifestPath = path.join(entry, SESSION_TRASH_MANIFEST);
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+    manifest.files = manifest.files.filter((f: string) => f !== "alpha.jsonl");
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+    assert.throws(
+      () => restoreTrashEntry(src, moved.id),
+      (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
+    );
+    assert.equal(fs.existsSync(path.join(src, "alpha.jsonl")), false);
+  });
+});
+
+test("trash restore refuses wrong layout/name/project-stem mismatch", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedDirs(src);
+    const moved = moveSessionToTrash(src, "mysession.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const manifestPath = path.join(entry, SESSION_TRASH_MANIFEST);
+    const base = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+
+    const badCases: Array<Record<string, unknown>> = [
+      { ...base, layout: "flat" },
+      { ...base, name: "other.jsonl" },
+      { ...base, project: "../escape" },
+      { ...base, stem: "wrongstem" },
+    ];
+    for (const manifest of badCases) {
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+      assert.throws(
+        () => restoreTrashEntry(src, moved.id),
+        (err: unknown) => err instanceof SessionTrashError && (err.code === "unsafe" || err.code === "invalid-id"),
+      );
+      assert.equal(fs.existsSync(path.join(src, "proj-abc12345", "mysession", "session.jsonl")), false);
+    }
+  });
+});
+
+test("trash valid flat and dirs restore still round-trip byte-identically after ownership validation", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    const flat = seedFlat(src, "alpha.jsonl");
+    const flatBefore = { s: readBytes(flat.session), m: readBytes(flat.meta), e: readBytes(flat.events) };
+    const movedFlat = moveSessionToTrash(src, "alpha.jsonl");
+    restoreTrashEntry(src, movedFlat.id);
+    assert.deepEqual(readBytes(flat.session), flatBefore.s);
+    assert.deepEqual(readBytes(flat.meta), flatBefore.m);
+    assert.deepEqual(readBytes(flat.events), flatBefore.e);
+
+    const dirs = seedDirs(src);
+    const dirBefore = { s: readBytes(dirs.session), m: readBytes(dirs.meta), e: readBytes(dirs.events) };
+    const movedDirs = moveSessionToTrash(src, "mysession.jsonl");
+    restoreTrashEntry(src, movedDirs.id);
+    assert.deepEqual(readBytes(dirs.session), dirBefore.s);
+    assert.deepEqual(readBytes(dirs.meta), dirBefore.m);
+    assert.deepEqual(readBytes(dirs.events), dirBefore.e);
+  });
+});
+
+test("trash restore refuses canonical file path that is a directory", async () => {
+  await withTempDir(async (dir) => {
+    const src = path.join(dir, "sessions");
+    seedFlat(src, "alpha.jsonl");
+    const moved = moveSessionToTrash(src, "alpha.jsonl");
+    const entry = path.join(trashRoot(src), moved.id);
+    const sessionFile = path.join(entry, "alpha.jsonl");
+    fs.rmSync(sessionFile);
+    fs.mkdirSync(sessionFile);
+    assert.throws(
+      () => restoreTrashEntry(src, moved.id),
+      (err: unknown) => err instanceof SessionTrashError && err.code === "unsafe",
+    );
+    assert.equal(fs.existsSync(path.join(src, "alpha.jsonl")), false);
+  });
+});

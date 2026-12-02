@@ -242,6 +242,7 @@ function planDirMoves(location: SessionLocation): PlannedMove[] {
   if (!dir) throw new SessionTrashError("unsafe", "directory-layout session missing dir");
   assertSafeDirectory(dir, "session directory");
   const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const allowed = canonicalDirFiles();
   const moves: PlannedMove[] = [];
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -253,6 +254,9 @@ function planDirMoves(location: SessionLocation): PlannedMove[] {
     }
     if (!entry.isFile()) {
       throw new SessionTrashError("unsafe", `refusing unexpected entry shape: ${entry.name}`);
+    }
+    if (!allowed.has(entry.name)) {
+      throw new SessionTrashError("unsafe", `unexpected session file: ${entry.name}`);
     }
     const st = lstatSafe(full);
     if (st === null || st.isSymbolicLink() || !st.isFile()) {
@@ -312,6 +316,83 @@ function writeManifestAtomic(dir: string, manifest: SessionTrashManifest): void 
   fs.renameSync(tmp, target);
 }
 
+function expectedStem(name: string): string {
+  return name.endsWith(".jsonl") ? name.slice(0, -".jsonl".length) : name;
+}
+
+function canonicalFlatFiles(name: string, stem: string): Set<string> {
+  return new Set<string>([name, `${stem}.meta.json`, path.posix.join("runtime", `${name}.events.jsonl`)]);
+}
+
+function canonicalDirFiles(): Set<string> {
+  return new Set<string>(["session.jsonl", "meta.json", "events.jsonl"]);
+}
+
+function validateManifestOwnership(manifest: SessionTrashManifest, id: string): SessionTrashManifest {
+  const name = canonicalSessionName(manifest.name);
+  if (name === null) throw new SessionTrashError("unsafe", `invalid trash manifest name: ${id}`);
+  const stem = expectedStem(name);
+  if (manifest.stem !== undefined && manifest.stem !== stem) {
+    throw new SessionTrashError("unsafe", `trash manifest stem mismatch: ${id}`);
+  }
+
+  const files: string[] = [];
+  const seen = new Set<string>();
+  for (const f of manifest.files) {
+    const rel = normalizeRelative(f, id);
+    if (seen.has(rel)) throw new SessionTrashError("unsafe", `duplicate trash manifest file: ${id}`);
+    seen.add(rel);
+    files.push(rel);
+  }
+  if (files.length === 0) {
+    throw new SessionTrashError("unsafe", `trash manifest has no files: ${id}`);
+  }
+
+  if (manifest.layout === "flat") {
+    const allowed = canonicalFlatFiles(name, stem);
+    for (const rel of files) {
+      if (!allowed.has(rel)) {
+        throw new SessionTrashError("unsafe", `unexpected trash manifest file: ${id}`);
+      }
+    }
+    if (!files.includes(name)) {
+      throw new SessionTrashError("unsafe", `trash manifest missing session file: ${id}`);
+    }
+    return { ...manifest, name, stem, files };
+  }
+
+  if (!manifest.project || typeof manifest.project !== "string") {
+    throw new SessionTrashError("unsafe", `dirs trash manifest missing project/stem: ${id}`);
+  }
+  if (!manifest.stem || typeof manifest.stem !== "string") {
+    throw new SessionTrashError("unsafe", `dirs trash manifest missing project/stem: ${id}`);
+  }
+  if (manifest.stem !== stem) {
+    throw new SessionTrashError("unsafe", `trash manifest stem mismatch: ${id}`);
+  }
+  // project key must be a safe single path segment
+  if (
+    manifest.project.includes("/") ||
+    manifest.project.includes("\\") ||
+    manifest.project.includes("..") ||
+    manifest.project === "." ||
+    manifest.project === "" ||
+    path.isAbsolute(manifest.project)
+  ) {
+    throw new SessionTrashError("unsafe", `invalid trash manifest project: ${id}`);
+  }
+  const allowed = canonicalDirFiles();
+  for (const rel of files) {
+    if (!allowed.has(rel)) {
+      throw new SessionTrashError("unsafe", `unexpected trash manifest file: ${id}`);
+    }
+  }
+  if (!files.includes("session.jsonl")) {
+    throw new SessionTrashError("unsafe", `trash manifest missing session file: ${id}`);
+  }
+  return { ...manifest, name, stem, files };
+}
+
 function readManifest(dir: string, id: string): SessionTrashManifest {
   const file = path.join(dir, SESSION_TRASH_MANIFEST);
   const st = assertSafeRegularFile(file, `trash manifest ${id}`);
@@ -338,12 +419,9 @@ function readManifest(dir: string, id: string): SessionTrashManifest {
     throw new SessionTrashError("unsafe", `invalid trash manifest files: ${id}`);
   }
   const files: string[] = [];
-  const seen = new Set<string>();
   for (const f of raw.files) {
-    const rel = normalizeRelative(String(f), id);
-    if (seen.has(rel)) throw new SessionTrashError("unsafe", `duplicate trash manifest file: ${id}`);
-    seen.add(rel);
-    files.push(rel);
+    if (typeof f !== "string") throw new SessionTrashError("unsafe", `invalid trash manifest files: ${id}`);
+    files.push(f);
   }
   const manifest: SessionTrashManifest = { version: 1, name, deleted_at, layout, files };
   if (typeof raw.project === "string" && raw.project) manifest.project = raw.project;
@@ -351,7 +429,7 @@ function readManifest(dir: string, id: string): SessionTrashManifest {
   if (layout === "dirs" && (!manifest.project || !manifest.stem)) {
     throw new SessionTrashError("unsafe", `dirs trash manifest missing project/stem: ${id}`);
   }
-  return manifest;
+  return validateManifestOwnership(manifest, id);
 }
 
 function readManifestIfValid(dir: string, id: string): SessionTrashManifest | null {
