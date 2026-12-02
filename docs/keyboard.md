@@ -649,7 +649,7 @@ templates. `/workspace` reports the `--workspace` binding (read-only) or opens
 the registered-workspace picker with an unbind row when the TUI started
 without one; `/plugins` reports the effective plugin selection, loaded code
 plugins, active bundles and diagnostics (read-only).
-`/models`, `/sessions`, `/fork` and `/rewind`
+`/models`, `/sessions`, `/workspace`, `/fork` and `/rewind`
 refuse while a turn runs. `/fork` copies the current session into a new one
 through the same fork service the CLI and web use (a byte-exact prefix with
 dense `seq` and a `parent` lineage link, the source untouched) and switches to
