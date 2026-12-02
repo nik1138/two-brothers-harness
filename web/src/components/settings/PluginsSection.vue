@@ -295,8 +295,11 @@ async function applyOptions(descriptor: PluginDescriptor) {
           <p v-if="fieldsFor(descriptor).length === 0" class="plugin-no-options">
             This plugin declares no configurable options.
           </p>
+          <p v-else-if="!isEnabled(descriptor.name)" class="plugin-no-options">
+            Enable and Save this plugin to configure its options.
+          </p>
 
-          <form v-else class="plugin-options-form" @submit.prevent="applyOptions(descriptor)">
+          <div v-else class="plugin-options-form">
             <div v-for="field in fieldsFor(descriptor)" :key="field.key" class="plugin-field">
               <label class="plugin-field-label" :for="`plugin-opt-${descriptor.name}-${field.key}`">
                 {{ field.label }}
@@ -341,13 +344,14 @@ async function applyOptions(descriptor: PluginDescriptor) {
               {{ stateFor(descriptor.name).error }}
             </p>
             <button
-              type="submit"
+              type="button"
               class="plugin-apply-button"
               :disabled="stateFor(descriptor.name).saving"
+              @click="applyOptions(descriptor)"
             >
               {{ stateFor(descriptor.name).saving ? 'Applying…' : 'Apply options' }}
             </button>
-          </form>
+          </div>
         </article>
       </div>
     </section>

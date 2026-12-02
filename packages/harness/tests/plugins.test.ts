@@ -1311,6 +1311,9 @@ test("PUT /api/plugins/{name}/options validates, persists and takes effect on re
   try {
     const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
     try {
+      // Options only refine an enabled plugin; enable it first (Save).
+      const seed = await api(srv.base, "PUT", "/api/settings", { plugins: ["opts"] });
+      assert.equal(seed.status, 200);
       const put = await api<{ name: string; options: Record<string, unknown> }>(
         srv.base,
         "PUT",
@@ -1383,6 +1386,8 @@ test("PUT /api/plugins/{name}/options rejects options failing the configSchema w
   try {
     const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
     try {
+      const seed = await api(srv.base, "PUT", "/api/settings", { plugins: ["opts"] });
+      assert.equal(seed.status, 200);
       const low = await api<{ detail?: string }>(
         srv.base,
         "PUT",
@@ -1397,12 +1402,50 @@ test("PUT /api/plugins/{name}/options rejects options failing the configSchema w
       assert.equal(extra.status, 400);
       // a rejected save leaves the persisted selection untouched
       const settings = await api<{ plugins: unknown }>(srv.base, "GET", "/api/settings");
-      assert.deepEqual(settings.body.plugins, []);
+      assert.deepEqual(settings.body.plugins, ["opts"]);
       // malformed body shape is a 400 too
       const shape = await api(srv.base, "PUT", "/api/plugins/opts/options", {
         options: "nope",
       });
       assert.equal(shape.status, 400);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    dir.cleanup();
+    sessions.cleanup();
+  }
+});
+
+test("PUT /api/plugins/{name}/options refuses a plugin that is not enabled", async () => {
+  const dir = makePluginsDir({ "opts.ts": OPTIONS_PLUGIN });
+  const sessions = tmpdir("tb-sessions-");
+  try {
+    const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
+    try {
+      const put = await api<{ detail?: string }>(
+        srv.base,
+        "PUT",
+        "/api/plugins/opts/options",
+        { options: { maxChars: 4 } },
+      );
+      assert.equal(put.status, 409);
+      assert.match(String(put.body?.detail ?? ""), /not enabled/);
+      // The rejected save must not opt the plugin in as a side effect.
+      const settings = await api<{ plugins: unknown }>(srv.base, "GET", "/api/settings");
+      assert.deepEqual(settings.body.plugins, []);
+
+      // After an explicit enable the same call succeeds.
+      const seed = await api(srv.base, "PUT", "/api/settings", { plugins: ["opts"] });
+      assert.equal(seed.status, 200);
+      const retry = await api<{ name: string; options: Record<string, unknown> }>(
+        srv.base,
+        "PUT",
+        "/api/plugins/opts/options",
+        { options: { maxChars: 4 } },
+      );
+      assert.equal(retry.status, 200);
+      assert.deepEqual(retry.body, { name: "opts", options: { maxChars: 4 } });
     } finally {
       await srv.close();
     }

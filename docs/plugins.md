@@ -223,7 +223,8 @@ not write settings or change the enabled selection.
 
 - **Discover and enable.** Every discovered code plugin appears as a card
   with an enable checkbox (staged until **Save**), description, per-scope
-  tool lines, hooks/MCP lines, version, and a per-plugin options editor.
+  tool lines, hooks/MCP lines and version. Only an enabled plugin shows its
+  options editor; a disabled card asks you to enable and Save it first.
   Options apply immediately when you use **Apply options** and are
   validated against the plugin's `configSchema`. A missing-selection
   warning appears when settings name a plugin that is not in the directory.
@@ -263,7 +264,7 @@ two-brothers plugins check --all --json
 |---|---|
 | Plugin not listed | Confirm the file is in the plugin directory (`--plugins-dir` / `TWO_BROTHERS_PLUGINS_DIR` / `<cwd>/plugins`), has a supported code-plugin name/extension or a bundle `plugin.json`, then use **Reload plugins** or `two-brothers plugins list`. |
 | Plugin failed to load | Open the load-error details in Settings → Plugins or run `two-brothers plugins check`; fix the reported import/register error and reload. |
-| Plugin options rejected | Check the inline options error; the value must satisfy the plugin's `configSchema`. Fix the value and apply again. |
+| Plugin options rejected | Check the inline options error; the value must satisfy the plugin's `configSchema`. Fix the value and apply again. If the card says the plugin is disabled, enable it and **Save** first: applying options never enables a plugin implicitly. |
 | "Selected plugin was not found" | The saved selection names a plugin that is not discovered. Re-enable an existing plugin, remove the stale name from settings, or restore the plugin file, then reload/check. |
 | Plugin file change not picked up | Click **Reload plugins** in Settings → Plugins, or restart the CLI/TUI process; normal runs do not hot-reload plugin files. |
 
@@ -425,11 +426,12 @@ Settings entries may carry per-plugin settings:
 - **UI.** Settings → Plugins shows the plugin directory, a **Reload plugins**
   action with a status line, and discovery cards for every code plugin.
   Each code-plugin card has an enable checkbox (staged until **Save**),
-  description, per-scope tool lines, hooks/MCP lines, version, and a
-  per-plugin options editor whose **Apply options** changes take effect
-  immediately and are validated against `configSchema`. The panel also
-  shows missing-selection warnings, always-on bundle cards with version and
-  surfaces, plugin notes (diagnostics), and load-error details.
+  description, per-scope tool lines, hooks/MCP lines and version. Only an
+  enabled plugin shows its per-plugin options editor; **Apply options**
+  changes take effect immediately and are validated against
+  `configSchema`. The panel also shows missing-selection warnings,
+  always-on bundle cards with version and surfaces, plugin notes
+  (diagnostics), and load-error details.
 - **Env aliases (deprecated).** `TWO_BROTHERS_PLUGINS_SENIOR` /
   `TWO_BROTHERS_PLUGINS_JUNIOR` (comma-separated) are still accepted as
   additive aliases merged into the shared set; like the other
@@ -481,11 +483,13 @@ Settings entries may carry per-plugin settings:
     path `loadPlugins` uses, persists it as the `{path, options}` entry in
     the shared `plugins` settings list, and reloads the manager so the new
     options apply to the next run (the same trigger as a plugins-carrying
-    settings save). Responses: `200 {name, options}` on success; `400` for
-    options rejected by the schema, a malformed body, or a declarative
-    bundle (bundles take no options); `404` for an unknown plugin; `409`
-    when the plugin is in `errors[]` (unavailable), with the recorded error
-    as the detail.
+    settings save). The plugin must already be in the persisted selection;
+    the route never enables a plugin as a side effect. Responses:
+    `200 {name, options}` on success; `400` for options rejected by the
+    schema, a malformed body, or a declarative bundle (bundles take no
+    options); `404` for an unknown plugin; `409` when the plugin is not
+    enabled or is in `errors[]` (unavailable), with the reason as the
+    detail.
   - `GET /api/settings` and the `PUT` response carry the effective shared
     selection under the top-level `plugins` key. `PUT /api/settings`
     accepts the shared list (with `{path, options}` entries) and a legacy

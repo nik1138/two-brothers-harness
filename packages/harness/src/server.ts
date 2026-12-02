@@ -4412,6 +4412,20 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       if (!check.ok) {
         throw new HttpError(400, `invalid options for plugin ${JSON.stringify(name)}: ${check.detail}`);
       }
+      // Options only ever refine an enabled plugin. Without this guard the
+      // persist step below would append `{path, options}` to the selection and
+      // silently opt the plugin in, executing its tools/hooks on the next run
+      // even though the operator never enabled it.
+      const enabled = savedPluginSelection.some((entry) => {
+        const entryName = typeof entry === "string" ? entry : entry.path;
+        return pluginNameOf(entryName) === name;
+      });
+      if (!enabled) {
+        throw new HttpError(
+          409,
+          `plugin ${JSON.stringify(name)} is not enabled; enable it before saving options`,
+        );
+      }
       // Replace (or append) the `{path, options}` entry in the persisted
       // selection; plain-name entries for this plugin upgrade to the object
       // form. Env overlay names keep riding on top and stay out of the file.

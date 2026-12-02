@@ -9446,6 +9446,18 @@ async function scenarioPlugins(runner) {
     )
     const enableInput = demoCard.locator('.plugin-enable')
     assert.equal(await enableInput.isChecked(), false, 'demo enable checkbox starts unchecked')
+    // Options belong to an enabled plugin: a disabled card must not offer an
+    // Apply control (options save would otherwise opt the plugin in silently).
+    assert.equal(
+      await demoCard.locator('#plugin-opt-demo-greeting').count(),
+      0,
+      'disabled plugin hides its options editor',
+    )
+    assert.match(
+      await demoCard.innerText(),
+      /Enable and Save this plugin to configure its options/,
+      'disabled plugin explains how to configure options',
+    )
 
     // c. Broken plugin load error.
     const brokenError = pane.locator('.plugin-error', {

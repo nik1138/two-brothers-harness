@@ -5230,52 +5230,29 @@ function pluginsUsageError(message: string, io: CliIO): number {
 }
 
 /**
- * Scan `<dir>` for discovered code plugin files and bundle directories without
- * importing any code. Mirrors `PLUGIN_FILE_NAME` / `PLUGIN_FILE_RE` in
- * `plugins.ts` (2026-12-02): a read-only filesystem glance, never a module load.
+ * Scan `<dir>` for discovered code plugin files without importing any code.
+ * Mirrors `PLUGIN_FILE_NAME` / `PLUGIN_FILE_RE` in `plugins.ts` (2026-12-02):
+ * a read-only filesystem glance, never a module load. Only regular directory
+ * entries count, matching the loader's `entry.isFile()` filter (a symlinked
+ * plugin file is not discovered by the loader either).
  */
 function scanPluginsDir(dir: string): {
   codeFiles: Array<{ name: string; file: string }>;
-  bundleDirs: Array<{ name: string; dir: string }>;
 } {
   const codeFiles: Array<{ name: string; file: string }> = [];
-  const bundleDirs: Array<{ name: string; dir: string }> = [];
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    return { codeFiles, bundleDirs };
+    return { codeFiles };
   }
   for (const entry of entries) {
+    if (!entry.isFile() || !PLUGIN_FILE_NAME.test(entry.name)) continue;
     const full = path.join(dir, entry.name);
-    let kind: "file" | "dir" | null = null;
-    if (entry.isFile()) kind = "file";
-    else if (entry.isDirectory()) kind = "dir";
-    else {
-      try {
-        const stat = fs.statSync(full);
-        if (stat.isFile()) kind = "file";
-        else if (stat.isDirectory()) kind = "dir";
-      } catch {
-        kind = null;
-      }
-    }
-    if (kind === "file" && PLUGIN_FILE_NAME.test(entry.name)) {
-      codeFiles.push({ name: pluginNameOf(full), file: path.resolve(full) });
-    } else if (kind === "dir") {
-      const manifest = path.join(full, "plugin.json");
-      try {
-        if (fs.statSync(manifest).isFile()) {
-          bundleDirs.push({ name: entry.name, dir: path.resolve(full) });
-        }
-      } catch {
-        // ignore: no bundle manifest
-      }
-    }
+    codeFiles.push({ name: pluginNameOf(full), file: path.resolve(full) });
   }
   codeFiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  bundleDirs.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { codeFiles, bundleDirs };
+  return { codeFiles };
 }
 
 async function buildPluginsReport(

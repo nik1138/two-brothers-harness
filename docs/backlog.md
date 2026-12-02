@@ -2365,7 +2365,7 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   enable and immediate options validated by `configSchema`, missing-selection
   warning, always-on bundle cards, plugin notes, load-error details); and
   read-only `two-brothers plugins list|check` CLI diagnostics. Evidence:
-  browser matrix **53 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **375.4 s**,
+  browser matrix **53 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **365.5 s**,
   web **910/910**, package **3 383 / 3 369 pass / 0 fail / 14 skipped**
   (Windows), WSL Ubuntu-24.04 **3 383 / 3 379 pass / 0 fail / 4 Windows-only
   skips**, CLI E2E **20/20**, faults **7/7**, typecheck/build green. No tag,
@@ -2378,7 +2378,9 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   lists every discovered code plugin as a card. Enablement is staged until
   **Save** so settings changes remain explicit; per-plugin options apply
   immediately through `PUT /api/plugins/{name}/options` and are validated
-  against `configSchema`.
+  against `configSchema`. Only an enabled plugin exposes its options editor,
+  and the route returns `409` for a plugin outside the persisted selection, so
+  applying options can never opt a plugin in as a side effect.
 - **Bundles stay always on.** Declarative bundles remain read-only/always-on in
   the panel, with version and surfaces shown; they take no options and cannot be
   disabled.
