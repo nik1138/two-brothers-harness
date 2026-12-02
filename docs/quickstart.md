@@ -493,9 +493,9 @@ the same hero appears inside a selected session that has no transcript yet.
    request fields are not. The backend refuses a Send now request with an honest
    409 when the task is not queued, there is no running or approval-parked run
    to receive it, the task text is empty or too long, the steering queue is
-   full, or the task was already sent. That queue is not steering: a queued
-   task normally starts only after the current run finishes, in order, and the
-   next one is followed automatically. Steering is the explicit neighbour of the
+   full, or the task was already sent. Apart from **Send now**, the queue is not
+   steering: a queued task normally starts only after the current run finishes,
+   in order, and the next one is followed automatically. Steering is the explicit neighbour of the
    queue — while the run is working (or parked on an approval) the composer
    shows **Steer run** (also `Alt+Enter`), which sends the draft to the
    **current** run and applies it at its next step: it never starts or queues a

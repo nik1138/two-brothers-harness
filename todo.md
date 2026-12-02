@@ -4,38 +4,37 @@ Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 (owner decision 2026-11-14). Landed work is **not** listed here — see
 `HANDOFF.md`, `docs/backlog.md`, `docs/release.md`, and the git log.
 
-Last updated: **2026-12-02** (program 10 merged).
+Last updated: **2026-12-02** (program 11 merged).
 
 ## Current state
 
-- `main` = `origin/main` = **`1690cab`** + this docs refresh, **pushed**.
-  Program 10 merged the plugin-UX work: discovery/reload API, the web
-  plugin-management panel, read-only `plugins list|check` CLI, a `plugins`
-  browser scenario and docs. **364 commits since `v0.0.2`.**
+- `main` = `origin/main` = **`626dc0b`** + this docs refresh, **pushed**.
+  Program 11 merged queued-task **Send now**: backend force API with
+  cancel-only-after-apply, queue-dock action, steer bubble chip, browser
+  scenario and docs. **377 commits since `v0.0.2`.**
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
   **No tag, publish, or version bump this session.** The GitHub Release
   *page* remains the one owner-manual step.
 - **CI**: the push triggered the GitHub workflow for the new `main`; results
   were **not observed** in this session (no `gh` CLI). The last observed green
   runs remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
-- **Program 10 is merged and reviewed.** `GET /api/plugins` reports the plugin
-  directory, per-plugin file/version/hooks/MCP servers and bundle surfaces;
-  `POST /api/plugins/reload` re-imports modules and bundles without writing
-  settings. Settings → Plugins is a discovery panel with staged enable,
-  enabled-only options editor, reload, notes/errors and always-on bundles.
-  `plugins list|check` are read-only and strict opt-in; `check --all` is the
-  explicit code-execution diagnostic. New browser scenario `plugins`.
-- **Programs 8–9 and earlier are merged**: session trash/Undo, `sessions gc`,
-  TUI `/runs`, archive, run-history API/dialog, lock, pin/filter, serve
-  log/rotation, metrics, support, runs CLI/report, and the program 3–6
-  recovery/security/operator work.
+- **Program 11 is merged.** A queued run gets **Send now** while the current
+  run is running or approval-parked; `POST /api/runs/{run_id}/force` steers its
+  task text into that run and cancels the queued run only once the text is
+  applied. Duplicate forces are rejected; only task text transfers. Steering
+  envelopes render with a **steer** chip and no raw marker. New browser
+  scenario `queue-force`.
+- **Programs 8–10 and earlier are merged**: plugin management UX, session
+  trash/Undo, `sessions gc`, TUI `/runs`, archive, run-history API/dialog,
+  lock, pin/filter, serve log/rotation, metrics, support, runs CLI/report, and
+  the program 3–6 recovery/security/operator work.
 - **Every other unmerged worktree/branch was re-audited against `3badd69` and
-  contains no unique work.** Nothing was removed — cleanup is D1. New program
-  10 lane and review worktrees remain (148 registered in total).
-- **Merged-tree gates (on `1690cab`)** — package suite **PASS**:
-  **3 384 tests / 3 370 pass / 0 fail / 14 skipped**; web **910/910**; web
-  build PASS; browser **53 PASS / 0 FAIL / 1 opt-in SKIP** in **363.1 s**.
-  **WSL Ubuntu-24.04**: **3 384 / 3 380 / 0 / 4 Windows-only skips** and
+  contains no unique work.** Nothing was removed — cleanup is D1. Program
+  10/11 lane and review worktrees remain (153 registered in total).
+- **Merged-tree gates (on `626dc0b`)** — package suite **PASS**:
+  **3 391 tests / 3 377 pass / 0 fail / 14 skipped**; web **914/914**; web
+  build PASS; browser **54 PASS / 0 FAIL / 1 opt-in SKIP** in **356.8 s**.
+  **WSL Ubuntu-24.04**: **3 391 / 3 387 / 0 / 4 Windows-only skips** and
   typecheck PASS; CLI E2E **20/20**, faults **7/7**, reference selftest PASS.
   Root `npm run check` **PASS** (122 dist files); offline smoke **PASS**. No
   release rehearsal this program (no packaging/version change).
@@ -69,40 +68,39 @@ Last updated: **2026-12-02** (program 10 merged).
 
 ## In flight
 
-Nothing is running and nothing is half-edited. All program-10 lanes and both
-review lanes are finished; worktree cleanup has **not** started.
+Nothing is running and nothing is half-edited. All program-11 lanes are
+finished; worktree cleanup has **not** started.
 
-## Completed this checkpoint (2026-12-02, plugin UX)
+## Completed this checkpoint (2026-12-02, queue Send now)
 
-- [x] **Plugin discovery/reload API** — directory/file/version/hooks/MCP
-      metadata, bundle surfaces, and `POST /api/plugins/reload` with no
-      settings side effects; concurrent reloads serialized.
-- [x] **Web plugin management panel** — discovery cards, staged enable with
-      state badges, enabled-only options editor, reload with status,
-      diagnostics/errors/missing-selection surfaces, always-on bundles.
-- [x] **Read-only CLI** — `plugins list` (exit 0) and `plugins check` (exit 1
-      on load error or missing selection) with `--all` as the explicit
-      code-execution diagnostic; unselected plugins are never imported by
-      default.
-- [x] **Opt-in hardening** — an options save can no longer enable a plugin
-      implicitly (server 409 + UI gating); staged enable asks for Save before
-      showing the editor.
-- [x] **Browser coverage** — hermetic `plugins` scenario (52 labels / 53
-      results); full matrix 53 PASS / 0 FAIL / 1 skip.
-- [x] **Docs** — plugins managing/CLI/API/troubleshooting, quickstart, testing
-      evidence, CHANGELOG, backlog decisions.
-- [x] **Final gates** — package 3 384/3 370/14, web 910/910, browser 53/0/1 in
-      363.1 s, WSL 3 384/3 380/4, CLI E2E 20/20, faults 7/7, smoke/check PASS.
+- [x] **Backend force semantics** — `RunManager.forceQueued`, per-steer
+      applied callbacks, `HarnessOptions.onSteerApplied`, `POST
+      /api/runs/{run_id}/force`, duplicate/stale guards, honest 404/409s.
+- [x] **Cancel only after apply** — the queued run is cancelled by the applied
+      callback; if the active run ends first the task stays queued and runs.
+- [x] **Web queue action** — per-row **Send now** with availability/forcing
+      states, no optimistic removal, honest notices, pending count.
+- [x] **Steering rendering** — operator steering shows as text with a **steer**
+      chip; raw `[[OPERATOR STEER]]` marker stripped (composer steering too).
+- [x] **Browser coverage** — hermetic `queue-force` (53 labels / 54 results);
+      full matrix 54 PASS / 0 FAIL / 1 skip.
+- [x] **Test determinism** — `session-pin` ordering waits; `queue-force`
+      queues through the API rather than racing the composer lock.
+- [x] **Docs** — quickstart queue/steering, testing evidence, CHANGELOG,
+      backlog decisions.
+- [x] **Final gates** — package 3 391/3 377/14, web 914/914, browser 54/0/1 in
+      356.8 s, WSL 3 391/3 387/4, CLI E2E 20/20, faults 7/7, smoke/check PASS.
 
 ## Next engineering work
 
 The safe integration queue is exhausted. The immediate sequence is
 owner-gated: release decisions A1–A2 → D1 worktree cleanup → A3b (only if the
 owner accepts the CLI/TUI contract break) → the design shelf. Optional
-polish, not blockers: plugin scaffold/install flow, a TUI plugin surface, a
-CLI E2E scenario for `plugins`, inline surfacing of the options 409 detail,
-promoting run-history to a TUI/route pane, the full per-surface keybinding
-co-live model, rewind E2E allowlist/shape nits. Do not start OAuth.
+polish, not blockers: a "Run next" queue reorder action, transferring
+mode/workspace on force (deliberately unsupported today), a TUI queue force
+surface, plugin scaffold/install, promoting run-history to a TUI/route pane,
+the full per-surface keybinding co-live model, rewind E2E allowlist/shape
+nits. Do not start OAuth.
 
 ## Deferred register (technical reasons; do not start without a payoff)
 
@@ -120,7 +118,7 @@ co-live model, rewind E2E allowlist/shape nits. Do not start OAuth.
 
 ## Smaller / deferred
 
-- [x] **CLOSED 2026-12-02 — program 10** (plugin UX): see above.
+- [x] **CLOSED 2026-12-02 — program 11** (queue Send now): see above.
 - [ ] Per-surface keybinding conflict model (only the three global chords are
       rebindable today).
 - [ ] Trash retention defaults/observability; promote run-history to a
