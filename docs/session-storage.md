@@ -27,6 +27,7 @@ Existing data is left untouched. To migrate once, stop any running `serve`/TUI
 writer, then move the directory:
 
 ```powershell
+New-Item -ItemType Directory -Force .two_brothers
 Move-Item sessions .two_brothers\sessions
 ```
 

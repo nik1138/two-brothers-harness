@@ -57,7 +57,8 @@ export function legacySessionsDirNotice(cwd: string): string | null {
   LEGACY_NOTICE_WARNED.add(resolvedCwd);
   return (
     `Found legacy sessions directory at ${legacy}; Two Brothers now defaults to ${next}. ` +
-    `Move it once with \`Move-Item sessions .two_brothers\\sessions\` (PowerShell) or \`mkdir -p .two_brothers && mv sessions .two_brothers/sessions\` (sh), ` +
+    `Move it once with \`New-Item -ItemType Directory -Force .two_brothers; Move-Item sessions .two_brothers\\sessions\` (PowerShell) or ` +
+    `\`mkdir -p .two_brothers && mv sessions .two_brothers/sessions\` (sh), ` +
     `or pass --sessions-dir sessions to keep the legacy location.`
   );
 }

@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { DATA_DIR_NAME, dataDir, defaultSessionsDir } from "../src/datadir.ts";
+import { DATA_DIR_NAME, dataDir, defaultSessionsDir, legacySessionsDirNotice } from "../src/datadir.ts";
 import { sessionsDirForCli } from "../src/cli.ts";
 import { createServer } from "../src/server.ts";
 
@@ -91,4 +91,55 @@ test("datadir: createServer() default uses <cwd>/.two_brothers/sessions", async 
     process.chdir(prev);
     cleanup(dir);
   }
+});
+
+test("datadir: legacySessionsDirNotice fires when legacy exists and default is absent", () => {
+  const dir = tmpdir();
+  try {
+    fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    const notice = legacySessionsDirNotice(dir);
+    assert.equal(typeof notice, "string");
+    assert.match(String(notice), /legacy sessions directory/i);
+    assert.match(String(notice), /New-Item -ItemType Directory -Force \.two_brothers; Move-Item sessions \.two_brothers\\sessions/);
+    assert.match(String(notice), /mkdir -p \.two_brothers && mv sessions \.two_brothers\/sessions/);
+    // No move/copy happened.
+    assert.equal(fs.existsSync(path.join(dir, "sessions")), true);
+    assert.equal(fs.existsSync(path.join(dir, ".two_brothers", "sessions")), false);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("datadir: legacySessionsDirNotice is once-per-process for the same cwd", () => {
+  const dir = tmpdir();
+  try {
+    fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    const first = legacySessionsDirNotice(dir);
+    const second = legacySessionsDirNotice(dir);
+    assert.equal(typeof first, "string");
+    assert.equal(second, null);
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("datadir: legacySessionsDirNotice returns null when default exists or legacy is absent", () => {
+  const withDefault = tmpdir();
+  const withoutLegacy = tmpdir();
+  try {
+    fs.mkdirSync(path.join(withDefault, "sessions"), { recursive: true });
+    fs.mkdirSync(path.join(withDefault, ".two_brothers", "sessions"), { recursive: true });
+    assert.equal(legacySessionsDirNotice(withDefault), null);
+
+    fs.mkdirSync(path.join(withoutLegacy, ".two_brothers"), { recursive: true });
+    assert.equal(legacySessionsDirNotice(withoutLegacy), null);
+  } finally {
+    cleanup(withDefault);
+    cleanup(withoutLegacy);
+  }
+});
+
+test("datadir: legacySessionsDirNotice is fail-soft", () => {
+  assert.equal(legacySessionsDirNotice(""), null);
+  assert.doesNotThrow(() => legacySessionsDirNotice("\0bad"));
 });

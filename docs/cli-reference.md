@@ -2244,7 +2244,7 @@ flushed immediately, so a crash loses at most the final, partially written line
 List sessions without opening the web workspace:
 
 ```powershell
-node dist/cli.js sessions                # the default ./sessions dir
+node dist/cli.js sessions                # the default <cwd>/.two_brothers/sessions dir
 node dist/cli.js sessions --sessions-dir path/to/dir
 ```
 

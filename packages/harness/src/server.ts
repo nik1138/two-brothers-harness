@@ -347,7 +347,7 @@ import {
 } from "./mcpstatus.ts";
 import { deriveTitle, SessionMetadataStore, sessionMetaPath } from "./metadata.ts";
 import { SessionLayout } from "./sessionlayout.ts";
-import { defaultSessionsDir, legacySessionsDirNotice } from "./datadir.ts";
+import { defaultSessionsDir } from "./datadir.ts";
 import {
   listTrash,
   moveSessionToTrash,
@@ -1454,10 +1454,6 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
     : defaultSessionsDir(process.cwd());
-  if (!options.sessionsDir) {
-    const legacyNotice = legacySessionsDirNotice(process.cwd());
-    if (legacyNotice) console.warn(legacyNotice);
-  }
   const serveLog = options.logFile
     ? new ServeLogWriter(options.logFile, { rotateBytes: options.logRotateBytes })
     : null;

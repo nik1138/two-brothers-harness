@@ -527,7 +527,7 @@ Settings entries may carry per-plugin settings:
   persisted it (web Settings / `PUT /api/settings`) or named it in the
   `TWO_BROTHERS_PLUGINS_SENIOR`/`_JUNIOR` env overlay. There are no
   `--plugin` flags. `--sessions-dir` on `run`/`chat` (default
-  `<cwd>/sessions`) picks the settings store to read; it does not redirect
+  `<cwd>/.two_brothers/sessions`) picks the settings store to read; it does not redirect
   `--session-file`. The read-only `plugins list|check` commands provide the
   same discovery/diagnostics view from the CLI (see
   [Managing plugins](#managing-plugins)); strict opt-in is unchanged, and

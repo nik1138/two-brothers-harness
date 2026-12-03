@@ -130,7 +130,7 @@ import {
   SessionLayout,
   SessionLayoutLockedError,
 } from "./sessionlayout.ts";
-import { DATA_DIR_NAME, defaultSessionsDir, legacySessionsDirNotice } from "./datadir.ts";
+import { defaultSessionsDir } from "./datadir.ts";
 import {
   inspectSessionWriterLock,
   unlockSessionWriterLock,
@@ -978,10 +978,6 @@ export function pluginsDirForCli(
  */
 export function sessionsDirForCli(values: Record<string, any>): string {
   const flag = typeof values["sessions-dir"] === "string" ? values["sessions-dir"].trim() : "";
-  if (!flag) {
-    const notice = legacySessionsDirNotice(process.cwd());
-    if (notice) console.warn(notice);
-  }
   return path.resolve(flag || defaultSessionsDir(process.cwd()));
 }
 

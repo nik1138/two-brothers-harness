@@ -205,6 +205,28 @@ test("rejects sensitive files", () => {
   }
 });
 
+test("sensitive final-component semantics: __pycache__ bare refused, .git bare allowed", () => {
+  assert.equal(isSensitivePath("__pycache__"), "__pycache__");
+  assert.equal(isSensitivePath("pkg/__pycache__"), "__pycache__");
+  assert.equal(isSensitivePath(".git"), null);
+  assert.equal(isSensitivePath("nested/.git"), null);
+  assert.equal(isSensitivePath(".git/config"), ".git");
+  assert.equal(isSensitivePath(".two_brothers"), ".two_brothers");
+
+  const { root, cleanup } = tmpdir();
+  try {
+    fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(root, "__pycache__"), { recursive: true });
+    const ws = new Workspace(root);
+    // Bare VCS dir remains resolvable (legacy behavior); non-VCS sensitive dirs do not.
+    assert.doesNotThrow(() => ws.resolve(".git"));
+    assert.throws(() => ws.resolve("__pycache__"), WorkspaceError);
+    assert.throws(() => ws.resolve(".two_brothers"), WorkspaceError);
+  } finally {
+    cleanup();
+  }
+});
+
 test(".two_brothers store is refused by workspace tools and excluded from file index", async () => {
   const { root, cleanup } = tmpdir();
   try {

@@ -394,6 +394,30 @@ test("spawned CLI: TWO_BROTHERS_JSON=1 matches bare --json output", () => {
   }
 });
 
+test("spawned CLI: legacy sessions/ in cwd does not pollute machine stderr", async () => {
+  await withTempDir(async (dir) => {
+    fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "3" };
+    for (const key of Object.keys(env)) {
+      if (key.startsWith("TWO_BROTHERS_") || key === "NO_COLOR") delete env[key];
+    }
+    for (const extra of [{ TWO_BROTHERS_JSON: "1" }, {}]) {
+      const args = ["run", "pick an approach", "--provider", "mock"];
+      if (!("TWO_BROTHERS_JSON" in extra)) args.push("--json");
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { ...env, ...extra },
+        timeout: 60_000,
+      });
+      assert.equal(result.status, 0, result.stderr ?? String(result.error));
+      assert.equal(result.stderr, "", "legacy sessions/ must not write machine stderr");
+      assert.equal(result.stdout.trim().split("\n").length, 1, "one machine line");
+    }
+  });
+});
+
 const MOCK_RUN_ARGS = ["run", "pick an approach", "--provider", "mock"] as const;
 
 test("run: text mode renders separated blocks, a ruled decision and the compact footer", async () => {
