@@ -62,28 +62,142 @@ function escapeAppleScriptString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+/**
+ * C# helper compiled at runtime with Add-Type. The folder dialog itself is a
+ * `#32770` top-level window created by this PowerShell process; when the
+ * process is spawned by the local server it is a background process with no
+ * foreground rights, so the dialog can open behind a fullscreen/always-on-top
+ * app and never become the foreground window (Windows refuses
+ * SetForegroundWindow for a background process).
+ *
+ * A background thread therefore watches for the real, visible, titled `#32770`
+ * of this process and re-asserts WS_EX_TOPMOST on it until the same handle has
+ * been promoted several ticks: SetWindowPos(HWND_TOPMOST) puts it above every
+ * normal window, BringWindowToTop raises it, and SetForegroundWindow (with an
+ * Alt nudge + AttachThreadInput fallback) is best-effort keyboard focus. The
+ * thread is bounded and never blocked on the modal dialog; the dialog remains
+ * usable if the helper failed to compile (PowerShell keeps `$promote` false).
+ */
+const WIN32_PROMOTE_CS = `using System;
+using System.Text;
+using System.Threading;
+using System.Runtime.InteropServices;
+public static class PickDialogWin {
+  private delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  private static volatile bool stopped;
+  private static int nudges;
+  private static IntPtr Find(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      uint p;
+      GetWindowThreadProcessId(h, out p);
+      if (p != pid || !IsWindowVisible(h)) return true;
+      var cls = new StringBuilder(64);
+      GetClassName(h, cls, 64);
+      if (cls.ToString() != "#32770") return true;
+      var txt = new StringBuilder(256);
+      GetWindowText(h, txt, 256);
+      if (txt.Length == 0) return true;
+      found = h;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+  private static bool Promote(IntPtr h) {
+    ShowWindow(h, 9);
+    bool topmost = SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+    BringWindowToTop(h);
+    if (!SetForegroundWindow(h) && nudges < 2) {
+      nudges++;
+      keybd_event(0x12, 0, 0, UIntPtr.Zero);
+      keybd_event(0x12, 0, 2, UIntPtr.Zero);
+      SetForegroundWindow(h);
+    }
+    if (GetForegroundWindow() != h) {
+      IntPtr current = GetForegroundWindow();
+      uint foregroundPid = 0;
+      // GetWindowThreadProcessId returns the thread id and writes the process
+      // id through the out parameter: fetch the thread here, never the PID.
+      uint foregroundThread = 0;
+      if (current != IntPtr.Zero) foregroundThread = GetWindowThreadProcessId(current, out foregroundPid);
+      uint me = GetCurrentThreadId();
+      if (foregroundThread != 0 && foregroundThread != me) {
+        // The window whose foreground rights we need is this promoter thread,
+        // so attach *it* to the foreground thread (not the dialog thread):
+        // AttachThreadInput only links the two queues it names.
+        bool attached = AttachThreadInput(me, foregroundThread, true);
+        try {
+          BringWindowToTop(h);
+          SetForegroundWindow(h);
+        } finally {
+          if (attached) AttachThreadInput(me, foregroundThread, false);
+        }
+      }
+    }
+    return topmost && IsWindowVisible(h) && IsWindow(h);
+  }
+  public static void Start(uint pid, int maxTicks) {
+    stopped = false;
+    nudges = 0;
+    var t = new Thread(delegate() {
+      IntPtr last = IntPtr.Zero;
+      int stable = 0;
+      for (int i = 0; i < maxTicks && !stopped; i++) {
+        IntPtr h = Find(pid);
+        if (h != IntPtr.Zero) {
+          bool ok = Promote(h);
+          if (h == last) stable++; else stable = 1;
+          last = h;
+          if (ok && stable >= 4) break;
+        } else {
+          last = IntPtr.Zero;
+          stable = 0;
+        }
+        Thread.Sleep(120);
+      }
+    });
+    t.IsBackground = true;
+    t.Start();
+  }
+  public static void Stop() { stopped = true; }
+}`;
+
 function win32Script(): string {
   // Read the initial path from env, never interpolate into the script.
+  // No owner form: the dialog is a normal top-level window; the runtime
+  // promoter makes it topmost and tries to give it keyboard focus.
+  const promoteAddType =
+    "try { Add-Type -TypeDefinition @'\n" +
+    WIN32_PROMOTE_CS +
+    "\n'@ -ErrorAction Stop; $promote = $true } catch { }";
   return [
     "Add-Type -AssemblyName System.Windows.Forms",
-    "Add-Type -AssemblyName System.Drawing",
     "$d = New-Object System.Windows.Forms.FolderBrowserDialog",
     "$d.ShowNewFolderButton = $true",
     "$d.Description = 'Select a workspace folder'",
     "$init = $env:TB_PICK_INITIAL",
     "if ($init -and (Test-Path -LiteralPath $init -PathType Container)) { $d.SelectedPath = $init }",
-    "$f = New-Object System.Windows.Forms.Form",
-    "$f.TopMost = $true",
-    "$f.ShowInTaskbar = $false",
-    "$f.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow",
-    "$f.Size = New-Object System.Drawing.Size(1,1)",
-    "$f.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
-    "$f.Location = New-Object System.Drawing.Point(-32000,-32000)",
-    "$f.Add_Shown({ $f.Activate() })",
-    "$f.Show()",
-    "$r = $d.ShowDialog($f)",
-    "$f.Close()",
-    "$f.Dispose()",
+    "$promote = $false",
+    promoteAddType,
+    // Bounded: ~12 s of ticks, stopping after the same dialog handle has been
+    // promoted four times. The WS_EX_TOPMOST flag persists after it stops.
+    "if ($promote) { [PickDialogWin]::Start([uint32][System.Diagnostics.Process]::GetCurrentProcess().Id, 100) }",
+    "$r = $d.ShowDialog()",
+    "if ($promote) { [PickDialogWin]::Stop() }",
     "if ($r -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath); exit 0 }",
     "exit 2",
   ].join("; ");
