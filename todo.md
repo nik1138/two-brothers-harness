@@ -10,36 +10,44 @@ TUI app-namespace keybindings, trash retention).
 
 ## Current state
 
-- `main` = `origin/main` at the program-13 checkpoint (pushed after the docs
-  refresh), **419 commits since `v0.0.2`**. Program 13 merged: queue **Run
+- `main` = `origin/main` at the program-13 checkpoint, **424 commits since
+  `v0.0.2`**. Program 13 merged: queue **Run
   next** + authoritative `queue_position`; native-dialog **Cancel**; plugin
   `scaffold`/`install` and the read-only TUI `/plugins`; `workspaces` CLI and
   TUI `/workspace` picker; TUI app-namespace keybindings (v2 `bindings` adds
   `find`/`agents`/`steer`/`external-edit`); 30-day trash retention default and
-  list summary.
+  list summary. Post-program: the Windows folder-dialog topmost fix and the
+  project-local **`.two_brothers`** data directory.
+- **Project-local data root**: default store is now
+  `<workspace-cwd>/.two_brothers/sessions` (all session JSONL, settings,
+  workspaces registry, trash, spill, undo, runtime, subagents). Explicit
+  `--sessions-dir` still wins. `.two_brothers` is a sensitive workspace path
+  for model tools. The live store was moved there on 2026-12-03.
 - **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
   **No tag, publish, or version bump this session.** The GitHub Release *page*
   remains the one owner-manual step.
 - **CI**: results were **not observed** (no `gh` CLI). Last observed green runs
   remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
-- **A live `serve` is running** on `127.0.0.1:8600` (pid **199764**, restarted
-  2026-12-03T09:10:59Z from the rebuilt dist after the Windows dialog fix) and
-  legitimately holds `packages/harness/sessions/.writer.json`. The previous
-  server (pid 217492) was stopped and its stale lock removed with
-  `sessions unlock` after verifying the pid was dead. `sessions lock` now
-  reports `live`; **do not unlock/remove it**.
-- **Merged-tree gates (Windows)**: package **3 451 tests / 3 437 pass / 0 fail
+- **A live `serve` is running** on `127.0.0.1:8600` (pid **151372**, restarted
+  2026-12-03T11:03:30Z from the rebuilt dist with the `.two_brothers` default)
+  and legitimately holds `packages/harness/.two_brothers/sessions/.writer.json`.
+  The previous server was stopped, its stale lock removed with `sessions
+  unlock --sessions-dir sessions`, and the legacy store moved to
+  `.two_brothers/sessions`. `sessions lock` reports `live`; **do not
+  unlock/remove it**.
+- **Merged-tree gates (Windows)**: package **3 464 tests / 3 450 pass / 0 fail
   / 14 skipped**, typecheck + build PASS; web **928/928**, `vue-tsc`/Vite
   build PASS; browser **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s**
   over **55 registry labels / 56 result names**; hermetic CLI E2E **20/20** on
   sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist
   files); release rehearsal **PASS 7/7**. **WSL (before the Windows-only
   picker fix): 3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** +
-  typecheck PASS.
+  typecheck PASS; the data-directory change was not re-run on WSL.
 - Packaging metadata unchanged: **428 files / 1.66 MB packed / 6.77 MB
   unpacked** (`docs/release.md` figures stay current).
-- **D1 audit (read-only):** **166** registered worktrees (158 pre-existing + 8
-  program-13 lanes). The inventory at `.tmp/d1-inventory-2026-12-03.md` found
+- **D1 audit (read-only):** **170** registered worktrees (158 pre-existing + 12
+  program-13/Windows/data-dir lanes). The inventory at
+  `.tmp/d1-inventory-2026-12-03.md` found
   **5 worktrees/branches with commits not on `main`** — `test-stream-scroll-touch`,
   `docs-release-e2e-count`, `fix-stream-follow-touch-test`, `test-stream-scroll`,
   `docs-dev-reviewed-status` — plus the old `dev` branch (75 unmerged commits).
@@ -60,9 +68,14 @@ TUI app-namespace keybindings, trash retention).
   folder dialog** button settled the request. Independent browser passes 6/7
   and the lead's live API probe proved it; the earlier manual attempt found
   the original behind-the-app bug.
-- [x] **Writer-lock state** — the previous live server was stopped for the
-  dialog upgrade; its dead-pid lock was verified stale and removed with
-  `sessions unlock`; the new `serve` (pid 199764) holds a live lock.
+- [x] **Writer-lock state** — the previous live servers were stopped for the
+  dialog upgrade and the `.two_brothers` migration; each dead-pid lock was
+  verified stale and removed with `sessions unlock`; the current `serve`
+  (pid 151372) holds a live lock in `.two_brothers/sessions`.
+- [x] **Move the live store under `.two_brothers`** — stopped the server,
+  unlocked the legacy store, created `packages/harness/.two_brothers`, moved
+  `sessions` to `.two_brothers/sessions`, restarted from the rebuilt dist; the
+  API lists all 5 sessions and `/api/health` is OK.
 - [ ] **Confirm the live provider key and role settings** (see the shape audit
   above). The app is currently pointed at the local `lmstudio` endpoint; if the
   intended models differ, change them in Settings.
@@ -104,6 +117,9 @@ TUI app-namespace keybindings, trash retention).
   omitted; list summary (count, oldest age, window); no automatic deletion.
 - [x] **Rewind E2E hardening** — documented JSON shape, derived counts, 1/100
   allowlist boundaries, non-integer/JSON-injection rejection.
+- [x] **Project-local `.two_brothers` data directory** — default store
+  `<cwd>/.two_brothers/sessions`; explicit `--sessions-dir` wins; live store
+  migrated; `.two_brothers` refused by workspace tools; docs/tests updated.
 - [x] **Docs + evidence** — cli-reference, quickstart, plugins, keyboard,
   session-storage, troubleshooting, testing, backlog decisions, CHANGELOG,
   HANDOFF, this file.

@@ -23,16 +23,16 @@ Edge headless.
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` at the program-13 checkpoint + the Windows picker fix merge; **419 commits since `v0.0.2`** |
+| Branch / HEAD | `main` = `origin/main` at the program-13 checkpoint + the Windows picker fix + the `.two_brothers` data-dir merge; **424 commits since `v0.0.2`** |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
-| This session | **Program 13** (2026-12-03): queue **Run next** + additive `queue_position`; loopback native-dialog **Cancel** via `AbortSignal`; plugin `scaffold`/`install` + read-only TUI `/plugins`; `workspaces list\|add\|remove\|rename` + TUI `/workspace` picker; TUI app-namespace keybindings (`find`/`agents`/`steer`/`external-edit`, v2 `bindings`); 30-day trash retention default + list summary; rewind E2E shape/allowlist hardening. Then the **Windows folder-dialog visibility fix** (topmost promoter, corrected focus fallback) and the live-server restart on the rebuilt dist. Docs refreshed; no dependencies, packaging or version change. **Nothing removed; no branch deleted.** |
+| This session | **Program 13** (2026-12-03): queue **Run next** + additive `queue_position`; loopback native-dialog **Cancel** via `AbortSignal`; plugin `scaffold`/`install` + read-only TUI `/plugins`; `workspaces list\|add\|remove\|rename` + TUI `/workspace` picker; TUI app-namespace keybindings (`find`/`agents`/`steer`/`external-edit`, v2 `bindings`); 30-day trash retention default + list summary; rewind E2E shape/allowlist hardening. Then the **Windows folder-dialog visibility fix** (topmost promoter, corrected focus fallback) and the **project-local `.two_brothers` data directory** (default store `<cwd>/.two_brothers/sessions`, explicit override, live store migrated). Docs refreshed; no dependencies, packaging or version change. **Nothing removed; no branch deleted.** |
 | CI | Results **not observed** (no `gh` CLI). Last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Full package suite **PASS**: **3 451 tests / 3 437 pass / 0 fail / 14 skipped**, exact `node` exit **0**; typecheck/build PASS. Web suite **928/928**, `vue-tsc`/Vite build PASS. Browser matrix **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s** over **55 registry labels / 56 result names**. CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist files). **Release rehearsal PASS 7/7 in 785.5 s** (clean tree → build/check → smoke → tarball 7/7 → pack:check → browser **379.3 s / 0 failures** → clean tree). Picker fix follow-up: targeted **25/25** + full suite above |
+| Merged-tree package gate | Full package suite **PASS**: **3 464 tests / 3 450 pass / 0 fail / 14 skipped**, exact `node` exit **0**; typecheck/build PASS. Web suite **928/928**, `vue-tsc`/Vite build PASS. Browser matrix **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s** over **55 registry labels / 56 result names**. CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist files). **Release rehearsal PASS 7/7 in 785.5 s** (clean tree → build/check → smoke → tarball 7/7 → pack:check → browser **379.3 s / 0 failures** → clean tree). Picker/data-dir follow-ups: targeted suites + full suite above; CLI E2E 20/20 after the data-dir merge |
 | Linux / WSL | **PASS** on the merged tree (WSL Ubuntu-24.04, Node v24.16.0): full suite **3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** in **327.8 s**, and `tsc --noEmit` PASS (`.tmp/wsl-final.log` / `/tmp/wsl-run2.log`) |
 | Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; the full release rehearsal passed 7/7 (no publish/tag) |
-| Live serve | **Running**: `127.0.0.1:8600`, pid **199764**, restarted 2026-12-03T09:10:59Z from the rebuilt dist after the dialog fix; holding a **live** writer lock. The previous server (pid 217492) was stopped and its stale lock removed after verifying the pid was dead. Do not `sessions unlock` while this server runs |
+| Live serve | **Running**: `127.0.0.1:8600`, pid **151372**, restarted 2026-12-03T11:03:30Z from the rebuilt dist with the `.two_brothers` default; holding a **live** writer lock at `packages/harness/.two_brothers/sessions/.writer.json`. The legacy store was moved there after a clean stop/unlock; do not `sessions unlock` while this server runs |
 | Provider settings | Shape audit 2026-12-03: roles `lmstudio` + `http://localhost:1234/v1` + `lfm3-1.7b`; one encrypted `opencode-go` key and the `lmstudio` provider (including `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`, `ternary-bonsai-2.5-27b`) are stored. The owner should confirm these are the intended live-app settings |
-| Worktrees | **166** registered (158 pre-existing + 8 program-13 lanes); **nothing removed**. Read-only audit `.tmp/d1-inventory-2026-12-03.md` found 5 worktrees/branches with unmerged commits and the old `dev` branch (75), contradicting the 2026-12-02 "no unique work" claim — re-audit before D1 cleanup |
+| Worktrees | **170** registered (158 pre-existing + program-13/Windows/data-dir lanes); **nothing removed**. Read-only audit `.tmp/d1-inventory-2026-12-03.md` / `.tmp/d1-reaudit-2026-12-03.md` found 5 worktrees/branches with unmerged commits and the old `dev` branch (75), contradicting the 2026-12-02 "no unique work" claim — re-audit before D1 cleanup |
 
 ## Program 13 (2026-12-03, quality/polish wave)
 
@@ -74,6 +74,40 @@ Edge headless.
   Windows-only skips** in 327.8 s plus typecheck PASS. The live serve
   prevented a real-store `sessions gc`/`sessions unlock` (a copy was used for
   the dry-run).
+
+## Project-local `.two_brothers` data directory (2026-12-03)
+
+- **Requirement:** all project runtime data for a workspace lives in a
+  `.two_brothers` folder instead of `sessions/`.
+- **Layout:** data root `<cwd>/.two_brothers`; sessions store
+  `<cwd>/.two_brothers/sessions` (existing store layout unchanged: settings,
+  workspaces registry, session JSONL, meta, trash, spill, undo, runtime,
+  subagents, lock). Explicit `--sessions-dir` / `ServerOptions.sessionsDir` /
+  TUI `sessionsDir` still win.
+- **Code:** new `src/datadir.ts` (`DATA_DIR_NAME`, `dataDir`,
+  `defaultSessionsDir`, optional `legacySessionsDirNotice` helper with no
+  ambient wiring); server/CLI/TUI/configview/doctor/supportbundle defaults
+  updated; `.gitignore` covers `/.two_brothers/` and
+  `/packages/harness/.two_brothers/`.
+- **Security:** `.two_brothers` is in `SENSITIVE_DIRS`; workspace read/list/
+  search/index tools refuse or skip it (case-insensitive), so the model cannot
+  read transcripts/settings through workspace tools. Explicit
+  `--sessions-dir sessions` keeps the legacy store usable but that path is not
+  covered by the `.two_brothers` boundary.
+- **Reviews:** first review requested changes for an ambient legacy notice that
+  polluted machine stderr (and a broken PowerShell `Move-Item` without the
+  parent directory); follow-up removed the ambient notice, fixed the migration
+  command and stale docs, added sensitive/notice tests; a final test was made
+  cwd-independent.
+- **Live migration:** stopped the old server (pid 199764), verified/unlocked
+  its stale lock with `--sessions-dir sessions`, created
+  `packages/harness/.two_brothers`, moved `sessions` to
+  `.two_brothers/sessions`, restarted on the rebuilt dist (pid 151372).
+  `/api/health` OK and `/api/sessions` returned all 5 sessions from the new
+  path; the legacy `packages/harness/sessions` no longer exists.
+- **Tests:** `datadir` suite registered; workspace sensitive-final and index
+  exclusion pinned; full package suite **3 464 / 3 450 pass / 0 fail / 14
+  skipped**; CLI E2E **20/20**; typecheck/build PASS.
 
 ## Windows folder-dialog fix (2026-12-03, after program 13)
 

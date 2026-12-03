@@ -49,6 +49,12 @@ Update this file when an item ships or changes shape.
   `AttachThreadInput` fallback). The dialog is a topmost window for its
   lifetime; cancel/path/initial-path/New-Folder contracts are unchanged. See
   `HANDOFF.md` “Windows folder-dialog fix”.
+- **Runtime data is project-local under `.two_brothers`.** The default store is
+  `<workspace-cwd>/.two_brothers/sessions` (layout unchanged); explicit
+  `--sessions-dir` still overrides. Existing `sessions/` stores are never
+  auto-moved; the migration is a documented one-time move. `.two_brothers` is
+  a sensitive workspace directory for model tools. See
+  `docs/session-storage.md`.
 
 
 ## Design requirements
