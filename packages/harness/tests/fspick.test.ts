@@ -58,6 +58,30 @@ function fakeChild(options: {
 }
 
 
+test("pickDirectoryCommands: win32 promotes the real dialog instead of an offscreen owner", () => {
+  const cmds = pickDirectoryCommands("win32", "C:\\Users\\alice\\workspace");
+  assert.equal(cmds.length, 1);
+  const cmd = cmds[0];
+  assert.equal(cmd.args.length, 6, "the script must stay one -Command argument");
+  const script = cmd.args[5] ?? "";
+  // The dialog is still the real WinForms picker with New Folder support.
+  assert.match(script, /FolderBrowserDialog/);
+  assert.match(script, /ShowNewFolderButton\s*=\s*\$true/);
+  // The regression: an offscreen/topmost owner form was not enough - the
+  // dialog opened behind a fullscreen app with no foreground rights. The
+  // picker now promotes the dialog window itself.
+  assert.doesNotMatch(script, /New-Object System\.Windows\.Forms\.Form/);
+  assert.match(script, /\$d\.ShowDialog\(\)/);
+  assert.match(script, /EnumWindows/);
+  assert.match(script, /#32770/);
+  assert.match(script, /IsWindowVisible/);
+  assert.match(script, /SetWindowPos\(h, new IntPtr\(-1\)/);
+  assert.match(script, /BringWindowToTop/);
+  assert.match(script, /SetForegroundWindow/);
+  assert.match(script, /AttachThreadInput/);
+  assert.match(script, /GetCurrentProcess\(\)\.Id/);
+});
+
 test("pickDirectoryCommands: win32 uses FolderBrowserDialog with env initial path", () => {
   const initial = "C:\\Users\\alice\\workspace";
   const cmds = pickDirectoryCommands("win32", initial);
