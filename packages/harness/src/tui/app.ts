@@ -101,6 +101,7 @@ import {
   type SubagentRole,
 } from "../subagent.ts";
 import { Workspace, WorkspaceRegistry, type RegisteredWorkspace } from "../workspace.ts";
+import { defaultSessionsDir } from "../datadir.ts";
 import { sanitizeTodos, type TodoItem } from "../todos.ts";
 import {
   indexWorkspaceFiles,
@@ -1234,7 +1235,7 @@ export async function loadTuiResources(options: {
 }): Promise<TuiResources> {
   const pluginSelection = resolvePluginSelection(
     new SettingsStore(
-      path.join(options.sessionsDir ?? path.join(process.cwd(), "sessions"), "settings.json"),
+      path.join(options.sessionsDir ?? defaultSessionsDir(process.cwd()), "settings.json"),
     ),
   );
   let plugins: PluginManager | null = null;
@@ -1891,7 +1892,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   }
 
   const cwd = options.cwd ?? process.cwd();
-  const sessionsDir = options.sessionsDir ?? path.join(cwd, "sessions");
+  const sessionsDir = options.sessionsDir ?? defaultSessionsDir(cwd);
 
   const resources = await loadTuiResources({
     cfg: sessionCfg,
@@ -6743,7 +6744,7 @@ export function createTerminalClipboardWriter(
  */
 export async function runTuiApp(options: TuiAppOptions): Promise<number> {
   const sessionsDir =
-    options.sessionsDir ?? path.join(options.cwd ?? process.cwd(), "sessions");
+    options.sessionsDir ?? defaultSessionsDir(options.cwd ?? process.cwd());
   const layout = new SessionLayout(sessionsDir);
   let release: (() => void) | null = null;
   try {

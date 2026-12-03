@@ -35,6 +35,7 @@ import {
   isSensitivePath,
   makeDiff,
 } from "../src/workspace.ts";
+import { indexWorkspaceFiles } from "../src/workspacefiles.ts";
 import { approvalPairKey } from "../src/runevents.ts";
 import { resolveConfig } from "../src/config.ts";
 import { SENIOR_VERIFY_TOOL_NAMES, TwoBrothersHarness } from "../src/harness.ts";
@@ -195,8 +196,68 @@ test("rejects sensitive files", () => {
     assert.throws(() => ws.resolve(".env"), WorkspaceError);
     assert.throws(() => ws.resolve("keys/server.pem"), WorkspaceError);
     assert.throws(() => ws.resolve(".ssh/id_rsa"), WorkspaceError);
+    assert.throws(() => ws.resolve(".two_brothers/sessions/demo.jsonl"), WorkspaceError);
     assert.equal(isSensitivePath("sub/.env"), ".env");
+    assert.equal(isSensitivePath(".two_brothers/sessions/settings.json"), ".two_brothers");
     assert.equal(isSensitivePath("src/main.py"), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("sensitive final-component semantics: __pycache__ bare refused, .git bare allowed", () => {
+  assert.equal(isSensitivePath("__pycache__"), "__pycache__");
+  assert.equal(isSensitivePath("pkg/__pycache__"), "__pycache__");
+  assert.equal(isSensitivePath(".git"), null);
+  assert.equal(isSensitivePath("nested/.git"), null);
+  assert.equal(isSensitivePath(".git/config"), ".git");
+  assert.equal(isSensitivePath(".two_brothers"), ".two_brothers");
+
+  const { root, cleanup } = tmpdir();
+  try {
+    fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(root, "__pycache__"), { recursive: true });
+    const ws = new Workspace(root);
+    // Bare VCS dir remains resolvable (legacy behavior); non-VCS sensitive dirs do not.
+    assert.doesNotThrow(() => ws.resolve(".git"));
+    assert.throws(() => ws.resolve("__pycache__"), WorkspaceError);
+    assert.throws(() => ws.resolve(".two_brothers"), WorkspaceError);
+  } finally {
+    cleanup();
+  }
+});
+
+test(".two_brothers store is refused by workspace tools and excluded from file index", async () => {
+  const { root, cleanup } = tmpdir();
+  try {
+    fs.mkdirSync(path.join(root, ".two_brothers", "sessions"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, ".two_brothers", "sessions", "demo.jsonl"),
+      '{"seq":1}\n',
+      "utf-8",
+    );
+    fs.writeFileSync(path.join(root, "visible.txt"), "ok", "utf-8");
+    const ws = approved(root);
+
+    const read = await ws.read_file(".two_brothers/sessions/demo.jsonl");
+    assert.equal(read.status, "error");
+    assert.match(String(read.error), /sensitive/i);
+
+    const listed = await ws.list_dir(".two_brothers");
+    assert.equal(listed.status, "error");
+    assert.match(String(listed.error), /sensitive/i);
+
+    const search = await ws.search_text('{"seq":1}');
+    const matches = Array.isArray(search.matches) ? search.matches : [];
+    assert.equal(
+      matches.some((m) => String((m as { path?: string }).path ?? "").includes(".two_brothers")),
+      false,
+    );
+
+    const index = indexWorkspaceFiles(root);
+    const paths = index.files.map((file) => file.path);
+    assert.equal(paths.includes(".two_brothers/sessions/demo.jsonl"), false);
+    assert.equal(paths.includes("visible.txt"), true);
   } finally {
     cleanup();
   }

@@ -9,13 +9,13 @@
  *   node src/cli.ts chat [flags]
  *   node src/cli.ts tui [task] [flags]
  *   node src/cli.ts help [command | --all]
- *   node src/cli.ts sessions [--sessions-dir sessions] [--json] [--limit N]
+ *   node src/cli.ts sessions [--sessions-dir <dir>] [--json] [--limit N]
  *   node src/cli.ts sessions show <name> [--json] [--limit N]
  *   node src/cli.ts config [--json] [provider flags]
  *   node src/cli.ts selftest
  *   node src/cli.ts models --base-url <url> [--api-key <key>] [--json]
- *   node src/cli.ts onboard [--sessions-dir sessions] [--preset <id>] [--non-interactive]
- *   node src/cli.ts doctor [--json] [--sessions-dir sessions] [--timeout <s>]
+ *   node src/cli.ts onboard [--sessions-dir <dir>] [--preset <id>] [--non-interactive]
+ *   node src/cli.ts doctor [--json] [--sessions-dir <dir>] [--timeout <s>]
  *   node src/cli.ts completions <bash|zsh|fish|powershell>
  */
 import * as fs from "node:fs";
@@ -130,6 +130,7 @@ import {
   SessionLayout,
   SessionLayoutLockedError,
 } from "./sessionlayout.ts";
+import { defaultSessionsDir } from "./datadir.ts";
 import {
   inspectSessionWriterLock,
   unlockSessionWriterLock,
@@ -302,7 +303,7 @@ export const OPTIONS = {
   /**
    * The sessions directory whose `settings.json` supplies the persisted
    * plugin selection for `run`/`chat`/`tui` (strict opt-in; default
-   * `<cwd>/sessions`). The store commands (`serve`, `sessions`, `spill`,
+   * `<cwd>/.two_brothers/sessions`). The store commands (`serve`, `sessions`, `spill`,
    * `doctor`, `config`, `onboard`) declare their own `--sessions-dir` with
    * the store-owning meaning. Read-only here: run/chat never take the store's
    * single-writer lock.
@@ -969,7 +970,7 @@ export function pluginsDirForCli(
 
 /**
  * Sessions directory for the persisted settings read: `--sessions-dir` >
- * `<cwd>/sessions`. `run`/`chat`/`tui` resolve the strict opt-in plugin
+ * `<cwd>/.two_brothers/sessions`. `run`/`chat`/`tui` resolve the strict opt-in plugin
  * selection from `<dir>/settings.json` (shared resolver, same as `serve`);
  * the flag does NOT redirect `--session-file` — it only picks the settings
  * store to read. Never creates the directory (a missing store reads as an
@@ -977,7 +978,7 @@ export function pluginsDirForCli(
  */
 export function sessionsDirForCli(values: Record<string, any>): string {
   const flag = typeof values["sessions-dir"] === "string" ? values["sessions-dir"].trim() : "";
-  return path.resolve(flag || path.join(process.cwd(), "sessions"));
+  return path.resolve(flag || defaultSessionsDir(process.cwd()));
 }
 
 /**
@@ -997,7 +998,7 @@ export function pluginSelectionForCli(values: Record<string, any>): PluginSelect
  * `TWO_BROTHERS_SKILLS_DIR` (roots separated by the OS path-list separator —
  * `;` on Windows, `:` elsewhere), then `<cwd>/skills`,
  * `<sessionsDir>/skills` (the store `--sessions-dir` names, default
- * `<cwd>/sessions`) and `~/.two-brothers/skills`. `discoverSkills` ignores
+ * `<cwd>/.two_brothers/sessions`) and `~/.two-brothers/skills`. `discoverSkills` ignores
  * missing roots and dedupes by resolved path.
  */
 export function skillsRootsForCli(
@@ -2125,7 +2126,7 @@ function buildDryRunPlan(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"].trim()
-      : "sessions";
+      : defaultSessionsDir(process.cwd());
   return {
     dryRun: true,
     command,
@@ -2266,7 +2267,12 @@ async function doRun(
   if (budgetProblem !== null) return reportRunBudgetCliProblem("run", budgetProblem, io);
   let acceptance: AcceptanceConfig;
   try {
-    acceptance = acceptanceConfigForCli(values, values["sessions-dir"] ?? "sessions");
+    acceptance = acceptanceConfigForCli(
+      values,
+      typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+        ? values["sessions-dir"].trim()
+        : defaultSessionsDir(process.cwd()),
+    );
   } catch (exc) {
     return reportAcceptanceConfigProblem("run", exc, io);
   }
@@ -2463,7 +2469,12 @@ async function doChat(
   if (budgetProblem !== null) return reportRunBudgetCliProblem("chat", budgetProblem, io);
   let acceptance: AcceptanceConfig;
   try {
-    acceptance = acceptanceConfigForCli(values, values["sessions-dir"] ?? "sessions");
+    acceptance = acceptanceConfigForCli(
+      values,
+      typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+        ? values["sessions-dir"].trim()
+        : defaultSessionsDir(process.cwd()),
+    );
   } catch (exc) {
     return reportAcceptanceConfigProblem("chat", exc, io);
   }
@@ -2947,7 +2958,7 @@ async function doTui(
   }
   const initialTask = positionals.join(" ").trim();
   const workspace = typeof values.workspace === "string" ? values.workspace.trim() : "";
-  // `--sessions-dir <dir>` overrides the default `<cwd>/sessions` store for this
+  // `--sessions-dir <dir>` overrides the default `<cwd>/.two_brothers/sessions` store for this
   // TUI process (the store whose single-writer lock the TUI holds).
   const sessionsDir =
     typeof values["sessions-dir"] === "string" ? values["sessions-dir"].trim() : "";
@@ -2955,7 +2966,7 @@ async function doTui(
   try {
     acceptance = acceptanceConfigForCli(
       values,
-      sessionsDir !== "" ? sessionsDir : path.join(process.cwd(), "sessions"),
+      sessionsDir !== "" ? sessionsDir : defaultSessionsDir(process.cwd()),
     );
   } catch (exc) {
     return reportAcceptanceConfigProblem("tui", exc, io);
@@ -4587,7 +4598,7 @@ async function doSessions(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"]
-      : "sessions";
+      : defaultSessionsDir(process.cwd());
   const limitResult = parseLimit(values.limit, io);
   if (!limitResult.ok) return 2;
   const jsonMode = values.json === true;
@@ -4775,7 +4786,7 @@ async function doRuns(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"].trim()
-      : "sessions";
+      : defaultSessionsDir(process.cwd());
   const jsonMode = values.json === true;
   const formatRaw = typeof values.format === "string" ? values.format.trim().toLowerCase() : "";
   const outRaw = typeof values.out === "string" ? values.out.trim() : "";
@@ -5158,7 +5169,7 @@ function doSpill(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"]
-      : "sessions";
+      : defaultSessionsDir(process.cwd());
   const jsonMode = values.json === true;
   const subcommand = positionals[0];
   if (subcommand === undefined) {
@@ -5438,7 +5449,7 @@ async function doWorkspaces(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"]
-      : path.join(process.cwd(), "sessions");
+      : defaultSessionsDir(process.cwd());
   const jsonMode = values.json === true;
   const pick = values.pick === true;
   const dryRun = values["dry-run"] === true;
@@ -6067,7 +6078,7 @@ async function doSupport(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"].trim()
-      : "sessions";
+      : defaultSessionsDir(process.cwd());
   const out = typeof values.out === "string" ? values.out : undefined;
   const force = values.force === true;
   try {
@@ -6149,7 +6160,10 @@ async function doDoctor(
   }
   const report = await runDoctor({
     config: cfg,
-    sessionsDir: values["sessions-dir"] ?? "sessions",
+    sessionsDir:
+      typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+        ? values["sessions-dir"].trim()
+        : defaultSessionsDir(process.cwd()),
     cwd: process.cwd(),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   });
@@ -6233,7 +6247,7 @@ function doConfig(
   const sessionsDir =
     typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
       ? values["sessions-dir"].trim()
-      : "sessions";
+      : defaultSessionsDir(process.cwd());
   const store = new SettingsStore(path.join(sessionsDir, "settings.json"));
   const view = buildConfigView({
     config: cfg,
@@ -6448,7 +6462,10 @@ async function doServe(
   const app = createServer({
     // CLI flags (applied per run via the config factory) > env > persisted.
     configFactory: () => resolveConfig(argsToConfigArgs(values)),
-    sessionsDir: values["sessions-dir"] ?? "sessions",
+    sessionsDir:
+      typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+        ? values["sessions-dir"].trim()
+        : defaultSessionsDir(process.cwd()),
     workers: workers !== undefined && Number.isFinite(workers) ? workers : undefined,
     ...(pluginsDirFlag ? { pluginsDir: path.resolve(pluginsDirFlag) } : {}),
     skillsDirs: skillsRootsForCli(values),
@@ -6460,9 +6477,13 @@ async function doServe(
     ...(logFile !== undefined ? { logFile } : {}),
   });
   const server = await app.listen(host, port);
+  const resolvedSessionsDir =
+    typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+      ? path.resolve(values["sessions-dir"].trim())
+      : defaultSessionsDir(process.cwd());
   io.log(
     `Two Brothers server on http://${host}:${port} ` +
-      `(sessions: ${path.resolve(values["sessions-dir"] ?? "sessions")})`,
+      `(sessions: ${resolvedSessionsDir})`,
   );
   // Serve until interrupted. SIGINT/SIGTERM (and SIGHUP on POSIX) run a
   // graceful shutdown: cooperatively cancel in-flight runs, end SSE
@@ -6687,7 +6708,10 @@ async function doOnboard(
     io.log(renderCommandHelp("onboard", style));
     return 0;
   }
-  const sessionsDir = values["sessions-dir"] ?? "sessions";
+  const sessionsDir =
+    typeof values["sessions-dir"] === "string" && values["sessions-dir"].trim()
+      ? values["sessions-dir"].trim()
+      : defaultSessionsDir(process.cwd());
   const store = new SettingsStore(path.join(sessionsDir, "settings.json"));
   const existing = store.read();
   const nonInteractive = values["non-interactive"] === true;

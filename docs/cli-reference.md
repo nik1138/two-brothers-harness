@@ -497,7 +497,7 @@ rotating tip returns when the transient budget runs out.
 
 The TUI resolves provider connections exactly like `serve`: it reads the
 persisted settings store in the TUI's sessions directory
-(`<cwd>/sessions/settings.json` by default — the same file the web Settings,
+(`<cwd>/.two_brothers/sessions/settings.json` by default — the same file the web Settings,
 `serve` and `onboard` write; API keys encrypted at rest) at startup
 and re-resolves before every turn and compaction. Persisted presets, manual
 fields and stored keys therefore drive the turn harness, the `/compact`
@@ -623,7 +623,7 @@ is served, metadata only, at `GET /api/commands` (`baseCommands`).
 
 ### `sessions`
 
-List the JSONL session files of a sessions directory (default `sessions`)
+List the JSONL session files of a sessions directory (default `<cwd>/.two_brothers/sessions`)
 with readable titles derived from the first operator message, envelope counts
 and the last-modified time. Mostly read-only: listing, `show`, `search`, `export` and `sessions lock`
 never change a file; `sessions fork` creates a new session file (the source is
@@ -1206,7 +1206,7 @@ available in the web workspace picker and the TUI `/workspace` picker.
 | `workspaces remove <id>` | remove only the registry entry; files are never touched; `--dry-run` prints the plan and writes nothing |
 | `workspaces rename <id> <name>` | change only the display name (trimmed, capped at 120 characters); order is preserved |
 
-`--sessions-dir` defaults to `<cwd>/sessions`. The command is separate from
+`--sessions-dir` defaults to `<cwd>/.two_brothers/sessions`. The command is separate from
 `sessions`: it manages workspace directories, not session files.
 
 ```powershell
@@ -1232,7 +1232,7 @@ node dist/cli.js runs show <run_id> [--sessions-dir <dir>] [--format text|json|m
 
 | Option | Description |
 |---|---|
-| `--sessions-dir <dir>` | Sessions directory to read (default `sessions`). |
+| `--sessions-dir <dir>` | Sessions directory to read (default `<cwd>/.two_brothers/sessions`). |
 | `--session <name>` | `runs list`: only runs from this session name (with or without `.jsonl`). |
 | `--status <status>` | `runs list`: only runs whose derived status matches this value. |
 | `--limit <n>` | `runs list`: cap rows (default 50, max 500). `runs show`: cap timeline events (default 200, max 500). |
@@ -2084,14 +2084,14 @@ per-role connection without leaving the terminal.
 | `--compact-threshold` | int | `0` (off) | (TS package) auto-compact whenever the rendered context passes this many characters (an auto trigger caps its budgets so the compacted context lands under the threshold) |
 | `--compact-keep-recent` | int | `40000` | (TS package) chars of recent envelopes kept verbatim when compacting |
 | `--mcp-config` | path | — | JSON file with MCP server definitions; a server may take a `"role": "shared" \| "senior" \| "junior"` field (default `"junior"`) |
-| `--plugins-dir` | dir | `<cwd>/plugins` | (TS package) plugin directory for `run`/`chat`/`tui`/`serve` (env `TWO_BROTHERS_PLUGINS_DIR`). Plugins are **strict opt-in**: only the plugins named by the persisted plugin selection load — `<sessionsDir>/settings.json` (`--sessions-dir`, default `<cwd>/sessions`) plus the `TWO_BROTHERS_PLUGINS_SENIOR`/`_JUNIOR` env overlay; code files merely discovered in the directory are never imported or executed, and there are no per-plugin selection flags. Plugins load fail-soft, diagnostics under `--verbose`; plugin tools need a workspace, so `serve` runs over a workspace (and `tui --workspace` turns) get them |
-| `--skills-dir` | path | — (repeatable) | (TS package) extra skills root; defaults are `TWO_BROTHERS_SKILLS_DIR` (OS path list), then `<cwd>/skills`, `<sessionsDir>/skills` (the `--sessions-dir` store, default `<cwd>/sessions`) and `~/.two-brothers/skills` |
+| `--plugins-dir` | dir | `<cwd>/plugins` | (TS package) plugin directory for `run`/`chat`/`tui`/`serve` (env `TWO_BROTHERS_PLUGINS_DIR`). Plugins are **strict opt-in**: only the plugins named by the persisted plugin selection load — `<sessionsDir>/settings.json` (`--sessions-dir`, default `<cwd>/.two_brothers/sessions`) plus the `TWO_BROTHERS_PLUGINS_SENIOR`/`_JUNIOR` env overlay; code files merely discovered in the directory are never imported or executed, and there are no per-plugin selection flags. Plugins load fail-soft, diagnostics under `--verbose`; plugin tools need a workspace, so `serve` runs over a workspace (and `tui --workspace` turns) get them |
+| `--skills-dir` | path | — (repeatable) | (TS package) extra skills root; defaults are `TWO_BROTHERS_SKILLS_DIR` (OS path list), then `<cwd>/skills`, `<sessionsDir>/skills` (the `--sessions-dir` store, default `<cwd>/.two_brothers/sessions`) and `~/.two-brothers/skills` |
 | `--stream-tokens` | flag | off | (TS package, `run --stream` and `tui`) with `--stream`: ask providers to stream their replies and add one `"token"` NDJSON record (`{type, role, delta, at}`) per text delta, in arrival order, interleaved with the other run records. In the TUI the deltas render in place (no `--stream` needed). Without `--stream` in a run it is a usage error (exit 2); env `TWO_BROTHERS_STREAM_TOKENS=1` pins it on |
 | `--dry-run` | flag | off | (TS package, `run`/`chat`) resolve the run (config with sources, tools, session, compaction, limits) and print the plan; exits 0 with no model calls and no session write. `run --dry-run --json` prints one JSON object. Invalid with `--stream` (usage error, exit 2) |
 | `--task-file` | path | — | (TS package, `run` only) read the task from a file — missing/unreadable/blank exits 2; mutually exclusive with a positional task. `run -` reads the task from stdin instead (bounded to 1 MiB, blank exits 2) |
 | `--commands-dir` | path | — (repeatable) | (TS package) extra slash-command root for the chat REPL and `tui`; defaults are `TWO_BROTHERS_COMMANDS_DIR` (OS path list), then `<cwd>/commands` and `~/.two-brothers/commands` |
 | `--workspace` | dir | — | (TS package, `tui` only) bind every turn to one confined workspace root: `workspace_*` tools for the junior, the verification slice for the senior, the operator approval panel for mutations/shell, and `@path` file mentions. An invalid root exits 2 before the screen opens |
-| `--sessions-dir` | dir | `sessions` | (TS package, `run`/`chat`/`tui` among run/chat/tui/serve) sessions directory read for the persisted settings store. `run`/`chat`/`tui` resolve the strict opt-in plugin selection from `<dir>/settings.json` (see `--plugins-dir`); the flag does not redirect `--session-file`. For the TUI it also points the session store — session JSONL files, settings and runtime sidecars — and the TUI holds the store's single-writer lock there, so a TUI pointed at its own directory is never blocked by a live `serve` on the default one. The store commands (`serve`, `sessions`, `spill`, `doctor`, `config`, `onboard`) take their own `--sessions-dir` |
+| `--sessions-dir` | dir | `<cwd>/.two_brothers/sessions` | (TS package, `run`/`chat`/`tui` among run/chat/tui/serve) sessions directory read for the persisted settings store. `run`/`chat`/`tui` resolve the strict opt-in plugin selection from `<dir>/settings.json` (see `--plugins-dir`); the flag does not redirect `--session-file`. For the TUI it also points the session store — session JSONL files, settings and runtime sidecars — and the TUI holds the store's single-writer lock there, so a TUI pointed at its own directory is never blocked by a live `serve` on the default one. The store commands (`serve`, `sessions`, `spill`, `doctor`, `config`, `onboard`) take their own `--sessions-dir` |
 | `--keys-file` | path | `~/.two-brothers/tui-keys.json` | (TS package, `tui` only) user-authored JSON with TUI chord overrides for rebindable commands: globals (command palette, shortcut reference, draft stash) in v1/v2 `bindings`, and transcript read-side actions (tool expand, copy, panel) in v2 `transcript`; a missing file means the defaults, an invalid file prints one diagnostic and falls back to the defaults without touching the screen; env `TWO_BROTHERS_TUI_KEYS_FILE`; never persisted; read at startup and re-read by `/keys reload` (or by `--keys-watch`); the same file is written atomically by the in-TUI editor (`/keys edit`) through the same schema |
 | `--keys-watch` | flag | off | (TS package, `tui` only) keep polling the captured keys file and live-apply valid chord edits through the same validated reload path as `/keys reload`; a valid change swaps the active table and posts one bounded notice naming the new chords, an invalid file keeps the last good chords with one bounded warning per detected change, an absent/unreadable file keeps them with an informational notice. `fs.watchFile` polling (~twice a second, debounced/coalesced); captured at startup, never persisted; `/keys show` reports the watch state (`on`/`off`/`unavailable`); env `TWO_BROTHERS_TUI_KEYS_WATCH=1` |
 | `--mouse` | flag | off | (TS package, `tui` only) enable SGR mouse reporting and wheel scrolling of the transcript: wheel up/down scrolls by 3 rows, reusing the transcript scroll model (parked/`⋯ n more` indicator and bottom-follow state stay correct). Ignored while a modal overlay, picker or approval panel owns the screen. Opt-in and off by default (no mouse escape bytes written, frames byte-identical when off); native terminal text selection is a tradeoff while mouse reporting is on. Captured at startup, never persisted; env `TWO_BROTHERS_TUI_MOUSE=1` |
@@ -2244,7 +2244,7 @@ flushed immediately, so a crash loses at most the final, partially written line
 List sessions without opening the web workspace:
 
 ```powershell
-node dist/cli.js sessions                # the default ./sessions dir
+node dist/cli.js sessions                # the default <cwd>/.two_brothers/sessions dir
 node dist/cli.js sessions --sessions-dir path/to/dir
 ```
 
@@ -2301,7 +2301,7 @@ frontmatter (`name`, `description`, optional `scope: shared|senior|junior`,
 optional `tools`) become an `## Available skills` section in the system
 prompt of each role that has visible skills. Roots: repeatable `--skills-dir`,
 then `TWO_BROTHERS_SKILLS_DIR` (OS path list), then `<cwd>/skills`,
-`<sessionsDir>/skills` (the `--sessions-dir` store, default `<cwd>/sessions`)
+`<sessionsDir>/skills` (the `--sessions-dir` store, default `<cwd>/.two_brothers/sessions`)
 and `~/.two-brothers/skills`. A `<skill name="…">` request in a structured reply
 injects the body once as a `<skill-loaded>` message (at most three per run,
 each skill once, only skills visible to the acting role). The server serves

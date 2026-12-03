@@ -432,11 +432,11 @@ test("cli skills roots: <sessionsDir>/skills sits between <cwd>/skills and the h
   const roots = skillsRootsForCli({}, env);
   assert.deepEqual(roots.slice(-3), [
     path.join(cwd, "skills"),
-    path.join(cwd, "sessions", "skills"),
+    path.join(cwd, ".two_brothers", "sessions", "skills"),
     path.join(os.homedir(), ".two-brothers", "skills"),
   ]);
 
-  // `--sessions-dir` redirects the instance root (default `<cwd>/sessions`).
+  // `--sessions-dir` redirects the instance root (default `<cwd>/.two_brothers/sessions`).
   const custom = skillsRootsForCli({ "sessions-dir": "other-store" }, env);
   assert.equal(custom[custom.length - 2], path.join(cwd, "other-store", "skills"));
 });

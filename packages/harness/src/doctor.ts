@@ -84,6 +84,7 @@
 import * as fs from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
+import { defaultSessionsDir } from "./datadir.ts";
 import { fileURLToPath } from "node:url";
 
 import type { Config } from "./config.ts";
@@ -163,7 +164,7 @@ export interface SessionStorageSummary {
 export interface DoctorOptions {
   /** Resolved run configuration (see `resolveConfig` / `DEFAULTS`). */
   config: Config;
-  /** Sessions directory (default `<cwd>/sessions`). */
+  /** Sessions directory (default `<cwd>/.two_brothers/sessions`). */
   sessionsDir?: string;
   /** Settings file (default `<sessionsDir>/settings.json`). */
   settingsPath?: string;
@@ -1579,7 +1580,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     const cwd = path.resolve(asText(raw.cwd) || process.cwd());
     const sessionsDir = asText(raw.sessionsDir)
       ? path.resolve(cwd, asText(raw.sessionsDir))
-      : path.join(cwd, "sessions");
+      : defaultSessionsDir(cwd);
     const settingsPath = asText(raw.settingsPath)
       ? path.resolve(cwd, asText(raw.settingsPath))
       : path.join(sessionsDir, "settings.json");

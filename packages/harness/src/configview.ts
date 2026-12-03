@@ -19,6 +19,7 @@
  * relative placeholders so direct unit tests stay deterministic.
  */
 import * as path from "node:path";
+import { defaultSessionsDir } from "./datadir.ts";
 
 import type { Config } from "./config.ts";
 import {
@@ -189,7 +190,7 @@ export interface ConfigViewInput {
   cwd?: string;
   /** Home directory for the `~/.two-brothers/*` default roots. */
   homeDir?: string;
-  /** Sessions directory (default `sessions`). */
+  /** Sessions directory (default `<cwd>/.two_brothers/sessions`). */
   sessionsDir?: string;
   /** Settings-store path (default `<sessionsDir>/settings.json`). */
   settingsFile?: string;
@@ -308,7 +309,8 @@ function buildRoleView(
   const settings = input.settings ?? {};
   const settingsRoleView = settingsRole(settings, role);
   const settingsDetail =
-    input.settingsFile ?? path.join(input.sessionsDir ?? "sessions", "settings.json");
+    input.settingsFile ??
+    path.join(input.sessionsDir ?? defaultSessionsDir(input.cwd ?? process.cwd()), "settings.json");
 
   // provider: flag > shared env > settings > default (no per-role provider env).
   let provider: string;
@@ -643,7 +645,7 @@ export function buildConfigView(input: ConfigViewInput): ConfigView {
   const warnings: string[] = [];
 
   const sessionsFlag = flagText(flags, "sessions-dir");
-  const sessionsDir = sessionsFlag || input.sessionsDir || "sessions";
+  const sessionsDir = sessionsFlag || input.sessionsDir || defaultSessionsDir(cwd);
   const settingsFile = input.settingsFile ?? path.join(sessionsDir, "settings.json");
   const settingsPresent =
     input.settingsPresent ?? Object.keys(settings).length > 0;

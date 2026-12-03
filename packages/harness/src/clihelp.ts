@@ -394,7 +394,7 @@ export const FLAGS: Record<string, FlagHelp> = {
   "sessions-dir": {
     name: "sessions-dir",
     value: "<dir>",
-    description: "sessions directory (default sessions)",
+    description: "sessions directory (default <cwd>/.two_brothers/sessions)",
   },
   "older-than": {
     name: "older-than",
@@ -663,7 +663,7 @@ defineCommand({
       "and exit 0; invalid with --stream (usage error)",
     "sessions-dir":
       "sessions directory whose settings.json supplies the persisted plugin " +
-      "selection (strict opt-in: only selected plugins load; default <cwd>/sessions); " +
+      "selection (strict opt-in: only selected plugins load; default <cwd>/.two_brothers/sessions); " +
       "does not redirect --session-file",
     "approval-mode":
       "workspace approval mode ask|readonly|edits|allow-all; no workspace is bound " +
@@ -754,7 +754,7 @@ defineCommand({
       "recent chars kept verbatim by auto-compaction and by the REPL /compact action",
     "sessions-dir":
       "sessions directory whose settings.json supplies the persisted plugin " +
-      "selection (strict opt-in: only selected plugins load; default <cwd>/sessions); " +
+      "selection (strict opt-in: only selected plugins load; default <cwd>/.two_brothers/sessions); " +
       "does not redirect --session-file",
     "approval-mode":
       "workspace approval mode ask|readonly|edits|allow-all; no workspace is bound " +
@@ -876,7 +876,7 @@ defineCommand({
     "sessions-dir":
       "sessions directory for this TUI process (session JSONL files, settings, " +
       "runtime sidecars; the TUI holds the store's single-writer lock there; " +
-      "default <cwd>/sessions)",
+      "default <cwd>/.two_brothers/sessions)",
     "keys-file":
       "user-authored JSON with chord overrides for the palette, help and draft-stash " +
       "commands (env TWO_BROTHERS_TUI_KEYS_FILE; missing file = defaults; invalid file " +
@@ -1195,7 +1195,7 @@ defineCommand({
     "Manage the workspace registry at `<sessions-dir>/workspaces.json` — the " +
     "same file `serve` and the TUI read, so a directory registered here is " +
     "immediately pickable in the web workspace and in the TUI `/workspace` " +
-    "picker. `--sessions-dir` defaults to `<cwd>/sessions`. `workspaces list` " +
+    "picker. `--sessions-dir` defaults to `<cwd>/.two_brothers/sessions`. `workspaces list` " +
     "prints the registered workspaces in registry (operator) order: id, name " +
     "and path, or JSON {workspaces: [{id, name, path}]}. `workspaces add " +
     "<path>` registers an existing directory (the path is resolved and the " +
@@ -1215,7 +1215,7 @@ defineCommand({
   acceptedFlags: ["sessions-dir", "json", "name", "pick", "dry-run"],
   flagNotes: {
     "sessions-dir":
-      "directory whose workspaces.json is read/written (default `<cwd>/sessions`)",
+      "directory whose workspaces.json is read/written (default `<cwd>/.two_brothers/sessions`)",
     json:
       "print one JSON object instead of human text (list: {workspaces: [...]}; add/remove/rename: the entry; remove --dry-run: {dry_run, remove})",
     name: "add: display name for the registered directory (default: its basename)",
@@ -1312,7 +1312,7 @@ defineCommand({
   flags: ["sessions-dir", "older-than", "dry-run", "force", "json", "help"],
   acceptedFlags: ["sessions-dir", "older-than", "dry-run", "force", "json"],
   flagNotes: {
-    "sessions-dir": "sessions directory whose spill/ subdirectory is inspected (default sessions)",
+    "sessions-dir": "sessions directory whose spill/ subdirectory is inspected (default <cwd>/.two_brothers/sessions)",
     "older-than":
       "gc: required positive age with a unit: 30m (minutes), 24h (hours), 7d (days); " +
       "files strictly older than now minus this age are deleted",
@@ -1436,7 +1436,7 @@ defineCommand({
   flagNotes: {
     "plugins-dir": "plugin directory to inspect/scaffold/install into (default <cwd>/plugins; env TWO_BROTHERS_PLUGINS_DIR)",
     "sessions-dir":
-      "sessions directory whose settings.json provides the strict opt-in plugin selection (default sessions; list/check)",
+      "sessions directory whose settings.json provides the strict opt-in plugin selection (default <cwd>/.two_brothers/sessions; list/check)",
     json: "print machine-readable JSON instead of human text",
     all: "plugins check only: import every discovered code plugin (executes plugin code)",
     name: "plugins install: destination plugin name (default: source stem/directory name)",
@@ -1548,7 +1548,7 @@ defineCommand({
   ],
   flagNotes: {
     timeout: "endpoint-probe timeout in seconds (default 5)",
-    "sessions-dir": "sessions directory to inspect (default sessions)",
+    "sessions-dir": "sessions directory to inspect (default <cwd>/.two_brothers/sessions)",
     json: "print one JSON object {ok, checks} instead of the human report",
   },
   examples: [
@@ -1584,7 +1584,7 @@ defineCommand({
     out: "write the bundle to this file path (default: two-brothers-support-<UTC yyyyMMdd-HHmmss>.json in cwd)",
     force: "overwrite an existing --out target",
     json: "print only {path, bytes} as JSON",
-    "sessions-dir": "sessions directory to inspect (default sessions)",
+    "sessions-dir": "sessions directory to inspect (default <cwd>/.two_brothers/sessions)",
   },
   examples: [
     "two-brothers support",

@@ -92,9 +92,9 @@ test("sessions: empty directory prints a friendly message", async () => {
   });
 });
 
-test("sessions: default sessions-dir is 'sessions'", async () => {
+test("sessions: default sessions-dir is '<cwd>/.two_brothers/sessions'", async () => {
   // The default resolves against process.cwd(); run from an empty temp cwd
-  // so the test never reads (or races with) a real ./sessions directory.
+  // so the test never reads (or races with) a real sessions directory.
   // cwd is restored even when the assertion fails.
   await withTempDir(async (dir) => {
     const cwd = process.cwd();
@@ -103,7 +103,7 @@ test("sessions: default sessions-dir is 'sessions'", async () => {
       const io = makeIO();
       const code = await main(["sessions"], io);
       assert.equal(code, 0);
-      assert.deepEqual(io.out, ["no session files in sessions"]);
+      assert.deepEqual(io.out, [`no session files in ${path.join(dir, ".two_brothers", "sessions")}`]);
     } finally {
       process.chdir(cwd);
     }
@@ -392,6 +392,30 @@ test("spawned CLI: TWO_BROTHERS_JSON=1 matches bare --json output", () => {
       "env and flag must produce the same machine object",
     );
   }
+});
+
+test("spawned CLI: legacy sessions/ in cwd does not pollute machine stderr", async () => {
+  await withTempDir(async (dir) => {
+    fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: "3" };
+    for (const key of Object.keys(env)) {
+      if (key.startsWith("TWO_BROTHERS_") || key === "NO_COLOR") delete env[key];
+    }
+    for (const extra of [{ TWO_BROTHERS_JSON: "1" }, {}]) {
+      const args = ["run", "pick an approach", "--provider", "mock"];
+      if (!("TWO_BROTHERS_JSON" in extra)) args.push("--json");
+      const result = spawnSync(process.execPath, [cli, ...args], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { ...env, ...extra },
+        timeout: 60_000,
+      });
+      assert.equal(result.status, 0, result.stderr ?? String(result.error));
+      assert.equal(result.stderr, "", "legacy sessions/ must not write machine stderr");
+      assert.equal(result.stdout.trim().split("\n").length, 1, "one machine line");
+    }
+  });
 });
 
 const MOCK_RUN_ARGS = ["run", "pick an approach", "--provider", "mock"] as const;
