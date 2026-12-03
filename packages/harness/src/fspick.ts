@@ -96,8 +96,7 @@ public static class PickDialogWin {
   [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a, uint b, bool attach);
-  [DllImport("user32.dll")] private static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr h);
+  [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
   private static volatile bool stopped;
   private static int nudges;
@@ -130,15 +129,23 @@ public static class PickDialogWin {
     }
     if (GetForegroundWindow() != h) {
       IntPtr current = GetForegroundWindow();
+      uint foregroundPid = 0;
+      // GetWindowThreadProcessId returns the thread id and writes the process
+      // id through the out parameter: fetch the thread here, never the PID.
       uint foregroundThread = 0;
-      if (current != IntPtr.Zero) GetWindowThreadProcessId(current, out foregroundThread);
+      if (current != IntPtr.Zero) foregroundThread = GetWindowThreadProcessId(current, out foregroundPid);
       uint me = GetCurrentThreadId();
       if (foregroundThread != 0 && foregroundThread != me) {
-        AttachThreadInput(me, foregroundThread, true);
-        BringWindowToTop(h);
-        SetForegroundWindow(h);
-        SetFocus(h);
-        AttachThreadInput(me, foregroundThread, false);
+        // The window whose foreground rights we need is this promoter thread,
+        // so attach *it* to the foreground thread (not the dialog thread):
+        // AttachThreadInput only links the two queues it names.
+        bool attached = AttachThreadInput(me, foregroundThread, true);
+        try {
+          BringWindowToTop(h);
+          SetForegroundWindow(h);
+        } finally {
+          if (attached) AttachThreadInput(me, foregroundThread, false);
+        }
       }
     }
     return topmost && IsWindowVisible(h) && IsWindow(h);
@@ -174,12 +181,11 @@ function win32Script(): string {
   // No owner form: the dialog is a normal top-level window; the runtime
   // promoter makes it topmost and tries to give it keyboard focus.
   const promoteAddType =
-    'try { Add-Type -TypeDefinition @"\n' +
+    "try { Add-Type -TypeDefinition @'\n" +
     WIN32_PROMOTE_CS +
-    '\n"@ -ErrorAction Stop; $promote = $true } catch { }';
+    "\n'@ -ErrorAction Stop; $promote = $true } catch { }";
   return [
     "Add-Type -AssemblyName System.Windows.Forms",
-    "Add-Type -AssemblyName System.Drawing",
     "$d = New-Object System.Windows.Forms.FolderBrowserDialog",
     "$d.ShowNewFolderButton = $true",
     "$d.Description = 'Select a workspace folder'",

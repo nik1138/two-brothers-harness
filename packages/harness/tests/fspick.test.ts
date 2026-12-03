@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { getEventListeners } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -80,7 +81,44 @@ test("pickDirectoryCommands: win32 promotes the real dialog instead of an offscr
   assert.match(script, /SetForegroundWindow/);
   assert.match(script, /AttachThreadInput/);
   assert.match(script, /GetCurrentProcess\(\)\.Id/);
+  // Compile + promotion contract (behavior, not a pinned call line).
+  assert.match(script, /Add-Type -TypeDefinition @'/);
+  assert.match(script, /\$promote = \$false/);
+  assert.match(script, /\$promote = \$true/);
+  assert.match(
+    script,
+    /::Start\(\[uint32\]\[System\.Diagnostics\.Process\]::GetCurrentProcess\(\)\.Id, 100\)/,
+    "the promoter must be bounded by one fixed tick budget",
+  );
+  // GetWindowThreadProcessId returns the thread id and writes the PID through
+  // the out parameter: the fallback must attach the promoter thread using the
+  // returned id, not the PID and not the dialog thread.
+  assert.match(script, /foregroundThread = GetWindowThreadProcessId\(current, out foregroundPid\)/);
+  assert.match(script, /AttachThreadInput\(me, foregroundThread, true\)/);
+  assert.doesNotMatch(script, /GetWindowThreadProcessId\(current, out foregroundThread\)/);
+  assert.doesNotMatch(script, /SetFocus\(/);
 });
+
+test(
+  "pickDirectoryCommands: win32 promoter compiles with Add-Type",
+  { skip: process.platform !== "win32" ? "Windows-only PowerShell Add-Type probe" : false },
+  () => {
+    const script = pickDirectoryCommands("win32")[0]?.args[5] ?? "";
+    const match = script.match(/Add-Type -TypeDefinition @'([\s\S]*?)'@ -ErrorAction Stop/);
+    assert.ok(match, "the promoter must be embedded in a non-expandable here-string");
+    const probe =
+      "$promote = $false; try { Add-Type -TypeDefinition @'\n" +
+      (match as RegExpMatchArray)[1] +
+      "\n'@ -ErrorAction Stop; $promote = $true } catch { [Console]::Error.Write($_) }; [Console]::Out.Write('promote=' + $promote)";
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-STA", "-NonInteractive", "-Command", probe],
+      { encoding: "utf8", timeout: 60_000, windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stderr || String(result.error));
+    assert.match(result.stdout, /promote=True/);
+  },
+);
 
 test("pickDirectoryCommands: win32 uses FolderBrowserDialog with env initial path", () => {
   const initial = "C:\\Users\\alice\\workspace";
