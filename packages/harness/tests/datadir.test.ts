@@ -140,6 +140,12 @@ test("datadir: legacySessionsDirNotice returns null when default exists or legac
 });
 
 test("datadir: legacySessionsDirNotice is fail-soft", () => {
-  assert.equal(legacySessionsDirNotice(""), null);
-  assert.doesNotThrow(() => legacySessionsDirNotice("\0bad"));
+  const clean = tmpdir();
+  try {
+    // Empty/odd inputs must not throw; a clean cwd with no legacy sessions returns null.
+    assert.equal(legacySessionsDirNotice(clean), null);
+    assert.doesNotThrow(() => legacySessionsDirNotice("\0bad"));
+  } finally {
+    cleanup(clean);
+  }
 });
