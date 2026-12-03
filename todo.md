@@ -11,7 +11,7 @@ TUI app-namespace keybindings, trash retention).
 ## Current state
 
 - `main` = `origin/main` at the program-13 checkpoint (pushed after the docs
-  refresh), **414 commits since `v0.0.2`**. Program 13 merged: queue **Run
+  refresh), **419 commits since `v0.0.2`**. Program 13 merged: queue **Run
   next** + authoritative `queue_position`; native-dialog **Cancel**; plugin
   `scaffold`/`install` and the read-only TUI `/plugins`; `workspaces` CLI and
   TUI `/workspace` picker; TUI app-namespace keybindings (v2 `bindings` adds
@@ -22,17 +22,20 @@ TUI app-namespace keybindings, trash retention).
   remains the one owner-manual step.
 - **CI**: results were **not observed** (no `gh` CLI). Last observed green runs
   remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
-- **A live `serve` is running** on `127.0.0.1:8600` (pid 209216, started
-  2026-12-02T11:50:23.927Z) and legitimately holds
-  `packages/harness/sessions/.writer.json`. `sessions lock` reports `live`;
-  `doctor` warns about it. **Do not unlock/remove it**; stop the process first
-  if the store must be unlocked.
-- **Merged-tree gates (Windows)**: package **3 449 tests / 3 435 pass / 0 fail
+- **A live `serve` is running** on `127.0.0.1:8600` (pid **199764**, restarted
+  2026-12-03T09:10:59Z from the rebuilt dist after the Windows dialog fix) and
+  legitimately holds `packages/harness/sessions/.writer.json`. The previous
+  server (pid 217492) was stopped and its stale lock removed with
+  `sessions unlock` after verifying the pid was dead. `sessions lock` now
+  reports `live`; **do not unlock/remove it**.
+- **Merged-tree gates (Windows)**: package **3 451 tests / 3 437 pass / 0 fail
   / 14 skipped**, typecheck + build PASS; web **928/928**, `vue-tsc`/Vite
   build PASS; browser **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s**
   over **55 registry labels / 56 result names**; hermetic CLI E2E **20/20** on
   sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist
-  files). **WSL was not re-run this program.**
+  files); release rehearsal **PASS 7/7**. **WSL (before the Windows-only
+  picker fix): 3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** +
+  typecheck PASS.
 - Packaging metadata unchanged: **428 files / 1.66 MB packed / 6.77 MB
   unpacked** (`docs/release.md` figures stay current).
 - **D1 audit (read-only):** **166** registered worktrees (158 pre-existing + 8
@@ -50,11 +53,16 @@ TUI app-namespace keybindings, trash retention).
 
 ## Operational (do first)
 
-- [ ] **Try the real Windows system dialog once**: Add workspace →
-  **Choose folder…**; confirm it comes to the front, supports New Folder,
-  returns the picked path, and cancel leaves the current folder intact. Also
-  try the new **Cancel the system folder dialog** button while it waits.
-  Automation cannot open a native dialog, so this remains the one manual check.
+- [x] **Try the real Windows system dialog once** — done 2026-12-03 after the
+  topmost fix: the web **Choose folder…** flow opened the native dialog above
+  the fullscreen app (topmost/foreground), accepting it returned the picked
+  path, cancel left the current folder intact, and the new **Cancel the system
+  folder dialog** button settled the request. Independent browser passes 6/7
+  and the lead's live API probe proved it; the earlier manual attempt found
+  the original behind-the-app bug.
+- [x] **Writer-lock state** — the previous live server was stopped for the
+  dialog upgrade; its dead-pid lock was verified stale and removed with
+  `sessions unlock`; the new `serve` (pid 199764) holds a live lock.
 - [ ] **Confirm the live provider key and role settings** (see the shape audit
   above). The app is currently pointed at the local `lmstudio` endpoint; if the
   intended models differ, change them in Settings.
@@ -74,6 +82,14 @@ TUI app-namespace keybindings, trash retention).
 - [x] **Native picker cancel** — `AbortSignal` in `fspick`, loopback-only
   `POST /api/fs/pick-directory/cancel`, single-flight slot released at cancel,
   web **Cancel the system folder dialog** action, tests (second cancel is 409).
+- [x] **Windows native dialog visibility fix** — the picker dialog was created
+  but stayed behind a fullscreen app (background process, no foreground
+  rights). Removed the offscreen owner form; a bounded `Add-Type` C# promoter
+  now forces the real `#32770` dialog `WS_EX_TOPMOST` + `BringWindowToTop`
+  with a corrected `AttachThreadInput` foreground fallback. Verified from the
+  actual web UI on the live server (dialog topmost/foreground above DSH;
+  Enter returned `C:\code`; Escape/cancel returned `{"cancelled":true}`);
+  Windows-only compile-probe test added.
 - [x] **Plugin scaffold/install** — `plugins scaffold`, `plugins install`
   (code file or bundle, symlink refusal, dry-run, force), tests; `clihelp`.
 - [x] **TUI `/plugins`** — read-only directory/selection/loaded/bundles/

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows folder dialog opened behind the app:** the native picker is spawned by the background `serve`/TUI process, so Windows refused it foreground rights; the dialog could exist but stay behind a fullscreen app while the web showed “Waiting for the dialog…”. The Windows helper no longer uses an offscreen owner form. It compiles a bounded C# promoter (`Add-Type`) that finds the real visible `#32770` dialog of the picker process and re-asserts `WS_EX_TOPMOST` with `SetWindowPos`/`BringWindowToTop`, with a best-effort foreground/`AttachThreadInput` fallback; the dialog now appears above the app and accepts keyboard focus. Cancel (exit 2), initial path, New Folder, the 4-minute bound and the `PickDirectoryOutcome` contract are unchanged. A Windows-only hermetic `Add-Type` compile test covers the embedded helper.
+
 ### Added
 
 - **Queue Run next:** `POST /api/runs/{run_id}/run-next` moves one queued run to the front of its own session's waiting queue (a reorder only: a running/waiting run is never pre-empted or cancelled, and no runtime event is emitted). `200 {run_id, session, position}`; 404 unknown; 409 for a non-queued run (naming its status) or one already starting. Active runs expose an additive `queue_position` on `GET /api/runs` and `GET /api/runs/{run_id}` (1 = running/waiting; queued waiters 2, 3, …), so the web queue dock can show the authoritative order. The web dock gained a per-row **Run next** action with no optimistic reorder (the refreshed backend order wins).

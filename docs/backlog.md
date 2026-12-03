@@ -41,6 +41,14 @@ Update this file when an item ships or changes shape.
 - **Trash retention has a 30-day advisory default.** `sessions trash purge`
   without `--older-than-days` uses 30 (reported as default); nothing is deleted
   automatically, and `trash list` shows the count/oldest age/retention window.
+- **The Windows folder dialog is forced topmost.** `serve` spawns the picker as
+  a background process, so Windows would not give the dialog foreground rights;
+  it could exist behind a fullscreen app. The Windows helper now uses plain
+  `ShowDialog()` plus a bounded C# promoter that sets `WS_EX_TOPMOST` on the
+  real `#32770` dialog and attempts keyboard focus (corrected
+  `AttachThreadInput` fallback). The dialog is a topmost window for its
+  lifetime; cancel/path/initial-path/New-Folder contracts are unchanged. See
+  `HANDOFF.md` “Windows folder-dialog fix”.
 
 
 ## Design requirements
