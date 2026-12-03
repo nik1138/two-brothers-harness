@@ -116,6 +116,13 @@ servers. The `doctor` row `mcp-config` validates the env-named file read-only.
 | TUI `/workspace` reports "no registered workspaces" | The registry file is missing/empty (or malformed; it reads as empty). | Register one with `two-brothers workspaces add <dir>`, then reopen `/workspace`. |
 | `sessions trash list` shows an "oldest N days" footer and purge deletes more than expected | `sessions trash purge` without `--older-than-days` applies the 30-day default. | Pass an explicit smaller/larger `--older-than-days N`, and use `--dry-run` first. Nothing is deleted automatically. |
 
+## Default sessions directory moved to `.two_brothers/sessions`
+
+| Symptom | Why | Fix |
+|---|---|---|
+| After upgrading, Two Brothers does not see sessions that used to live in `sessions/` | The default sessions store is now `<workspace-cwd>/.two_brothers/sessions/`. Existing `sessions/` data is never auto-moved or auto-copied. | Stop any running `serve`/TUI writer, then move the store once: `Move-Item sessions .two_brothers\sessions` (PowerShell) or `mkdir -p .two_brothers && mv sessions .two_brothers/sessions` (sh). To keep the legacy location instead, pass `--sessions-dir sessions` (or an explicit `sessionsDir` option) — explicit paths still override the default. |
+| A workspace tool refuses to read `.two_brothers/...` | `.two_brothers/` lives inside the model workspace but contains runtime data (session transcripts, settings, keys). Workspace tools treat it as a sensitive directory and refuse/skip it, case-insensitively like other sensitive directory names. | This is intentional. Inspect the store with `two-brothers sessions ... --sessions-dir <dir>` or outside the workspace tools; do not move runtime data out of `.two_brothers/` just to make it readable by model tools. |
+
 ## Web runs never compact
 
 | Symptom | Why | Fix |

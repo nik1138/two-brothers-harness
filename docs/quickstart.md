@@ -360,7 +360,7 @@ Completion scripts are generated from the same catalog; for an installed
 
 ## 8. Back up and restore the session store
 
-The sessions directory is a single-writer store (see [Session storage](session-storage.md)) and is typically gitignored, so take a local snapshot before moving machines or retiring a workspace.
+By default, Two Brothers stores runtime data under `<cwd>/.two_brothers/`, with the session store at `<cwd>/.two_brothers/sessions/`. Pass `--sessions-dir <dir>` (or an explicit `sessionsDir` option) to override it. The sessions directory is a single-writer store (see [Session storage](session-storage.md)) and is typically gitignored, so take a local snapshot before moving machines or retiring a workspace.
 
 ```powershell
 node dist/cli.js sessions backup --sessions-dir sessions --out sessions-backup

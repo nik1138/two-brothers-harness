@@ -53,6 +53,7 @@ function makeTree(): string {
   writeFile(root, "credentials/keys.txt", "no");
   writeFile(root, "secrets.pem", "no");
   writeFile(root, "id_rsa", "no");
+  writeFile(root, ".two_brothers/sessions/demo.jsonl", '{"seq":1}\n');
   return root;
 }
 
@@ -105,6 +106,7 @@ test("index: hidden names, node_modules, credentials and sensitive files are ski
       "credentials/keys.txt",
       "secrets.pem",
       "id_rsa",
+      ".two_brothers/sessions/demo.jsonl",
     ]) {
       assert.ok(!paths.includes(skipped), `should not index ${skipped}`);
     }

@@ -8,6 +8,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { defaultSessionsDir } from "./datadir.ts";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
@@ -433,7 +434,8 @@ function doctorConfigFromRawSettings(settingsPath: string): Config {
 
 export async function buildSupportBundle(options: SupportBundleOptions = {}): Promise<SupportBundle> {
   const cwd = path.resolve(asNonEmptyString(options.cwd) ?? process.cwd());
-  const sessionsDirRaw = asNonEmptyString(options.sessionsDir) ?? "sessions";
+  const sessionsDirRaw =
+    asNonEmptyString(options.sessionsDir) ?? defaultSessionsDir(cwd);
   const sessionsDir = path.resolve(cwd, sessionsDirRaw);
   const env = options.env ?? process.env;
   const home = asNonEmptyString(options.home) ?? (process.env.HOME || process.env.USERPROFILE || "");

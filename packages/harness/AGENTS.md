@@ -130,7 +130,7 @@ the protocol reference and is not modified by work here either.
    `<cwd>/plugins`; pinned like every env var, never persisted) — with the
    server's persisted strict opt-in selection: the effective list is
    resolved from `<sessionsDir>/settings.json` (`--sessions-dir` on
-   `run`/`chat`, default `<cwd>/sessions`; the TUI already had the flag)
+   `run`/`chat`, default `<cwd>/.two_brothers/sessions`; the TUI already had the flag)
    plus the `TWO_BROTHERS_PLUGINS_SENIOR/JUNIOR` env overlay through the
    one shared resolver `settings_store.ts::resolvePluginSelection`, and the
    manager imports only the selected code plugins

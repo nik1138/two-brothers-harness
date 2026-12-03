@@ -31,6 +31,7 @@ __pycache__/
 # Anchored to the repository root so local-only patterns cannot shadow tracked
 # files nested deeper in the tree.
 /sessions/
+/.two_brothers/
 /.e2e-tmp/
 /.build-tmp/
 /.tmp/
@@ -56,8 +57,10 @@ __pycache__/
 packages/harness/e2e/runs/
 # Package-local session output: running the package CLI with a relative
 # --sessions-dir (for example from packages/harness) leaves session files here.
-# The root-anchored `/sessions/` rule above deliberately does not cover it.
+# The root-anchored `/sessions/` and `/.two_brothers/` rules above deliberately
+# do not cover it.
 /packages/harness/sessions/
+/packages/harness/.two_brothers/
 
 # Local pack artifacts (npm pack for install testing)
 packages/harness/*.tgz

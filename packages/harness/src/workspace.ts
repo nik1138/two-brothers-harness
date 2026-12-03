@@ -101,7 +101,8 @@ const SENSITIVE_COMPONENTS = new Set([
   "credentials",
 ]);
 const SENSITIVE_SUFFIXES = [".pem", ".key", ".p12", ".pfx", ".kdbx"];
-const SENSITIVE_DIRS = new Set([".git", ".svn", ".hg", "__pycache__"]);
+const VCS_DIRS = new Set([".git", ".svn", ".hg"]);
+const SENSITIVE_DIRS = new Set([".git", ".svn", ".hg", "__pycache__", ".two_brothers"]);
 
 /** Raised for unrecoverable workspace misuse (bad root, I/O failure). */
 export class WorkspaceError extends Error {
@@ -131,10 +132,13 @@ export function isSensitivePath(rel: string): string | null {
     if (SENSITIVE_SUFFIXES.some((suffix) => low.endsWith(suffix))) return part;
     if (low.startsWith(".env.")) return part;
     if (SENSITIVE_DIRS.has(low)) {
-      // VCS internals are refused for writes only — see resolve().
-      if (i < parts.length - 1 || low !== parts[parts.length - 1].toLowerCase()) {
-        return part;
+      // VCS internals (.git/.svn/.hg) allow a bare final component (like Python);
+      // other sensitive dirs such as .two_brothers and __pycache__ are refused
+      // even as the directory target itself.
+      if (VCS_DIRS.has(low) && i === parts.length - 1) {
+        continue;
       }
+      return part;
     }
   }
   return null;

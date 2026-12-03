@@ -4,6 +4,50 @@ How `@two-brothers/harness` keeps durable sessions. The public session name
 (`<name>.jsonl`) and the envelope bytes inside are unchanged by the layout;
 only the paths around them differ.
 
+## Default location
+
+By default, all Two Brothers runtime data for a workspace lives under the
+project-local data directory `<workspace-cwd>/.two_brothers/`. The sessions
+store root is:
+
+```text
+<workspace-cwd>/.two_brothers/sessions/
+```
+
+This default applies when neither `--sessions-dir` nor an explicit
+`options.sessionsDir` / TUI `sessionsDir` is given. An explicit
+`--sessions-dir`, `ServerOptions.sessionsDir`, or TUI `sessionsDir` continues
+to win byte-for-byte.
+
+## Legacy `sessions/` migration
+
+Earlier releases used `<workspace-cwd>/sessions/` as the default store. Two
+Brothers does **not** auto-move or auto-copy an existing `sessions/` store.
+Existing data is left untouched. To migrate once, stop any running `serve`/TUI
+writer, then move the directory:
+
+```powershell
+Move-Item sessions .two_brothers\sessions
+```
+
+Or, on shells without `Move-Item`:
+
+```sh
+mkdir -p .two_brothers && mv sessions .two_brothers/sessions
+```
+
+If you want to keep using the legacy location, pass `--sessions-dir sessions`
+(or the equivalent explicit `sessionsDir` option) — explicit paths still
+override the default.
+
+## Security boundary
+
+Because `.two_brothers/` lives inside the model workspace, workspace tools
+treat it as sensitive. `workspace_read_file`, workspace listing/search, and the
+file index refuse or skip `.two_brothers/` paths (case-insensitive, like other
+sensitive directory names). This prevents model tools from reading session
+transcripts, settings, or keys through workspace file tools.
+
 ## Layouts
 
 ### Flat (legacy default)

@@ -92,9 +92,9 @@ test("sessions: empty directory prints a friendly message", async () => {
   });
 });
 
-test("sessions: default sessions-dir is 'sessions'", async () => {
+test("sessions: default sessions-dir is '<cwd>/.two_brothers/sessions'", async () => {
   // The default resolves against process.cwd(); run from an empty temp cwd
-  // so the test never reads (or races with) a real ./sessions directory.
+  // so the test never reads (or races with) a real sessions directory.
   // cwd is restored even when the assertion fails.
   await withTempDir(async (dir) => {
     const cwd = process.cwd();
@@ -103,7 +103,7 @@ test("sessions: default sessions-dir is 'sessions'", async () => {
       const io = makeIO();
       const code = await main(["sessions"], io);
       assert.equal(code, 0);
-      assert.deepEqual(io.out, ["no session files in sessions"]);
+      assert.deepEqual(io.out, [`no session files in ${path.join(dir, ".two_brothers", "sessions")}`]);
     } finally {
       process.chdir(cwd);
     }

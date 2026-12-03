@@ -347,6 +347,7 @@ import {
 } from "./mcpstatus.ts";
 import { deriveTitle, SessionMetadataStore, sessionMetaPath } from "./metadata.ts";
 import { SessionLayout } from "./sessionlayout.ts";
+import { defaultSessionsDir, legacySessionsDirNotice } from "./datadir.ts";
 import {
   listTrash,
   moveSessionToTrash,
@@ -1041,7 +1042,7 @@ function providerCatalogIdPatch(
 export interface ServerOptions {
   /** Run-config factory (Python parity: a fresh config per run). */
   configFactory?: () => Config;
-  /** Session file directory (default: `<cwd>/sessions`). */
+  /** Session file directory (default: `<cwd>/.two_brothers/sessions`). */
   sessionsDir?: string;
   /**
    * Local plugin directory scanned by the PluginManager (default: `<repo
@@ -1452,7 +1453,11 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   let activePick: AbortController | null = null;
   const sessionsDir = options.sessionsDir
     ? path.resolve(options.sessionsDir)
-    : path.join(process.cwd(), "sessions");
+    : defaultSessionsDir(process.cwd());
+  if (!options.sessionsDir) {
+    const legacyNotice = legacySessionsDirNotice(process.cwd());
+    if (legacyNotice) console.warn(legacyNotice);
+  }
   const serveLog = options.logFile
     ? new ServeLogWriter(options.logFile, { rotateBytes: options.logRotateBytes })
     : null;
