@@ -24,11 +24,11 @@ section below. Machine: Windows, Node v24.13.0, system Edge headless.
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = **local 0.1.0 release-prep commits** on top of `origin/main` (program-13 checkpoint + Windows picker fix + `.two_brothers` data dir); **429 commits since `v0.0.2`** (4 prep commits, not pushed) |
+| Branch / HEAD | `main` = **local 0.1.0 release-prep commits** on top of `origin/main` (program-13 checkpoint + Windows picker fix + `.two_brothers` data dir); **431 commits since `v0.0.2`** (6 prep commits, not pushed) |
 | Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **0.1.0 is prepared (version + CHANGELOG) but not tagged, pushed or published.** The GitHub Release pages for `v0.0.2` and `v0.1.0` remain owner-manual steps (no `gh` CLI) |
-| This session | **0.1.0 release preparation** (2026-12-05): committed the pending behavior-preserving refactor (harness 64 files, web 23 files), recorded the deferred keybinding surfaces / web-parity decision / owner decisions, bumped `packages/harness` to **0.1.0** (lockfile version-only), cut `CHANGELOG.md` `[0.1.0] — 2026-12-05` with a Highlights block and relabelled the never-published `0.1.0-dev` entry, refreshed `docs/release.md` (status, gate evidence, 0.1.0 publish steps, measured tarball figures), and ran the release gates. **No tag, publish or push.** |
+| This session | **0.1.0 release preparation** (2026-12-05): committed the pending behavior-preserving refactor (harness 64 files, web 23 files), recorded the deferred keybinding surfaces / web-parity decision / owner decisions, bumped `packages/harness` to **0.1.0** (lockfile version-only), cut `CHANGELOG.md` `[0.1.0] — 2026-12-05` with a Highlights block and relabelled the never-published `0.1.0-dev` entry, refreshed `docs/release.md` (status, gate evidence, 0.1.0 publish steps, measured tarball figures), repaired CP1251 mojibake found by the browser matrix, and passed the full release rehearsal. **No tag, publish or push.** |
 | CI | Results **not observed** (no `gh` CLI). Last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | 0.1.0 prep gate **PASS**: package suite **3 471 tests / 3 457 pass / 0 fail / 14 skipped**, typecheck + build PASS; web **947/947**, `vue-tsc`/Vite build PASS; hermetic CLI E2E **20/20** on sources and **20/20** on `--dist`; faults **7/7**; selftest PASS; root `npm run check` PASS (171 dist files); `publint` + `attw` PASS; tarball smoke **7/7** (`two-brothers --version` → `0.1.0`). **Browser matrix, full rehearsal, independent subagent E2E lanes and WSL were not rerun for this cut** — they remain pre-publish steps in `docs/release.md` (last recorded browser run 2026-12-03: 56 PASS / 0 FAIL / 1 opt-in SKIP) |
+| Merged-tree package gate | 0.1.0 prep gate **PASS**: package suite **3 471 tests / 3 457 pass / 0 fail / 14 skipped** in both `npm test` and `npm run test:spawn`; typecheck + build PASS; web **947/947**, `vue-tsc`/Vite build PASS; hermetic CLI E2E **20/20** on sources and **20/20** on `--dist`; faults **7/7**; selftest PASS; root `npm run check` PASS (171 dist files); `publint` + `attw` PASS. **Full rehearsal PASS (7/7) in 702.5 s at `38662b8`** — smoke 337.2 s, tarball smoke 10.3 s (7/7), `pack:check` 7.9 s, browser matrix **63 PASS / 0 FAIL / 1 opt-in `real` SKIP** (343.5 s), final clean tree; `two-brothers --version` → `0.1.0`. **WSL/Linux and the independent subagent E2E lanes were not rerun** — they remain pre-publish steps |
 | Linux / WSL | Last pass on the 2026-12-03 tree (WSL Ubuntu-24.04, Node v24.16.0): full suite **3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** in **327.8 s**, and `tsc --noEmit` PASS (`.tmp/wsl-final.log` / `/tmp/wsl-run2.log`). Not rerun for the 0.1.0 cut |
 | Packaging | 0.1.0 tarball measured this session: **693 files / 1.96 MB packed / 8.16 MB unpacked**, of which **342 `.map` files = 2.70 MiB** (33.1% of unpacked); tarball smoke **7/7** and `publint`/`attw` PASS. 0.0.2 was 428 files / 1.66 MB packed / 6.77 MB unpacked |
 | Live serve | **Not running:** the 2026-12-03 `serve` (pid 151372) has exited and `http://127.0.0.1:8600` is unreachable. `sessions lock` reports **stale** for `packages/harness/.two_brothers/sessions/.writer.json` (pid 151372, created 2026-12-03T11:03:30.750Z). The lock file was **not** removed or unlocked here; the next `serve`/TUI replaces it, and an owner may run `sessions unlock` once no writer is intended |
@@ -59,15 +59,26 @@ section below. Machine: Windows, Node v24.13.0, system Edge headless.
   `README.md`/`docs/quickstart.md`/`packages/harness/README.md` deliberately
   still say 0.0.2: the runbook updates them only after 0.1.0 is promoted to
   `latest`, so the docs never claim availability early.
+- **Mojibake repair (`38662b8`):** the browser matrix caught a corrupted
+  permissions-seat chevron in `Composer.vue`; a scan found CP1251 mojibake in
+  `Composer.vue`/`ModelSwitchMenu.vue` (introduced by the extraction) and in
+  `docs/keyboard.md`, `docs/backlog.md`, `src/metrics.ts`, `src/cli/chat.ts`,
+  `src/cli/sessions.ts` (pre-existing). All were restored by reversing the
+  byte-level transform (dashes, ellipses, arrows, `⌘`, `›`); intentional
+  Cyrillic test corpora were left untouched.
 - **Gates run on this tree (Windows, Node v24.13.0):** package suite
-  **3 471 / 3 457 pass / 0 fail / 14 skipped**; typecheck + build PASS; CLI E2E
-  **20/20** sources + **20/20** `dist`; faults **7/7**; selftest PASS; web
-  **947/947** + build PASS; root `npm run check` PASS (171 dist files);
-  `publint` + `attw` PASS; tarball smoke **7/7** with `--version` → `0.1.0`.
-  **Not rerun for this cut:** browser matrix, the full one-command rehearsal,
-  the independent subagent E2E lanes, and the WSL/Linux pass.
-- **Remaining owner steps:** push the prep commits; run the full rehearsal and
-  the independent E2E lanes on the final commit; `git tag v0.1.0 && git push
+  **3 471 / 3 457 pass / 0 fail / 14 skipped** in `npm test` and
+  `npm run test:spawn`; typecheck + build PASS; CLI E2E **20/20** sources +
+  **20/20** `dist`; faults **7/7**; selftest PASS; web **947/947** + build
+  PASS; root `npm run check` PASS (171 dist files); `publint` + `attw` PASS;
+  **full rehearsal PASS 7/7 in 702.5 s at `38662b8`** — smoke 337.2 s, tarball
+  smoke 10.3 s (7/7, `--version` → `0.1.0`), `pack:check` 7.9 s, browser
+  matrix **63 PASS / 0 FAIL / 1 opt-in `real` SKIP** in 343.5 s, final tree
+  clean. **Not rerun for this cut:** the independent subagent E2E lanes and
+  the WSL/Linux pass.
+- **Remaining owner steps:** push the prep commits; run the independent E2E
+  lanes and the WSL/Linux pass on the final commit (the full rehearsal already
+  passed 7/7); `git tag v0.1.0 && git push
   origin v0.1.0` (or Actions → publish → Run workflow); verify `@next`;
   `npm dist-tag add @two-brothers/harness@0.1.0 latest`; update README /
   quickstart / package README; create the GitHub Release page.

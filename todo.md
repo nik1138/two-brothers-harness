@@ -10,7 +10,7 @@ committed, version + CHANGELOG cut, release gates run; no tag, publish or push).
 ## Current state
 
 - `main` = **local 0.1.0 release-prep commits** on top of the program-13
-  checkpoint, **429 commits since `v0.0.2`** (4 prep commits; not pushed).
+  checkpoint, **431 commits since `v0.0.2`** (6 prep commits; not pushed).
   Program 13 merged: queue **Run
   next** + authoritative `queue_position`; native-dialog **Cancel**; plugin
   `scaffold`/`install` and the read-only TUI `/plugins`; `workspaces` CLI and
@@ -39,13 +39,16 @@ committed, version + CHANGELOG cut, release gates run; no tag, publish or push).
   `.two_brothers/sessions`. `sessions lock` reports `live`; **do not
   unlock/remove it**.
 - **Merged-tree gates (Windows, 0.1.0 prep, 2026-12-05)**: package **3 471
-  tests / 3 457 pass / 0 fail / 14 skipped**, typecheck + build PASS; web
-  **947/947**, `vue-tsc`/Vite build PASS; hermetic CLI E2E **20/20** on sources
-  and `--dist`; faults **7/7**; selftest PASS; root `npm run check` PASS (171
-  dist files); `publint` + `attw` PASS; tarball smoke **7/7** (`--version` →
-  `0.1.0`). **Not rerun for this cut:** browser matrix, full rehearsal,
-  independent subagent E2E lanes, WSL/Linux. Last recorded WSL run (2026-12-03
-  tree): 3 449 / 3 445 pass / 0 fail / 4 Windows-only skips + typecheck PASS.
+  tests / 3 457 pass / 0 fail / 14 skipped** in both `npm test` and
+  `test:spawn`, typecheck + build PASS; web **947/947**, `vue-tsc`/Vite build
+  PASS; hermetic CLI E2E **20/20** on sources and `--dist`; faults **7/7**;
+  selftest PASS; root `npm run check` PASS (171 dist files); `publint` +
+  `attw` PASS; **full rehearsal PASS 7/7 in 702.5 s at `38662b8`** (smoke
+  337.2 s, tarball smoke 10.3 s / 7/7, `pack:check` 7.9 s, browser matrix
+  **63 PASS / 0 FAIL / 1 opt-in `real` SKIP** in 343.5 s, final tree clean).
+  **Not rerun for this cut:** independent subagent E2E lanes and WSL/Linux.
+  Last recorded WSL run (2026-12-03 tree): 3 449 / 3 445 pass / 0 fail / 4
+  Windows-only skips + typecheck PASS.
 - Packaging: 0.1.0 tarball **693 files / 1.96 MB packed / 8.16 MB unpacked**
   (342 `.map` files = 2.70 MiB); `docs/release.md` figures updated.
 - **Live serve (2026-12-05):** not running — pid 151372 exited and
@@ -130,14 +133,21 @@ committed, version + CHANGELOG cut, release gates run; no tag, publish or push).
 - [x] **Refresh `docs/release.md`** — status line, 0.1.0 publish/promote steps,
   gate evidence, measured 0.1.0 tarball figures; README/quickstart/package
   README stay at 0.0.2 until 0.1.0 is promoted to `latest`.
-- [x] **Release gates** — package 3 471 / 3 457 pass / 0 fail / 14 skipped;
-  typecheck + build; web 947/947 + build; CLI E2E 20/20 sources and 20/20
-  `--dist`; faults 7/7; selftest; root check (171 dist files); publint + attw;
-  tarball smoke 7/7.
-- [ ] **Owner: publish 0.1.0** — full rehearsal + independent E2E lanes on the
-  final commit, then `git tag v0.1.0 && git push origin v0.1.0` (or Actions →
-  publish → Run workflow), verify `@next`, promote to `latest`, update the
-  three install-version docs, create the GitHub Release page.
+- [x] **Release gates** — package 3 471 / 3 457 pass / 0 fail / 14 skipped in
+  `npm test` and `test:spawn`; typecheck + build; web 947/947 + build; CLI E2E
+  20/20 sources and 20/20 `--dist`; faults 7/7; selftest; root check (171 dist
+  files); publint + attw; **full rehearsal PASS 7/7 (702.5 s) at `38662b8`**
+  including the browser matrix (63 PASS / 0 FAIL / 1 opt-in SKIP).
+- [x] **Repair CP1251 mojibake** (`38662b8`) — restored corrupted dashes,
+  ellipses, arrows, `⌘` and the seat chevron in `Composer.vue`/
+  `ModelSwitchMenu.vue` (introduced by the extraction; caught by
+  `composer-seats`) and pre-existing occurrences in `docs/keyboard.md`,
+  `docs/backlog.md`, `src/metrics.ts`, `src/cli/chat.ts`, `src/cli/sessions.ts`.
+- [ ] **Owner: publish 0.1.0** — run the independent subagent E2E lanes + WSL on
+  the final commit (the full rehearsal already passed 7/7 at `38662b8`), then
+  `git tag v0.1.0 && git push origin v0.1.0` (or Actions → publish → Run
+  workflow), verify `@next`, promote to `latest`, update the three
+  install-version docs, create the GitHub Release page.
 
 ## Completed this checkpoint (2026-12-03, program 13)
 

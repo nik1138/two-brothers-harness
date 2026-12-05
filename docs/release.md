@@ -58,14 +58,16 @@ workaround to their web-build stages only).
 
    Latest recorded gate evidence — **0.1.0 release prep, 2026-12-05**
    (Windows, Node v24.13.0): package suite **3 471 tests — 3 457 pass, 0 fail,
-   14 skips** in `npm test`; typecheck and build PASS; hermetic CLI E2E
-   **20/20** on sources and **20/20** on `dist`; real-socket fault injection
-   **7/7**; offline selftest PASS; web suite **947/947** with the
-   `vue-tsc`/Vite build PASS. The browser matrix was last recorded on
-   2026-12-03 at **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** and was not
-   rerun for this cut — run `scripts/e2e-test.ps1` (or the full rehearsal)
-   on the final commit before publishing, together with the independent
-   subagent E2E lanes in step 3, plus the WSL Linux pass.
+   14 skips** in both `npm test` and `npm run test:spawn`; typecheck and build
+   PASS; hermetic CLI E2E **20/20** on sources and **20/20** on `dist`;
+   real-socket fault injection **7/7**; offline selftest PASS; web suite
+   **947/947** with the `vue-tsc`/Vite build PASS; `publint` + `attw` PASS.
+   The one-command rehearsal passed **7/7 in 702.5 s** at `38662b8` (clean
+   tree → build/check 3.4 s → offline smoke 337.2 s → tarball smoke 10.3 s
+   **7/7** → `pack:check` 7.9 s → browser matrix **63 PASS / 0 FAIL / 1 opt-in
+   `real` SKIP** in 343.5 s → final clean tree). Still outstanding for the
+   publish: the independent subagent E2E lanes in step 3 and the WSL Linux
+   pass, both on the final commit.
 4. Push and confirm CI green on the ubuntu Node 22/24 matrix and the
    `windows-latest` Node 24 leg.
 5. Only then follow the publishing checklist below (tag + workflow).
