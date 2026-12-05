@@ -4,14 +4,14 @@ Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 (owner decision 2026-11-14). Landed work is **not** listed here — see
 `HANDOFF.md`, `docs/backlog.md`, `docs/release.md`, and the git log.
 
-Last updated: **2026-12-03** (program 13: queue Run next, picker cancel,
-plugin scaffold/install, TUI `/plugins` and `/workspace`, workspace CLI,
-TUI app-namespace keybindings, trash retention).
+Last updated: **2026-12-05** (release 0.1.0 preparation: the pending refactor
+committed, version + CHANGELOG cut, release gates run; no tag, publish or push).
 
 ## Current state
 
-- `main` = `origin/main` at the program-13 checkpoint, **424 commits since
-  `v0.0.2`**. Program 13 merged: queue **Run
+- `main` = **local 0.1.0 release-prep commits** on top of the program-13
+  checkpoint, **429 commits since `v0.0.2`** (4 prep commits; not pushed).
+  Program 13 merged: queue **Run
   next** + authoritative `queue_position`; native-dialog **Cancel**; plugin
   `scaffold`/`install` and the read-only TUI `/plugins`; `workspaces` CLI and
   TUI `/workspace` picker; TUI app-namespace keybindings (v2 `bindings` adds
@@ -23,9 +23,12 @@ TUI app-namespace keybindings, trash retention).
   workspaces registry, trash, spill, undo, runtime, subagents). Explicit
   `--sessions-dir` still wins. `.two_brothers` is a sensitive workspace path
   for model tools. The live store was moved there on 2026-12-03.
-- **0.0.2 shipped**: tag `v0.0.2` at `354df89`; `latest` = `next` = **0.0.2**.
-  **No tag, publish, or version bump this session.** The GitHub Release *page*
-  remains the one owner-manual step.
+- **0.0.2 is still the published release**: tag `v0.0.2` at `354df89`;
+  `latest` = `next` = **0.0.2**. **0.1.0 is prepared** — version 0.1.0 in
+  `packages/harness/package.json`, lockfile synced, `CHANGELOG.md`
+  `[0.1.0] — 2026-12-05` cut, release gates run — but **not tagged, pushed or
+  published**. `docs/release.md` carries the publish/promote steps; the GitHub
+  Release pages remain owner-manual steps.
 - **CI**: results were **not observed** (no `gh` CLI). Last observed green runs
   remain `6ba53ed` (run 45813789753) and `2347d7c` (run 45821219237).
 - **A live `serve` is running** on `127.0.0.1:8600` (pid **151372**, restarted
@@ -35,16 +38,20 @@ TUI app-namespace keybindings, trash retention).
   unlock --sessions-dir sessions`, and the legacy store moved to
   `.two_brothers/sessions`. `sessions lock` reports `live`; **do not
   unlock/remove it**.
-- **Merged-tree gates (Windows)**: package **3 464 tests / 3 450 pass / 0 fail
-  / 14 skipped**, typecheck + build PASS; web **928/928**, `vue-tsc`/Vite
-  build PASS; browser **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s**
-  over **55 registry labels / 56 result names**; hermetic CLI E2E **20/20** on
-  sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist
-  files); release rehearsal **PASS 7/7**. **WSL (before the Windows-only
-  picker fix): 3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** +
-  typecheck PASS; the data-directory change was not re-run on WSL.
-- Packaging metadata unchanged: **428 files / 1.66 MB packed / 6.77 MB
-  unpacked** (`docs/release.md` figures stay current).
+- **Merged-tree gates (Windows, 0.1.0 prep, 2026-12-05)**: package **3 471
+  tests / 3 457 pass / 0 fail / 14 skipped**, typecheck + build PASS; web
+  **947/947**, `vue-tsc`/Vite build PASS; hermetic CLI E2E **20/20** on sources
+  and `--dist`; faults **7/7**; selftest PASS; root `npm run check` PASS (171
+  dist files); `publint` + `attw` PASS; tarball smoke **7/7** (`--version` →
+  `0.1.0`). **Not rerun for this cut:** browser matrix, full rehearsal,
+  independent subagent E2E lanes, WSL/Linux. Last recorded WSL run (2026-12-03
+  tree): 3 449 / 3 445 pass / 0 fail / 4 Windows-only skips + typecheck PASS.
+- Packaging: 0.1.0 tarball **693 files / 1.96 MB packed / 8.16 MB unpacked**
+  (342 `.map` files = 2.70 MiB); `docs/release.md` figures updated.
+- **Live serve (2026-12-05):** not running — pid 151372 exited and
+  `127.0.0.1:8600` is unreachable. `sessions lock` reports **stale** for
+  `packages/harness/.two_brothers/sessions/.writer.json`; the file was not
+  removed or unlocked here (the next `serve`/TUI replaces it).
 - **D1 audit (read-only):** **170** registered worktrees (158 pre-existing + 12
   program-13/Windows/data-dir lanes). The inventory at
   `.tmp/d1-inventory-2026-12-03.md` found
@@ -108,6 +115,30 @@ TUI app-namespace keybindings, trash retention).
   `docs-dev-reviewed-status` as historical record (not merged). Evidence:
   D1 audit subagent report; worktree directories verified absent; branches deleted.
 
+## Release 0.1.0 (2026-12-05)
+
+- [x] **Commit the pending refactor** — harness module split (`src/cli/*` plus
+  provider/server/workspace/TUI helper modules; 64 files) and web split
+  (`MarkdownBlocks`, `ModelSwitchMenu`, `useTranscriptFind`, `useEffortOptions`,
+  `settingsPatch`, `fsPath`/`sidebarGroups`/`errorText` with unit suites;
+  23 files), plus the deferred-keybinding/web-parity docs record.
+- [x] **Bump to 0.1.0** — `packages/harness/package.json` and the lockfile
+  workspace entry (version-only diff).
+- [x] **Cut the CHANGELOG** — `[Unreleased]` → `## [0.1.0] — 2026-12-05` with a
+  Highlights block; the never-published `0.1.0` pre-publication entry is now
+  `0.1.0-dev (unpublished)`.
+- [x] **Refresh `docs/release.md`** — status line, 0.1.0 publish/promote steps,
+  gate evidence, measured 0.1.0 tarball figures; README/quickstart/package
+  README stay at 0.0.2 until 0.1.0 is promoted to `latest`.
+- [x] **Release gates** — package 3 471 / 3 457 pass / 0 fail / 14 skipped;
+  typecheck + build; web 947/947 + build; CLI E2E 20/20 sources and 20/20
+  `--dist`; faults 7/7; selftest; root check (171 dist files); publint + attw;
+  tarball smoke 7/7.
+- [ ] **Owner: publish 0.1.0** — full rehearsal + independent E2E lanes on the
+  final commit, then `git tag v0.1.0 && git push origin v0.1.0` (or Actions →
+  publish → Run workflow), verify `@next`, promote to `latest`, update the
+  three install-version docs, create the GitHub Release page.
+
 ## Completed this checkpoint (2026-12-03, program 13)
 
 - [x] **Queue Run next** — `POST /api/runs/{run_id}/run-next`; additive
@@ -163,8 +194,17 @@ OAuth.
   resumed.** The serve slice shipped (`0223a39`); A3b (CLI/TUI hard
   `--workspace` and its ~40-file test ripple) is deferred and release-timed.
 - **F forked-context children / D depth > 1** — own designs required.
-- **Structural candidates** TUI-R1–R5/R7, CHAT-R1–R4, SET-S1/S2/S4/S5,
-  BE-R1–R5 — broad extraction risk not justified without a concrete payoff.
+- **Structural candidates** — largely landed in the 0.1.0 refactor: TUI-R1–R5,
+  CHAT-R2/R3, SET-S2/S3/S4, BE-R1, BE-R5 and the safe BE-R2/BE-R3/BE-R4 slices
+  are extracted and covered by the existing suites. Still deferred (risk, not
+  payoff): **TUI-R7** (68 overlay assignments with async stale guards),
+  **SET-S1** (large, tightly coupled settings section), **CHAT-R1 residual**
+  (duplicate warning surfaces; settings source already shared) and
+  **CHAT-R4** (no clear same-semantics target), **SET-S5 residual** (different
+  error-handling semantics in `SubagentView`/`PluginsSection`), and the
+  **coupled cores** of BE-R2 (adapter/stream/retry/timeout wiring), BE-R3
+  (`createServer` closure routes/lifecycle/SSE) and BE-R4 (mutation pipeline,
+  permissions, edit planning).
 - **Hypotheses** CHAT-F4, SET-H1/H2, TUI-H1–H4, BE-F5, BE-F6b — unconfirmed or
   negligible; revisit only with a reproduced symptom or owner decision.
 - Full evidence tables: git history of this file (2026-11-14 record).

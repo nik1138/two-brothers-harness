@@ -1,8 +1,10 @@
 # Release runbook — `@two-brothers/harness`
 
-How the package ships to npm. **Status: 0.0.2 is published on `latest`
-(and `next`) — tag `v0.0.2` at `354df89`, published to `next` and promoted
-to `latest` on 2026-11-18.** The publish workflow ran the full gate with
+How the package ships to npm. **Status: 0.1.0 is prepared on `main` (version
+bumped, CHANGELOG cut, gates run) and awaits the owner's `v0.1.0` tag or
+`workflow_dispatch` run; 0.0.2 remains the published release on `latest` and
+`next` — tag `v0.0.2` at `354df89`, published to `next` and promoted to
+`latest` on 2026-11-18.** The publish workflow runs the full gate with
 trusted-publishing provenance before `npm publish --tag next`; promotion
 followed after the soak check (`two-brothers --version` → `0.0.2`).
 
@@ -54,24 +56,16 @@ workaround to their web-build stages only).
    lane must report its command, count and PASS; one FAIL blocks publishing.
    The rehearsal above is the single-machine counterpart, not a replacement.
 
-   Latest recorded gate evidence at `3fe647f` on Windows: package
-   suite **2 483 tests — 2 475 pass, 0 fail, 8 skips** in both `npm test` and
-   `npm run test:spawn`; web suite **642/642**; hermetic CLI E2E **19/19** on
-   sources and **19/19** on `dist`; browser matrix **39 PASS / 0 FAIL / 1
-   opt-in `real` SKIP** (raw log — 38 hermetic scenario blocks, the
-   `chat/resume` block reporting chat and resume as separate lines);
-   browser-E2E helper tests **20/20** (14 freshness + 6 registry); tarball
-   smoke **7/7** with
-   `pack:check` passing; offline smoke **PASS** (fault injection 7/7,
-   hermetic server suites 4/4). The WSL Linux pass at these counts also
-   completed at `3fe647f`: on Ubuntu, both Node 22.22.2 and 24.16.0 passed
-   `npm run typecheck`, and `npm test` and `npm run test:spawn` each ran
-   2 483 tests — 2 482 pass, 0 fail, 1 intentional Windows-only skip; the
-   hermetic server E2E passed 4/4 (the live suites skipped because the local
-   endpoint lacked the required model). The WSL Node 22 run on a `/mnt/c`
-   worktree hit a post-test socket `TypeError` in teardown with zero failed
-   assertions — the identical suite passed clean on a native ext4 worktree;
-   the WSL Node 24 run saw one TUI timing flake that passed on rerun.
+   Latest recorded gate evidence — **0.1.0 release prep, 2026-12-05**
+   (Windows, Node v24.13.0): package suite **3 471 tests — 3 457 pass, 0 fail,
+   14 skips** in `npm test`; typecheck and build PASS; hermetic CLI E2E
+   **20/20** on sources and **20/20** on `dist`; real-socket fault injection
+   **7/7**; offline selftest PASS; web suite **947/947** with the
+   `vue-tsc`/Vite build PASS. The browser matrix was last recorded on
+   2026-12-03 at **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** and was not
+   rerun for this cut — run `scripts/e2e-test.ps1` (or the full rehearsal)
+   on the final commit before publishing, together with the independent
+   subagent E2E lanes in step 3, plus the WSL Linux pass.
 4. Push and confirm CI green on the ubuntu Node 22/24 matrix and the
    `windows-latest` Node 24 leg.
 5. Only then follow the publishing checklist below (tag + workflow).
@@ -116,7 +110,37 @@ workaround to their web-build stages only).
    package publishes without an attestation while the repo stays private.
    Make the repository public if you want the provenance badge.
 
-## Publishing 0.0.1 (this first release)
+## Publishing 0.1.0 (current release)
+
+Prepared 2026-12-05; the owner runs the publish. The version, CHANGELOG and
+package lockfile are already cut in the prep commit.
+
+1. Confirm `packages/harness/package.json` is `0.1.0`, the tree is clean
+   (`git status --short` empty) and `git log -1 --oneline` is the prep commit.
+2. Run the full rehearsal on that commit:
+   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-rehearsal.ps1`
+   (or its steps individually: `scripts/smoke-test.ps1`,
+   `node scripts/tarball-smoke.mjs`, `npm run pack:check`,
+   `scripts/e2e-test.ps1`), plus the independent subagent E2E lanes and the
+   WSL Linux pass from step 3 above.
+3. Publish: push the prep commit to `main`, then either
+   `git tag v0.1.0 && git push origin v0.1.0` or Actions → publish → Run
+   workflow. Both triggers run the same gate and publish to the `next`
+   dist-tag.
+4. Verify: `npm view @two-brothers/harness version` and `dist-tags`, then
+   `npm install -g @two-brothers/harness@next` and
+   `two-brothers --version` → `0.1.0`.
+5. Promote and refresh the release docs. These edits are deliberately **not**
+   made before publishing, so the docs never claim availability early:
+   - `npm dist-tag add @two-brothers/harness@0.1.0 latest`
+   - `README.md`: "The current release is **0.1.0**"
+   - `docs/quickstart.md`: "v0.1.0 is the latest release"
+   - `packages/harness/README.md`: "v0.1.0 is the latest published release"
+   - this file's **Status** line
+6. Create the GitHub Release page for `v0.1.0` (owner-manual — there is no
+   `gh` CLI in the current setup).
+
+## Publishing 0.0.1 (first release)
 
 **Use Actions → publish → Run workflow on final `main`** — the `workflow_dispatch`
 path runs the identical gate + publish without any tag involvement.
@@ -144,7 +168,8 @@ two-brothers run "Plan a migration from Redis to Valkey" --provider mock
 two-brothers serve --port 8600   # http://127.0.0.1:8600 serves the packaged web UI
 ```
 
-Expected: `--version` prints `0.0.2`; the mock run prints a decision with the
+Expected: `--version` prints `0.1.0` once 0.1.0 is published (`0.0.2` today);
+the mock run prints a decision with the
 compact `tokens … in / … out` usage footer and exits 0; `serve` serves the
 built Vue workspace from the tarball (no separate frontend build).
 
@@ -154,9 +179,9 @@ The package keeps its tsc source maps (`dist/*.js.map` and the declaration
 maps): `sourceMap`/`declarationMap` are on in
 `packages/harness/tsconfig.build.json`, and every `dist/*.js` already carries a
 `sourceMappingURL`, so dropping the maps would leave dead links and a stack
-trace that points into nowhere. Measured on the 0.0.2 package: **428 files,
-1.66 MB packed / 6.77 MB unpacked**, of which **210 `.map` files are 2.01 MiB
-— 31.2% of the unpacked size** — a small packed cost because maps compress
+trace that points into nowhere. Measured on the 0.1.0 package: **693 files,
+1.96 MB packed / 8.16 MB unpacked**, of which **342 `.map` files are 2.70 MiB
+— 33.1% of the unpacked size** — a small packed cost because maps compress
 well. That is the deliberate trade: an npm-installed user, or a crash report
 from their machine, gets a stack trace that resolves back to the TypeScript
 sources.
@@ -188,7 +213,7 @@ points at `0.0.2`. The steps remain for future pre-releases.
 When `@next` has soaked and you are ready to make it the default install:
 
 ```bash
-npm dist-tag add @two-brothers/harness@0.0.2 latest
+npm dist-tag add @two-brothers/harness@0.1.0 latest
 npm install -g @two-brothers/harness   # no tag = latest
 ```
 

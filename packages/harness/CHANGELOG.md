@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-05
+
+First minor release after 0.0.2 (2026-11-18). The entries below record every
+change since the 0.0.1 release section; 0.0.2 was cut from this range and has
+no separate section of its own.
+
+### Highlights
+
+- **TUI is the interactive product:** session fork (`/fork`), rewind
+  (`/rewind`), run history (`/runs`), plugin report (`/plugins`), a workspace
+  picker (`/workspace`), keys-file schema v2 with app-namespace and transcript
+  actions rebindable, the in-TUI `/keys edit` editor, `/keys show|reload`,
+  opt-in `--keys-watch`, Home/End transcript jump, opt-in SGR mouse-wheel
+  scrolling, memoized transcript rendering, a parked-content indicator,
+  persisted-reasoning replay, the provider-connect view and the plan/todo panel.
+- **Web workspace:** queue **Run next** with an authoritative `queue_position`,
+  **Send now** steering for queued tasks, workspace-required runs, a composer
+  model switch and per-role reasoning effort, permission presets with a
+  full-access confirmation, plugin management with reload and per-plugin
+  options, explicit provider-discovery selection, session pin/archive/filter
+  and the trash dialog, run-history and run-undo dialogs, the telemetry card,
+  served-app security headers with a strict CSP, accessible palettes and accent
+  themes, configurable keybindings, markdown quoting/mentions and touch-safe
+  transcript actions.
+- **Session store:** soft-delete trash with restore/purge (30-day retention
+  default, nothing automatic), `backup`/`restore` (plain and gzip manifests),
+  `gc`, `lock`/`unlock`, `repair`, `import`, self-contained HTML export, opt-in
+  directory layout, and the project-local `.two_brothers/` default data
+  directory (treated as sensitive by workspace tools).
+- **CLI:** `support` diagnostics bundle, `runs list|show` (text/json/markdown,
+  atomic `--out`), `plugins list|check|scaffold|install`, `workspaces
+  list|add|remove|rename` (+ `--pick`), the `sessions` trash/gc/lock/unlock/
+  repair/import commands, the expanded `doctor` checks (session-store
+  integrity, storage footprint, writer lock, roles, web assets, plugins, TUI
+  keys), structured `serve --log-file` with startup rotation, and the
+  `GET /api/health` / `GET /api/metrics` observability endpoints.
+- **Providers and cooperation:** per-role endpoints resolved from presets or
+  explicit fields, per-role model identity plus usage and cost on run records
+  and in the web/TUI surfaces, subscription provider presets, model discovery,
+  per-model reasoning effort, Anthropic prompt caching with honest cache
+  accounting and extended-thinking passback, retry-after/jitter handling with
+  the provider error registry, mutating and read-only helper subagents with
+  approvals, real `auto` routing (solo/consult/work), mid-run operator
+  steering, and the `ask_user` operator-question tool.
+- **Safety and robustness:** workspace-required serve runs, spill retention and
+  bounds, non-UTF-8 refusals for reads and edits, plugin import/registration
+  deadlines, settings schema versioning with downgrade protection, the
+  local-request guards, and the Windows native-dialog visibility/cancel fixes.
+- **Verification:** two-platform CI (ubuntu Node 22/24 + Windows Node 24), the
+  docs↔CLI drift guard, real-socket fault injection, the browser E2E matrix,
+  the hermetic scale suite, and this release's behavior-preserving structural
+  split of `cli.ts`, `provider.ts`, `server.ts`, `workspace.ts` and the TUI view
+  modules into focused modules.
+
 ### Fixed
 
 - **Windows folder dialog opened behind the app:** the native picker is spawned by the background `serve`/TUI process, so Windows refused it foreground rights; the dialog could exist but stay behind a fullscreen app while the web showed “Waiting for the dialog…”. The Windows helper no longer uses an offscreen owner form. It compiles a bounded C# promoter (`Add-Type`) that finds the real visible `#32770` dialog of the picker process and re-asserts `WS_EX_TOPMOST` with `SetWindowPos`/`BringWindowToTop`, with a best-effort foreground/`AttachThreadInput` fallback; the dialog now appears above the app and accepts keyboard focus. Cancel (exit 2), initial path, New Folder, the 4-minute bound and the `PickDirectoryOutcome` contract are unchanged. A Windows-only hermetic `Add-Type` compile test covers the embedded helper.
@@ -3486,7 +3540,11 @@ First public release.
   `TWO_BROTHERS_JSON` env var keeps its `PROTOCOL.md` contract (print the
   final decision as JSON on the last line) — only the flag changed.
 
-## [0.1.0] - 2026-11-02
+## 0.1.0-dev - 2026-11-02 (unpublished)
+
+Unpublished pre-publication numbering for the TypeScript port; the same code
+shipped as `0.0.1` on 2026-11-04. Kept for the record, not a published
+version.
 
 ### Added
 

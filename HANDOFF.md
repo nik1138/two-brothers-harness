@@ -3,36 +3,74 @@
 Local working handoff, tracked as the checkpoint record (owner decision
 2026-11-14). The frozen historical snapshot is `docs/history/handoff.md`; this
 file is the current state for the next session. The previous refresh
-(2026-12-02 evening, program 11) is superseded — its detail stays in git
-history; release mechanics and evidence live in `docs/release.md`.
+(2026-12-03, program 13) is superseded — its detail stays in git history;
+release mechanics and evidence live in `docs/release.md`.
 
-Last updated: **2026-12-03** (program 13, quality/polish wave). **Checkpoint:
-the program-13 merge train on `main`** (queue **Run next**, native-dialog
-cancel, plugin scaffold/install + TUI `/plugins`, workspace CLI + TUI
-`/workspace` picker, TUI app-namespace keybindings, trash retention), with this
-docs refresh on top; `main` is pushed. **No tag, publish or version bump.**
+Last updated: **2026-12-05** (release 0.1.0 preparation). **Checkpoint: the
+0.1.0 release-prep commits on local `main`** — the behavior-preserving module
+splits (harness CLI/provider/server/workspace/TUI; web components and
+composables), the deferred-keybinding docs record, then the 0.1.0 version bump
+and CHANGELOG cut. **The package version is 0.1.0; nothing is tagged, pushed or
+published** — the tag and publish workflow stay owner actions
+(`docs/release.md`).
 
-Evidence: `.tmp/package-full-final2.log` / `package-exit-check.log` (full
-package suite and exact exit code), `.tmp/web-full-final.log` (web units),
-`.tmp/browser-final.log` (full matrix), `.tmp/cli-e2e-final.log`,
-`.tmp/cli-e2e-dist-final.log`, `.tmp/faults-final.log`, `.tmp/check-final.log`,
-and the lane reports in git history. Machine: Windows, Node v24.13.0, system
-Edge headless.
+Evidence: `.tmp/package-full-final2.log` / `package-exit-check.log` (program-13
+package suite and exit code), `.tmp/web-full-final.log`, `.tmp/browser-final.log`,
+`.tmp/cli-e2e-final.log`, `.tmp/cli-e2e-dist-final.log`, `.tmp/faults-final.log`,
+`.tmp/check-final.log`, plus the 0.1.0 prep runs recorded in the release-prep
+section below. Machine: Windows, Node v24.13.0, system Edge headless.
 
 ## Current state
 
 | Item | Value |
 |---|---|
-| Branch / HEAD | `main` = `origin/main` at the program-13 checkpoint + the Windows picker fix + the `.two_brothers` data-dir merge; **424 commits since `v0.0.2`** |
-| Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **No tag, publish or version bump this session.** The GitHub Release *page* for `v0.0.2` remains the one owner-manual step (no `gh` CLI) |
-| This session | **Program 13** (2026-12-03): queue **Run next** + additive `queue_position`; loopback native-dialog **Cancel** via `AbortSignal`; plugin `scaffold`/`install` + read-only TUI `/plugins`; `workspaces list\|add\|remove\|rename` + TUI `/workspace` picker; TUI app-namespace keybindings (`find`/`agents`/`steer`/`external-edit`, v2 `bindings`); 30-day trash retention default + list summary; rewind E2E shape/allowlist hardening. Then the **Windows folder-dialog visibility fix** (topmost promoter, corrected focus fallback) and the **project-local `.two_brothers` data directory** (default store `<cwd>/.two_brothers/sessions`, explicit override, live store migrated). Docs refreshed; no dependencies, packaging or version change. **Nothing removed; no branch deleted.** |
+| Branch / HEAD | `main` = **local 0.1.0 release-prep commits** on top of `origin/main` (program-13 checkpoint + Windows picker fix + `.two_brothers` data dir); **429 commits since `v0.0.2`** (4 prep commits, not pushed) |
+| Published | **STILL 0.0.2 on `latest` and `next`**; tags only `v0.0.1` / `v0.0.2` (`v0.0.2` at `354df89`). **0.1.0 is prepared (version + CHANGELOG) but not tagged, pushed or published.** The GitHub Release pages for `v0.0.2` and `v0.1.0` remain owner-manual steps (no `gh` CLI) |
+| This session | **0.1.0 release preparation** (2026-12-05): committed the pending behavior-preserving refactor (harness 64 files, web 23 files), recorded the deferred keybinding surfaces / web-parity decision / owner decisions, bumped `packages/harness` to **0.1.0** (lockfile version-only), cut `CHANGELOG.md` `[0.1.0] — 2026-12-05` with a Highlights block and relabelled the never-published `0.1.0-dev` entry, refreshed `docs/release.md` (status, gate evidence, 0.1.0 publish steps, measured tarball figures), and ran the release gates. **No tag, publish or push.** |
 | CI | Results **not observed** (no `gh` CLI). Last observed green runs remain [45813789753](https://github.com/nik1138/two-brothers-harness/actions/runs/45813789753) at `6ba53ed` and [45821219237](https://github.com/nik1138/two-brothers-harness/actions/runs/45821219237) at `2347d7c` |
-| Merged-tree package gate | Full package suite **PASS**: **3 464 tests / 3 450 pass / 0 fail / 14 skipped**, exact `node` exit **0**; typecheck/build PASS. Web suite **928/928**, `vue-tsc`/Vite build PASS. Browser matrix **56 PASS / 0 FAIL / 1 opt-in `real` SKIP** in **380.5 s** over **55 registry labels / 56 result names**. CLI E2E **20/20** on sources and `--dist`; faults **7/7**; root `npm run check` PASS (125 dist files). **Release rehearsal PASS 7/7 in 785.5 s** (clean tree → build/check → smoke → tarball 7/7 → pack:check → browser **379.3 s / 0 failures** → clean tree). Picker/data-dir follow-ups: targeted suites + full suite above; CLI E2E 20/20 after the data-dir merge |
-| Linux / WSL | **PASS** on the merged tree (WSL Ubuntu-24.04, Node v24.16.0): full suite **3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** in **327.8 s**, and `tsc --noEmit` PASS (`.tmp/wsl-final.log` / `/tmp/wsl-run2.log`) |
-| Packaging | No dependency/version edit. 0.0.2 figures still stand: **428 files / 1.66 MB packed / 6.77 MB unpacked**; the full release rehearsal passed 7/7 (no publish/tag) |
-| Live serve | **Running**: `127.0.0.1:8600`, pid **151372**, restarted 2026-12-03T11:03:30Z from the rebuilt dist with the `.two_brothers` default; holding a **live** writer lock at `packages/harness/.two_brothers/sessions/.writer.json`. The legacy store was moved there after a clean stop/unlock; do not `sessions unlock` while this server runs |
-| Provider settings | Shape audit 2026-12-03: roles `lmstudio` + `http://localhost:1234/v1` + `lfm3-1.7b`; one encrypted `opencode-go` key and the `lmstudio` provider (including `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`, `ternary-bonsai-2.5-27b`) are stored. The owner should confirm these are the intended live-app settings |
+| Merged-tree package gate | 0.1.0 prep gate **PASS**: package suite **3 471 tests / 3 457 pass / 0 fail / 14 skipped**, typecheck + build PASS; web **947/947**, `vue-tsc`/Vite build PASS; hermetic CLI E2E **20/20** on sources and **20/20** on `--dist`; faults **7/7**; selftest PASS; root `npm run check` PASS (171 dist files); `publint` + `attw` PASS; tarball smoke **7/7** (`two-brothers --version` → `0.1.0`). **Browser matrix, full rehearsal, independent subagent E2E lanes and WSL were not rerun for this cut** — they remain pre-publish steps in `docs/release.md` (last recorded browser run 2026-12-03: 56 PASS / 0 FAIL / 1 opt-in SKIP) |
+| Linux / WSL | Last pass on the 2026-12-03 tree (WSL Ubuntu-24.04, Node v24.16.0): full suite **3 449 / 3 445 pass / 0 fail / 4 Windows-only skips** in **327.8 s**, and `tsc --noEmit` PASS (`.tmp/wsl-final.log` / `/tmp/wsl-run2.log`). Not rerun for the 0.1.0 cut |
+| Packaging | 0.1.0 tarball measured this session: **693 files / 1.96 MB packed / 8.16 MB unpacked**, of which **342 `.map` files = 2.70 MiB** (33.1% of unpacked); tarball smoke **7/7** and `publint`/`attw` PASS. 0.0.2 was 428 files / 1.66 MB packed / 6.77 MB unpacked |
+| Live serve | **Not running:** the 2026-12-03 `serve` (pid 151372) has exited and `http://127.0.0.1:8600` is unreachable. `sessions lock` reports **stale** for `packages/harness/.two_brothers/sessions/.writer.json` (pid 151372, created 2026-12-03T11:03:30.750Z). The lock file was **not** removed or unlocked here; the next `serve`/TUI replaces it, and an owner may run `sessions unlock` once no writer is intended |
+| Provider settings | Shape audit 2026-12-03 (owner-confirmed): roles `lmstudio` + `http://localhost:1234/v1` + `lfm3-1.7b`; one encrypted `opencode-go` key and the `lmstudio` provider (including `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`, `ternary-bonsai-2.5-27b`) are stored |
 | Worktrees | **170** registered (158 pre-existing + program-13/Windows/data-dir lanes); **nothing removed**. Read-only audit `.tmp/d1-inventory-2026-12-03.md` / `.tmp/d1-reaudit-2026-12-03.md` found 5 worktrees/branches with unmerged commits and the old `dev` branch (75), contradicting the 2026-12-02 "no unique work" claim — re-audit before D1 cleanup |
+
+## Release 0.1.0 preparation (2026-12-05)
+
+- **Version and metadata:** `packages/harness/package.json` **0.0.2 → 0.1.0**;
+  `package-lock.json` workspace entry synced (version-only diff; the unrelated
+  `marked` peer flag was left untouched). `publishConfig.access` unchanged.
+- **CHANGELOG:** `[Unreleased]` was cut to `## [0.1.0] — 2026-12-05` with a
+  Highlights block covering the TUI, web, session-store, CLI, provider and
+  safety arcs plus the structural refactor. The never-published
+  `## [0.1.0] - 2026-11-02` pre-publication entry is relabelled
+  `0.1.0-dev (unpublished)`; link refs stay `[Unreleased]:
+  compare/v0.1.0...HEAD` and `[0.1.0]: releases/tag/v0.1.0`.
+- **Refactor committed locally (3 commits):** harness module split
+  (`src/cli/*`; provider/server/workspace/TUI helper modules), web split
+  (`MarkdownBlocks`, `ModelSwitchMenu`, `useTranscriptFind`, `useEffortOptions`,
+  `settingsPatch`, `fsPath`/`sidebarGroups`/`errorText` with unit suites), and
+  the deferred-keybinding / web-parity docs record. The hermetic CLI E2E caught
+  one real regression during this pass — `doctor` had lost its provider/config
+  flags in the extraction — fixed in `src/cli/doctorcmd.ts` before committing.
+- **Docs:** `docs/release.md` now states 0.1.0 is prepared while 0.0.2 remains
+  published, lists the 0.1.0 publish/promote steps, carries the refreshed gate
+  evidence, and uses the measured 0.1.0 tarball figures.
+  `README.md`/`docs/quickstart.md`/`packages/harness/README.md` deliberately
+  still say 0.0.2: the runbook updates them only after 0.1.0 is promoted to
+  `latest`, so the docs never claim availability early.
+- **Gates run on this tree (Windows, Node v24.13.0):** package suite
+  **3 471 / 3 457 pass / 0 fail / 14 skipped**; typecheck + build PASS; CLI E2E
+  **20/20** sources + **20/20** `dist`; faults **7/7**; selftest PASS; web
+  **947/947** + build PASS; root `npm run check` PASS (171 dist files);
+  `publint` + `attw` PASS; tarball smoke **7/7** with `--version` → `0.1.0`.
+  **Not rerun for this cut:** browser matrix, the full one-command rehearsal,
+  the independent subagent E2E lanes, and the WSL/Linux pass.
+- **Remaining owner steps:** push the prep commits; run the full rehearsal and
+  the independent E2E lanes on the final commit; `git tag v0.1.0 && git push
+  origin v0.1.0` (or Actions → publish → Run workflow); verify `@next`;
+  `npm dist-tag add @two-brothers/harness@0.1.0 latest`; update README /
+  quickstart / package README; create the GitHub Release page.
 
 ## Program 13 (2026-12-03, quality/polish wave)
 
