@@ -22,6 +22,7 @@ import {
 } from '../trashView'
 import type { TrashViewEntry } from '../trashView'
 import AppDialog from './AppDialog.vue'
+import { errorText } from '../errorText'
 
 const emit = defineEmits<{
   close: []
@@ -43,7 +44,7 @@ function errStatus(e: unknown): number | undefined {
 }
 
 function errDetail(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
+  return errorText(e)
 }
 
 async function refresh(): Promise<void> {

@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { NButton, NModal } from 'naive-ui'
 import {
-  ApiError,
-  getModelEfforts,
   getSettings,
   listPlugins,
   listProviders,
@@ -12,8 +10,7 @@ import {
   updateSettingsWithPlugins,
 } from '../api'
 import { withoutBundles } from '../pluginSelection'
-import type { PluginDescriptor, PluginLoadError, PluginSelection, PluginsView, RoleSettingsPatch, SettingsPatch } from '../api'
-import { effortSupported } from '../modelEfforts'
+import type { PluginDescriptor, PluginLoadError, PluginsView } from '../api'
 import { applyRolePatch } from '../rolePresetSync'
 import type { ProviderPreset, RoleSettingsView } from '../types'
 import { clickInModalBody } from '../modal'
@@ -35,13 +32,11 @@ import type { Keybindings } from '../keybindings'
 import {
   DEFAULT_APPROVAL_MODE,
   approvalPolicyOf,
-  approvalPolicyPatch,
+  
 } from '../approvalPolicy'
 import type { ApprovalPolicyState } from '../approvalPolicy'
 import {
-  compactionFormOf,
   compactionInputsOf,
-  compactionPatch,
   compactionSettingsOf,
 } from '../compactionSettings'
 import type {
@@ -51,10 +46,7 @@ import type {
 } from '../compactionSettings'
 import type { ApprovalMode } from '../types'
 import {
-  acceptanceFormOf,
-  acceptanceInputsDirty,
   acceptanceInputsOf,
-  acceptancePatch,
   acceptanceSettingsOf,
 } from '../acceptanceSettings'
 import type {
@@ -62,7 +54,9 @@ import type {
   AcceptanceInputs,
   AcceptanceState,
 } from '../acceptanceSettings'
-import { credentialPatchOf } from '../credentialPatch'
+import { errorText as errText } from '../errorText'
+import { buildSettingsPatch } from '../settingsPatch'
+import { useEffortOptions, type EffortRoleKey } from '../useEffortOptions'
 
 /** Optional controlled theme mode, density and audit preference. When
  *  supplied, the host owns live application and this panel only emits the
@@ -105,7 +99,7 @@ interface RoleForm {
   effort: string
 }
 
-type RoleKey = 'senior' | 'junior' | 'subagent'
+type RoleKey = EffortRoleKey
 
 const loading = ref(true)
 const settingsLoaded = ref(false)
@@ -198,14 +192,6 @@ function onPluginsRefreshed(view: PluginsView): void {
   pluginDiagnostics.value = Array.isArray(view.diagnostics) ? view.diagnostics : []
 }
 
-/** Shared list for the settings save: names plus `{path, options}` entries.
- *  Bundles are always on and are filtered out of the persisted toggle state. */
-function pluginSelectionPayload(): PluginSelection {
-  return withoutBundles(plugins.value, pluginDescriptors.value).map((name) => {
-    const options = pluginOptionEntries.value[name]
-    return options && Object.keys(options).length > 0 ? { path: name, options } : name
-  })
-}
 
 // Connection presets (Stage 17): the per-role "connection" select picks a
 // provider preset (which supplies base URL + API key) or "Manual".
@@ -468,9 +454,6 @@ function onRoleThemeChange(roleTheme: RoleTheme) {
 
 // -- data --------------------------------------------------------------------
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
-}
 
 function roleForm(role: RoleKey): RoleForm {
   if (role === 'senior') return senior
@@ -489,75 +472,8 @@ function fill(role: RoleKey, view: RoleSettingsView) {
   keySet[role] = view.api_key_set
 }
 
-// Model-declared effort levels: fetched per provider/model, debounced while the
-// operator types a model id. Unknown/unavailable metadata offers no control.
-const effortOptions = reactive<Record<RoleKey, string[]>>({
-  senior: [],
-  junior: [],
-  subagent: [],
-})
-const effortLoading = reactive<Record<RoleKey, boolean>>({
-  senior: false,
-  junior: false,
-  subagent: false,
-})
-const effortErrors = reactive<Record<RoleKey, string>>({
-  senior: '',
-  junior: '',
-  subagent: '',
-})
-const effortRequests: Record<RoleKey, number> = { senior: 0, junior: 0, subagent: 0 }
-const effortTimers: Record<RoleKey, ReturnType<typeof setTimeout> | null> = {
-  senior: null,
-  junior: null,
-  subagent: null,
-}
-
-async function refreshEffortOptions(role: RoleKey): Promise<void> {
-  const form = roleForm(role)
-  const provider = form.providerRef
-  const model = form.model.trim()
-  const request = ++effortRequests[role]
-  effortErrors[role] = ''
-  if (provider === '' || model === '') {
-    effortOptions[role] = []
-    effortLoading[role] = false
-    return
-  }
-  effortLoading[role] = true
-  try {
-    const info = await getModelEfforts(provider, model)
-    if (request !== effortRequests[role]) return
-    effortOptions[role] = [...info.efforts]
-    // The catalog answered: a saved level the model does not report is no
-    // longer safe to send, so clear it (an offline lookup never clears).
-    if (info.source === 'models.dev' && !effortSupported(info, form.effort)) {
-      form.effort = ''
-    }
-  } catch (e) {
-    if (request !== effortRequests[role]) return
-    effortOptions[role] = []
-    effortErrors[role] = errText(e)
-  } finally {
-    if (request === effortRequests[role]) effortLoading[role] = false
-  }
-}
-
-function scheduleEffortOptions(role: RoleKey): void {
-  const timer = effortTimers[role]
-  if (timer !== null) clearTimeout(timer)
-  effortTimers[role] = setTimeout(() => {
-    effortTimers[role] = null
-    void refreshEffortOptions(role)
-  }, 250)
-}
-
-onBeforeUnmount(() => {
-  for (const role of ['senior', 'junior', 'subagent'] as const) {
-    if (effortTimers[role] !== null) clearTimeout(effortTimers[role])
-    effortTimers[role] = null
-  }
-})
+const { effortOptions, effortLoading, effortErrors, refreshEffortOptions, scheduleEffortOptions } =
+  useEffortOptions(roleForm)
 
 function updateSenior(patch: Partial<RoleForm>) {
   applyRolePatch(senior, patch, providers.value)
@@ -646,83 +562,58 @@ onMounted(async () => {
 async function save() {
   if (loading.value || saving.value || !settingsLoaded.value) return
   notice.value = null
-  const acceptanceForm =
-    acceptanceInputs.value !== null ? acceptanceFormOf(acceptanceInputs.value) : null
-  if (acceptanceForm !== null && !acceptanceForm.ok) {
-    acceptanceErrors.value = acceptanceForm.errors
-    error.value = 'Fix the highlighted executable-acceptance values before saving.'
-    return
-  }
-  // Validate the auto-compaction inputs before any request: inline errors are
-  // shown in the card and a bad budget never reaches the backend.
-  const compactionForm =
-    compactionInputs.value !== null ? compactionFormOf(compactionInputs.value) : null
-  if (compactionForm !== null && !compactionForm.ok) {
-    compactionErrors.value = compactionForm.errors
-    error.value = 'Fix the highlighted auto-compaction values before saving.'
-    return
-  }
-  saving.value = true
   error.value = null
-  const patch: SettingsPatch = {}
-  for (const role of ['senior', 'junior'] as const) {
-    const form = roleForm(role)
-    const entry: RoleSettingsPatch = {
-      model: form.model.trim(),
-      base_url: form.base_url.trim(),
-      provider_ref: form.providerRef,
-      effort: form.effort,
-    }
-    if (form.provider) entry.provider = form.provider
-    try {
-      Object.assign(
-        entry,
-        credentialPatchOf({ apiKey: form.api_key, clearApiKey: form.clearApiKey }),
-      )
-    } catch (e) {
-      error.value = errText(e)
-      return
-    }
-    patch[role] = entry
+  acceptanceErrors.value = {}
+
+  const result = buildSettingsPatch({
+    senior: {
+      provider: senior.provider,
+      model: senior.model,
+      base_url: senior.base_url,
+      api_key: senior.api_key,
+      clearApiKey: senior.clearApiKey,
+      providerRef: senior.providerRef,
+      effort: senior.effort,
+    },
+    junior: {
+      provider: junior.provider,
+      model: junior.model,
+      base_url: junior.base_url,
+      api_key: junior.api_key,
+      clearApiKey: junior.clearApiKey,
+      providerRef: junior.providerRef,
+      effort: junior.effort,
+    },
+    subagent: {
+      provider: subagent.provider,
+      model: subagent.model,
+      base_url: subagent.base_url,
+      api_key: subagent.api_key,
+      clearApiKey: subagent.clearApiKey,
+      providerRef: subagent.providerRef,
+      effort: subagent.effort,
+    },
+    subagentSupported: subagentSupported.value,
+    plugins: plugins.value,
+    pluginDescriptors: pluginDescriptors.value,
+    pluginOptionEntries: pluginOptionEntries.value,
+    approvalPolicy: approvalPolicy.value,
+    compaction: compaction.value,
+    compactionInputs: compactionInputs.value,
+    acceptance: acceptance.value,
+    acceptanceInputs: acceptanceInputs.value,
+  })
+
+  if (!result.ok) {
+    if (result.acceptanceErrors) acceptanceErrors.value = result.acceptanceErrors
+    if (result.compactionErrors) compactionErrors.value = result.compactionErrors
+    error.value = result.error
+    return
   }
-  if (subagentSupported.value) {
-    const form = subagent
-    const entry: RoleSettingsPatch = {
-      model: form.model.trim(),
-      base_url: form.base_url.trim(),
-      provider_ref: form.providerRef,
-      effort: form.effort,
-    }
-    if (form.provider) entry.provider = form.provider
-    try {
-      Object.assign(
-        entry,
-        credentialPatchOf({ apiKey: form.api_key, clearApiKey: form.clearApiKey }),
-      )
-    } catch (e) {
-      error.value = errText(e)
-      return
-    }
-    patch.subagent = entry
-  }
+
+  saving.value = true
   try {
-    // Role settings, plugins, approval, compaction and acceptance travel in
-    // one PUT. Unsupported older-backend sections stay omitted.
-    const view = await updateSettingsWithPlugins({
-      ...patch,
-      plugins: pluginSelectionPayload(),
-      ...approvalPolicyPatch(approvalPolicy.value),
-      ...(compaction.value !== null && compactionForm !== null
-        ? compactionPatch(compaction.value, compactionForm.values)
-        : {}),
-      ...(acceptance.value !== null &&
-        !acceptance.value.pinned &&
-        acceptanceForm !== null &&
-        acceptanceInputs.value !== null &&
-        acceptanceInputsDirty(acceptanceInputs.value, acceptance.value)
-        ? acceptancePatch(acceptance.value, acceptanceForm)
-        : {}),
-    })
+    const view = await updateSettingsWithPlugins(result.patch)
     fill('senior', view.senior)
     fill('junior', view.junior)
     if (view.subagent) fill('subagent', view.subagent)

@@ -35,6 +35,7 @@ import {
   normalizeMetricsSnapshot,
 } from '../../metricsView'
 import type { MetricsSnapshot } from '../../types'
+import { errorText } from '../../errorText'
 
 /**
  * Advanced settings. The conversation preference here is device-local (a
@@ -150,7 +151,7 @@ async function loadMetrics() {
       metricsUnsupported.value = true
       return
     }
-    metricsError.value = e instanceof ApiError ? e.message : String(e)
+    metricsError.value = errorText(e)
   } finally {
     metricsLoading.value = false
   }

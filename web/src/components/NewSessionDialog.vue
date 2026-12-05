@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, ref, useId } from 'vue'
 import { NButton, NInput, NModal } from 'naive-ui'
 import type { InputInst } from 'naive-ui'
-import { ApiError, addWorkspace } from '../api'
+import { addWorkspace } from '../api'
+import { errorText } from '../errorText'
 import { clickInModalBody } from '../modal'
 import { SELECT_WORKSPACE_NOTE, initialSessionWorkspaceId } from '../workspaceContext'
 import WorkspaceFinder from './WorkspaceFinder.vue'
@@ -77,9 +78,7 @@ const allWorkspaces = computed(() => {
 /** Create is available only with a real workspace ("select a workspace to start"). */
 const canCreate = computed(() => workspaceId.value !== '')
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
-}
+const errText = errorText
 
 /** Park focus on the selected workspace row, else the add action. */
 function focusChoice(): void {

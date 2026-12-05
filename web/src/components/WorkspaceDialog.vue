@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { NModal } from 'naive-ui'
-import { ApiError, addWorkspace } from '../api'
+import { addWorkspace } from '../api'
 import { clickInModalBody } from '../modal'
 import WorkspaceFinder from './WorkspaceFinder.vue'
 import type { Workspace } from '../types'
+import { errorText as errText } from '../errorText'
 
 /**
  * Add-workspace dialog: ONE modal wrapping the folder finder. The old
@@ -28,9 +29,6 @@ function onMaskClick(e: MouseEvent) {
 const busy = ref(false)
 const error = ref<string | null>(null)
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
-}
 
 async function onConfirm(payload: { path: string; name: string }) {
   if (busy.value) return

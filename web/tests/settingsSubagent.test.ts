@@ -17,10 +17,14 @@ test('Settings owns a third helper route with its own model and effort', () => {
   assert.ok(dialog.includes('subagentSupported'))
   assert.ok(dialog.includes("fill('subagent', view.subagent)"))
   assert.ok(dialog.includes("refreshEffortOptions('subagent')"))
-  assert.ok(dialog.includes('patch.subagent = entry'))
   assert.ok(dialog.includes("subagent.api_key = ''"))
   assert.ok(dialog.includes('@update:subagent="updateSubagent"'))
   assert.ok(dialog.includes("keySet = reactive({ senior: false, junior: false, subagent: false })"))
+  assert.ok(dialog.includes('subagentSupported: subagentSupported.value'))
+
+  const patch = read('settingsPatch.ts')
+  assert.ok(patch.includes('patch.subagent = rolePatch(input.subagent)'))
+  assert.ok(patch.includes('input.subagentSupported'))
 
   const section = read('components/settings/ModelsRolesSection.vue')
   assert.ok(section.includes('role="subagent"'))

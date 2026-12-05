@@ -11,6 +11,7 @@ import {
   runRelativeAge,
 } from '../runHistoryView'
 import AppDialog from './AppDialog.vue'
+import { errorText } from '../errorText'
 
 const props = defineProps<{
   show: boolean
@@ -73,7 +74,7 @@ async function loadList() {
       runs.value = []
       listNotes.value = ''
     } else {
-      error.value = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
+      error.value = errorText(e)
       runs.value = []
     }
   } finally {
@@ -99,7 +100,7 @@ async function selectRun(runId: string) {
     if (e instanceof ApiError && e.status === 404) {
       error.value = 'Run details not available (older backend).'
     } else {
-      error.value = e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
+      error.value = errorText(e)
     }
     detail.value = null
   } finally {

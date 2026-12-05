@@ -45,6 +45,7 @@ import {
   validateProviderBaseUrl,
 } from '../../providerSettings'
 import AppDialog from '../AppDialog.vue'
+import { errorText as errText } from '../../errorText'
 
 /**
  * "Browse models.dev…" dialog: a read-only view of the backend's catalog that
@@ -173,9 +174,6 @@ const importDisabled = computed(
   () => detailPhase.value !== 'ready' || hardBlocker.value !== null,
 )
 
-function errText(exc: unknown): string {
-  return exc instanceof ApiError ? exc.message : exc instanceof Error ? exc.message : String(exc)
-}
 
 function setProviderSearch(el: unknown): void {
   providerSearch.value = (el as InputInst | null) ?? null

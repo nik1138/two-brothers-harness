@@ -36,6 +36,9 @@ const props = defineProps<{
   settingsVersion?: number
   /** When a dev/provider override supplies the run route, suppress the missing-settings chip. */
   suppressMissing?: boolean
+  /** Optional external settings source to avoid duplicate fetches. */
+  settings?: SettingsResponse | null
+  settingsState?: 'loading' | 'ready' | 'unknown'
 }>()
 const emit = defineEmits<{
   modelsChanged: []
@@ -52,10 +55,22 @@ interface RoleRoute {
   effort: string
 }
 
-const settings = ref<SettingsResponse | null>(null)
+const localSettings = ref<SettingsResponse | null>(null)
 /** Loading until the first settings response; unknown when the request failed. */
-const settingsState = ref<'loading' | 'ready' | 'unknown'>('loading')
+const localSettingsState = ref<'loading' | 'ready' | 'unknown'>('loading')
 let settingsRequest = 0
+
+const hasExternalSettings = computed(() => props.settings !== undefined)
+const settings = computed<SettingsResponse | null>(() =>
+  hasExternalSettings.value ? (props.settings ?? null) : localSettings.value,
+)
+const settingsState = computed<'loading' | 'ready' | 'unknown'>(() => {
+  if (hasExternalSettings.value) {
+    if (props.settingsState) return props.settingsState
+    return props.settings ? 'ready' : 'loading'
+  }
+  return localSettingsState.value
+})
 
 function routeFor(role: 'senior' | 'junior'): RoleRoute | null {
   const view = settings.value?.[role]
@@ -116,17 +131,18 @@ const routeAriaLabel = computed(() => {
 })
 
 async function checkSettings() {
+  if (hasExternalSettings.value) return
   const request = ++settingsRequest
-  if (!settings.value) settingsState.value = 'loading'
+  if (!localSettings.value) localSettingsState.value = 'loading'
   try {
     const next = await getSettings()
     if (request !== settingsRequest) return
-    settings.value = next
-    settingsState.value = 'ready'
+    localSettings.value = next
+    localSettingsState.value = 'ready'
   } catch {
     if (request !== settingsRequest) return
-    settings.value = null
-    settingsState.value = 'unknown'
+    localSettings.value = null
+    localSettingsState.value = 'unknown'
   }
 }
 
@@ -444,8 +460,8 @@ async function chooseModel(choice: ModelChoice) {
   modelSaveError.value = null
   try {
     const next = await updateSettings(patch)
-    settings.value = next
-    settingsState.value = 'ready'
+    localSettings.value = next
+    localSettingsState.value = 'ready'
     emit('modelsChanged')
     emit(
       'notice',
@@ -473,8 +489,8 @@ async function chooseEffort(value: string) {
   modelSaveError.value = null
   try {
     const next = await updateSettings({ [role]: { effort: value } })
-    settings.value = next
-    settingsState.value = 'ready'
+    localSettings.value = next
+    localSettingsState.value = 'ready'
     emit('modelsChanged')
     emit(
       'notice',

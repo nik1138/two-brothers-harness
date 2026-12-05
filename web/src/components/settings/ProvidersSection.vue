@@ -71,6 +71,7 @@ import { importAnnouncement, type CatalogImport } from '../../modelsDev'
 import { credentialPatchOf } from '../../credentialPatch'
 import AppDialog from '../AppDialog.vue'
 import ModelsDevBrowser from './ModelsDevBrowser.vue'
+import { errorText as errText } from '../../errorText'
 
 /**
  * Settings → Providers as an identity-only master list with the selected
@@ -301,9 +302,6 @@ const addKindOptions = computed(() => {
   return options
 })
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
-}
 
 function setRowRef(el: Element | ComponentPublicInstance | null, name: string): void {
   if (el instanceof HTMLButtonElement) rowEls.set(name, el)

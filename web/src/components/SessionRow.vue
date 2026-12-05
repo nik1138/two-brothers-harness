@@ -16,6 +16,7 @@ import { deriveSessionStatus } from '../sessionStatus'
 import type { SessionStatusView } from '../sessionStatus'
 import type { SessionExportFormat, SessionInfo, SessionTrashRef } from '../types'
 import AppIcon from './AppIcon.vue'
+import { errorText as errText } from '../errorText'
 
 const props = defineProps<{
   session: SessionInfo
@@ -97,9 +98,6 @@ const forkState = computed(() =>
 )
 const forkHint = computed(() => forkState.value.reason ?? FORK_MENU_HINT)
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
-}
 
 // -- row menu -----------------------------------------------------------------
 

@@ -19,6 +19,7 @@
 import { computed, ref } from 'vue'
 import { NButton } from 'naive-ui'
 import { ApiError, applyRunUndo, discardRunUndo } from '../api'
+import { errorText } from '../errorText'
 import {
   UNDO_ACTION_LABEL,
   UNDO_PREVIEW_STATUSES,
@@ -95,9 +96,7 @@ const failedRows = computed(() =>
   undoApplyEntries(result.value).filter((row) => row.status === 'failed'),
 )
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
-}
+const errText = errorText
 
 function failure(e: unknown): string {
   return undoFailureNotice({

@@ -7,6 +7,7 @@ import {
   hiddenArchivedMatchCount,
 } from '../archivedView'
 import { sortSessionsPinnedFirst } from '../sessionSort'
+import { buildSidebarGroups, type DisplayGroup } from '../sidebarGroups'
 import type { SessionStatusView } from '../sessionStatus'
 import type { ThemeMode } from '../themeMode'
 import type { SessionInfo, SessionTrashRef, Workspace } from '../types'
@@ -114,13 +115,6 @@ const emptyTitle = computed(() => {
   return filteredWorkspaceName.value ? `No sessions in ${filteredWorkspaceName.value}` : 'Start your first run'
 })
 
-interface DisplayGroup {
-  key: string
-  label: string
-  unassigned: boolean
-  items: SessionInfo[]
-}
-
 /** Defensive, ordered view of the registered workspaces (persisted order). */
 const orderedWorkspaceList = computed(() => orderedWorkspaces(props.workspaces))
 const workspaceIndexById = computed(() => {
@@ -129,44 +123,10 @@ const workspaceIndexById = computed(() => {
   return index
 })
 
-/**
- * Groups for the list: by workspace under the "All" filter, in the persisted
- * workspace order. Registered workspaces render even before their first session
- * (so rename/reorder stay reachable and the visible order is the real order);
- * links to workspaces the backend no longer lists keep an "Unknown workspace"
- * group, and Unassigned stays last.
- */
-const displayGroups = computed<DisplayGroup[]>(() => {
-  if (props.workspaceFilter !== 'all') {
-    return [{ key: props.workspaceFilter, label: '', unassigned: false, items: filteredSessions.value }]
-  }
-  const sessionsByKey = new Map<string, SessionInfo[]>()
-  for (const s of filteredSessions.value) {
-    const key = s.workspace_id ?? ''
-    const list = sessionsByKey.get(key)
-    if (list) list.push(s)
-    else sessionsByKey.set(key, [s])
-  }
-  const out: DisplayGroup[] = []
-  for (const workspace of orderedWorkspaceList.value) {
-    out.push({
-      key: workspace.id,
-      label: workspace.name,
-      unassigned: false,
-      items: sortSessionsPinnedFirst(sessionsByKey.get(workspace.id) ?? []),
-    })
-    sessionsByKey.delete(workspace.id)
-  }
-  for (const [key, items] of sessionsByKey) {
-    if (!key) continue
-    out.push({ key, label: 'Unknown workspace', unassigned: false, items: sortSessionsPinnedFirst(items) })
-  }
-  const unassigned = sessionsByKey.get('')
-  if (unassigned?.length) {
-    out.push({ key: '', label: 'Unassigned', unassigned: true, items: sortSessionsPinnedFirst(unassigned) })
-  }
-  return out
-})
+/** Group-building/ordering lives in sidebarGroups.ts (pure, unit-tested). */
+const displayGroups = computed<DisplayGroup[]>(() =>
+  buildSidebarGroups(filteredSessions.value, props.workspaces, props.workspaceFilter),
+)
 
 /** Folder headers only make sense in the unfiltered, non-search list. */
 const showGroupHeaders = computed(() => props.workspaceFilter === 'all' && !filtering.value)

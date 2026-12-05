@@ -13,6 +13,7 @@
 import { computed, ref } from 'vue'
 import { NButton } from 'naive-ui'
 import { ApiError, rewindSession } from '../api'
+import { errorText } from '../errorText'
 import {
   rewindConfirmation,
   rewindFailureNotice,
@@ -43,9 +44,7 @@ const taskQuote = computed(() => props.target.preview.taskText.trim())
 const revisionBlockReason = computed(() => rewindRevisionBlockReason(props.target.revision))
 const confirmDisabled = computed(() => busy.value || revisionBlockReason.value !== null)
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e)
-}
+const errText = errorText
 
 function requestClose(): void {
   if (busy.value) return

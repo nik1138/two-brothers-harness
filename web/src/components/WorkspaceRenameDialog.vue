@@ -2,7 +2,8 @@
 import { computed, ref } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import type { InputInst } from 'naive-ui'
-import { ApiError, renameWorkspace } from '../api'
+import { renameWorkspace } from '../api'
+import { errorText as formatErrorText } from '../errorText'
 import {
   WORKSPACE_NAME_MAX,
   normalizeWorkspaceName,
@@ -43,7 +44,7 @@ const errorText = computed(() => validationError.value ?? serverError.value)
 const description = computed(() => props.workspace.path || 'Workspace display name')
 
 function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
+  return formatErrorText(e)
 }
 
 /** Select the prefilled name so typing replaces it. */

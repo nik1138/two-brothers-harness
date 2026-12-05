@@ -222,6 +222,7 @@ import AppIcon from './components/AppIcon.vue'
 import WelcomeHero from './components/WelcomeHero.vue'
 import type { HeroStarter } from './components/WelcomeHero.vue'
 import SubagentView from './components/SubagentView.vue'
+import { errorText as errText } from './errorText'
 import {
   applySubagentApprovalDetailEvent,
   applySubagentApprovalEvent,
@@ -1577,9 +1578,6 @@ function reportError(message: string) {
   }, 12000)
 }
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
-}
 
 /** Remember the usage of the session's newest completed run, if the backend
  * reports one; clears a stale entry when the newest run predates usage tracking. */

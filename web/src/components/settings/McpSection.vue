@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ApiError, getMcpStatus } from '../../api'
+import { getMcpStatus } from '../../api'
 import type { McpStatus } from '../../types'
 import { MCP_EMPTY_MESSAGE, mcpSectionRows } from '../../mcpStatus'
+import { errorText } from '../../errorText'
 
 /**
  * Settings → MCP: a read-only list of the MCP servers the backend knows about
@@ -17,7 +18,7 @@ onMounted(async () => {
   try {
     status.value = await getMcpStatus()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : String(e)
+    error.value = errorText(e)
   } finally {
     loading.value = false
   }

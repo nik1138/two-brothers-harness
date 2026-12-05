@@ -6,6 +6,7 @@ import { ApiError, browseFs, cancelPickDirectory, listWorkspaces, pickDirectory 
 import { readRecentWorkspaces, recordRecentWorkspace } from '../recents'
 import { pathCrumbs, separatorFor } from '../fsPath'
 import type { FsEntry, Workspace } from '../types'
+import { errorText as errText } from '../errorText'
 
 /**
  * Folder-finder surface shared by the workspace dialogs: breadcrumbs, an
@@ -95,9 +96,6 @@ onBeforeUnmount(() => {
   loadSeq += 1
 })
 
-function errText(e: unknown): string {
-  return e instanceof ApiError ? e.message : String(e)
-}
 
 const crumbs = computed(() => pathCrumbs(displayPath.value))
 const targetPath = computed(() => selectedPath.value ?? (displayPath.value || null))
