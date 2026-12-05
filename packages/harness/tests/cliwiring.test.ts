@@ -885,9 +885,12 @@ test("turn budget covers run_shell's kill + drain", () => {
 
 test("cli wiring: turns own a controller, chat forwards readline SIGINT, serve handles SIGHUP", () => {
   const source = fs.readFileSync(CLI, "utf-8");
-  assert.match(source, /installTurnSignalHandlers\(\{/);
-  assert.match(source, /signal: controller\.signal/);
-  assert.match(source, /cancelEmitter: rl/);
-  assert.match(source, /process\.on\("SIGHUP", onSighup\)/);
-  assert.match(source, /process\.platform !== "win32"/);
+  const runOnceSource = fs.readFileSync(path.resolve("src/cli/run_once.ts"), "utf-8");
+  const chatSource = fs.readFileSync(path.resolve("src/cli/chat.ts"), "utf-8");
+  const serveSource = fs.readFileSync(path.resolve("src/cli/serve.ts"), "utf-8");
+  assert.match(runOnceSource, /installTurnSignalHandlers\(\{/);
+  assert.match(runOnceSource, /signal: controller\.signal/);
+  assert.match(chatSource, /cancelEmitter: rl/);
+  assert.match(serveSource, /process\.on\("SIGHUP", onSighup\)/);
+  assert.match(serveSource, /process\.platform !== "win32"/);
 });

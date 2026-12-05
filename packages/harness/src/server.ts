@@ -284,10 +284,8 @@
  */
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
 
 import {
   compactionFieldsForServe,
@@ -306,7 +304,6 @@ import {
   baseCommandUsage,
   expandBaseCommand,
   findBaseCommand,
-  type BaseCommand,
 } from "./basecommands.ts";
 import {
   acceptanceConfigToPersisted,
@@ -327,7 +324,6 @@ import { mergeBundleCommands, mergeBundleSkills } from "./pluginbundle.ts";
 import { SharedContext } from "./context.ts";
 import { normalizeEffortValue } from "./effort.ts";
 import { CATALOG_PROVIDER_ID_RE, ModelsDevCatalog, type ModelEffortCatalog } from "./modelcatalog.ts";
-import { estimateRoleCostsFromSplit, estimateRunCostFromUsage } from "./cost.ts";
 import { TwoBrothersHarness, type HarnessResult, type ToolScopes } from "./harness.ts";
 import {
   loadMcpToolSpecs,
@@ -348,6 +344,13 @@ import {
 import { deriveTitle, SessionMetadataStore, sessionMetaPath } from "./metadata.ts";
 import { SessionLayout } from "./sessionlayout.ts";
 import { defaultSessionsDir } from "./datadir.ts";
+import {
+  defaultCommandsRoots,
+  defaultSkillsRoots,
+  readPackageVersion,
+  resolveDefaultWebDist,
+} from "./server_defaults.ts";
+export { resolveDefaultWebDist };
 import {
   listTrash,
   moveSessionToTrash,
@@ -413,16 +416,12 @@ import {
   isProviderKind,
   listModels,
   PROVIDER_KIND_HINT,
-  roleProviderKind,
   type Provider,
   type RemoteModel,
-  type UsageTotals,
 } from "./provider.ts";
 import { restoreContext, SessionError, SessionStore } from "./session.ts";
 import { forkSession, SessionForkError } from "./sessionfork.ts";
 import {
-  SEARCH_DEFAULT_LIMIT,
-  SEARCH_MAX_LIMIT,
   SEARCH_MIN_QUERY_CHARS,
   exportSessionFileName,
   loadSessionDocs,
@@ -450,7 +449,6 @@ import {
   SettingsSchemaVersionError,
   SettingsStore,
   SettingsWriteRefusedError,
-  addPluginSelectionNames,
   envPluginSelectionNames,
   strictCompactionSettings,
   strictRunBudgetSettings,
@@ -490,8 +488,6 @@ import {
   normalizeUsageByRole,
   usageByRoleFromEvents,
   type RoleEndpoints,
-  type RunCost,
-  type RunCostByRole,
   type RunJob,
   type RunRecord,
 } from "./runtime.ts";
@@ -524,16 +520,51 @@ import {
 import {
   indexWorkspaceFiles,
   searchWorkspaceFiles,
-  type WorkspaceFileEntry,
 } from "./workspacefiles.ts";
+import { hostHeaderName, isLocalHostName } from "./server_local.ts";
+import { tokenSseFrame } from "./server_sse.ts";
+import {
+  actionCommandError,
+  forkErrorStatus,
+  scrubHealthDiagnostic,
+  undoHttpError,
+} from "./server_errors.ts";
+import {
+  type Ctx,
+  type Route,
+  type RouteHandler,
+  MODES,
+  PROVIDERS,
+  ROLES,
+  HttpError,
+  isRecord,
+  errorDetail,
+  invalidBody,
+  type RunRequestData,
+  optionalString,
+  requestRunBudget,
+  parseRunRequest,
+  parseRunRequestStrict,
+  sessionFileName,
+  sessionName as sessionNameParse,
+  fileSearchLimit,
+  countWorkspaceFileMatches,
+  searchLimit,
+  publicProvider,
+  publicPreset,
+  cleanPluginSelection,
+  addPluginNames,
+  cleanModelList,
+  providerContextWindowPatch,
+  providerCatalogIdPatch,
+  compileRoute,
+  normalizeServerAcceptanceOptions,
+  mergeScopeBuckets,
+  userMessageEvent,
+} from "./server_parse.ts";
+import { estimateRecordCost, estimateRecordCostByRole } from "./server_cost.ts";
 
-const MODES = new Set(["consult", "work", "auto"]);
-const PROVIDERS = new Set(["openai", "mock"]);
-const ROLES = ["senior", "junior"] as const;
 const FS_BROWSE_LIMIT = 500;
-/** `GET /api/workspaces/{id}/files` page size: default and hard ceiling. */
-const FILE_SEARCH_DEFAULT_LIMIT = 50;
-const FILE_SEARCH_MAX_LIMIT = 200;
 const BODY_LIMIT_BYTES = 1_000_000;
 const SSE_HEADERS = {
   "Content-Type": "text/event-stream",
@@ -541,69 +572,7 @@ const SSE_HEADERS = {
   "X-Accel-Buffering": "no",
 } as const;
 
-/** FastAPI-style HTTP error: `{"detail": ...}` with a status code. */
-class HttpError extends Error {
-  readonly status: number;
-  constructor(status: number, detail: string) {
-    super(detail);
-    this.status = status;
-  }
-}
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorDetail(exc: unknown): string {
-  return exc instanceof Error ? exc.message : String(exc);
-}
-
-/**
- * Estimate one run's USD cost from its merged usage, or `null` when the run
- * cannot be attributed honestly. The same-model/same-family policy lives in
- * `cost.ts::estimateRunCostFromUsage`, shared with the CLI and TUI so the three
- * surfaces can never disagree about a cached run; the returned `model` is the
- * price-table row the id resolved to (e.g. `gpt-4o-2024-08-06` → `gpt-4o`).
- */
-function estimateRecordCost(
-  cfg: Config,
-  endpoints: RoleEndpoints | undefined,
-  usage: UsageTotals | undefined,
-): RunCost | null {
-  if (usage === undefined) return null;
-  const estimate = estimateRunCostFromUsage({
-    seniorModel: endpoints?.senior.model || cfg.seniorModel || "",
-    juniorModel: endpoints?.junior.model || cfg.juniorModel || "",
-    seniorFamily: roleProviderKind(cfg, endpoints?.senior, "senior"),
-    juniorFamily: roleProviderKind(cfg, endpoints?.junior, "junior"),
-    usage,
-  });
-  if (estimate === null) return null;
-  return { currency: "USD", total: estimate.totalCost, model: estimate.model };
-}
-
-/**
- * Project the shared per-role estimate (`cost.ts::estimateRoleCostsFromSplit`)
- * onto the run record's additive `cost_by_role` shape, or null when no half is
- * priced. The rule lives in `cost.ts` so the TUI's status panel and this
- * record can never disagree; the web reads this projection because it has no
- * price table. A half stays null (unknown) for a role that measured no call,
- * carries no model identity, or resolves to no price row.
- */
-function estimateRecordCostByRole(split: UsageByRole | null | undefined): RunCostByRole | null {
-  const costs = estimateRoleCostsFromSplit(split);
-  if (costs === null) return null;
-  return {
-    senior:
-      costs.senior === null
-        ? null
-        : { currency: "USD", total: costs.senior.totalCost, model: costs.senior.model },
-    junior:
-      costs.junior === null
-        ? null
-        : { currency: "USD", total: costs.junior.totalCost, model: costs.junior.model },
-  };
-}
 
 /**
  * One NAMED SSE frame for a live thinking/text token
@@ -613,201 +582,18 @@ function estimateRecordCostByRole(split: UsageByRole | null | undefined): RunCos
  * typed runtime events. `kind` is always present (`"text"` for anything the
  * producer did not explicitly tag as reasoning).
  */
-function tokenSseFrame(runId: string, event: TokenStreamEvent): string {
-  // Every typed runtime event on this stream carries epoch seconds, so the
-  // named token frame does too (the harness token event's `at` is ISO-8601;
-  // convert, falling back to the write time if it were ever malformed).
-  const parsedAt = Date.parse(event.at);
-  const at = Number.isFinite(parsedAt)
-    ? Math.floor(parsedAt / 1000)
-    : Math.floor(Date.now() / 1000);
-  const payload = {
-    type: "token",
-    run_id: runId,
-    role: event.role,
-    kind: event.kind === "thinking" ? "thinking" : "text",
-    delta: event.delta,
-    at,
-  };
-  return `event: token\ndata: ${JSON.stringify(payload)}\n\n`;
-}
+// tokenSseFrame extracted to ./server_sse.ts
 
 // ---------------------------------------------------------------------------
 // Local-request guards (see SECURITY.md: local single-user, loopback only)
 // ---------------------------------------------------------------------------
 
-/**
- * A bind address or Host/Origin hostname is "local" when it is loopback:
- * `localhost`, any `*.localhost` name (RFC 6761), `::1`, or an IPv4 address
- * in 127.0.0.0/8. Everything else (machine IPs, `0.0.0.0`, public names) is
- * not.
- */
-function isLocalHostName(host: string): boolean {
-  const name = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (name === "localhost" || name.endsWith(".localhost")) return true;
-  if (name === "::1" || name === "::ffff:127.0.0.1") return true;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name);
-  if (ipv4) return Number(ipv4[1]) === 127;
-  return false;
-}
-
-/** The hostname part of a `Host` header (port stripped, brackets handled). */
-function hostHeaderName(hostHeader: string): string {
-  const trimmed = hostHeader.trim();
-  if (trimmed.startsWith("[")) {
-    const end = trimmed.indexOf("]");
-    return end === -1 ? trimmed : trimmed.slice(1, end);
-  }
-  const idx = trimmed.lastIndexOf(":");
-  if (idx !== -1 && /^\d+$/.test(trimmed.slice(idx + 1))) return trimmed.slice(0, idx);
-  return trimmed;
-}
-
+// Local-request host helpers live in ./server_local.ts.
 // ---------------------------------------------------------------------------
 // Request models (pydantic parity: wrong types -> 400 "invalid request body")
 // ---------------------------------------------------------------------------
 
-interface RunRequestData {
-  task: string;
-  mode?: string;
-  session?: string;
-  provider?: string;
-  workspace_id?: string;
-  /** Strict per-run whole-run allowance; omitted fields inherit lower layers. */
-  budget?: RunBudget;
-  /** Partial executable acceptance override for this run (snake_case JSON). */
-  acceptance?: AcceptanceConfigPatch;
-  /**
-   * Additive `POST /api/runs` option: stream provider thinking/text deltas as
-   * ephemeral namespaced SSE frames (`event: token`). Strictly boolean when
-   * present; default false (no token frames, wire behavior unchanged).
-   */
-  stream_tokens?: boolean;
-}
 
-function invalidBody(): HttpError {
-  return new HttpError(400, "invalid request body");
-}
-
-function optionalString(body: Record<string, unknown>, key: string): string | undefined {
-  const value = body[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") throw invalidBody();
-  return value;
-}
-
-/** Strict nested request budget; never coerce a malformed safety limit. */
-function requestRunBudget(body: Record<string, unknown>): RunBudget | undefined {
-  if (body.budget === undefined) return undefined;
-  let persisted: PersistedRunBudgetSettings;
-  try {
-    persisted = strictRunBudgetSettings(body.budget);
-  } catch (exc) {
-    throw new HttpError(400, errorDetail(exc));
-  }
-  return runBudgetFromPersisted(persisted);
-}
-
-function parseRunRequest(body: unknown): RunRequestData {
-  if (!isRecord(body) || typeof body.task !== "string") throw invalidBody();
-  const req: RunRequestData = { task: body.task };
-  req.mode = optionalString(body, "mode");
-  req.session = optionalString(body, "session");
-  req.provider = optionalString(body, "provider");
-  req.workspace_id = optionalString(body, "workspace_id");
-  req.budget = requestRunBudget(body);
-  if (body.acceptance !== undefined) {
-    try {
-      req.acceptance = normalizeAcceptanceConfigPatch(body.acceptance);
-    } catch (exc) {
-      throw new HttpError(400, errorDetail(exc));
-    }
-  }
-  return req;
-}
-
-function parseRunRequestStrict(body: unknown): RunRequestData {
-  const req = parseRunRequest(body);
-  const task = req.task.trim();
-  if (!task) throw new HttpError(400, "task must not be empty");
-  req.task = task;
-  if (req.mode !== undefined && !MODES.has(req.mode)) {
-    throw new HttpError(400, "invalid mode");
-  }
-  if (req.provider !== undefined && !PROVIDERS.has(req.provider)) {
-    throw new HttpError(400, "invalid provider");
-  }
-  // `stream_tokens` is an additive background-run option (the sync /api/run
-  // route has no SSE and ignores it). Absent = default false; anything other
-  // than a boolean (null included) is the generic 400.
-  const raw = body as Record<string, unknown>;
-  if (raw.stream_tokens !== undefined) {
-    if (typeof raw.stream_tokens !== "boolean") throw invalidBody();
-    req.stream_tokens = raw.stream_tokens;
-  }
-  return req;
-}
-
-/**
- * Tolerant at the boundary: keep unique, non-empty entries, drop the rest.
- * Entries are plugin names/paths or `{path, options}` objects (per-plugin
- * settings); a malformed object is dropped rather than failing the save.
- */
-function uniquePluginNames(items: unknown[]): PluginSelection {
-  const out: PluginSelection = [];
-  const seen = new Set<string>();
-  for (const item of items) {
-    if (typeof item === "string") {
-      const name = item.trim();
-      if (name && !seen.has(name)) {
-        seen.add(name);
-        out.push(name);
-      }
-      continue;
-    }
-    if (!isRecord(item)) continue;
-    const entryPath = typeof item.path === "string" ? item.path.trim() : "";
-    if (!entryPath || seen.has(entryPath)) continue;
-    seen.add(entryPath);
-    out.push(
-      isRecord(item.options) ? { path: entryPath, options: { ...item.options } } : { path: entryPath },
-    );
-  }
-  return out;
-}
-
-/**
- * The `PUT /api/settings` plugin selection. The current shape is one shared
- * list (bare names or `{path, options}` entries); the legacy per-role object
- * (`{senior: [...], junior: [...]}`) is still accepted and merged into that
- * list (dedup, order preserved) so an older operator script or cached web
- * client keeps working.
- */
-function cleanPluginSelection(value: unknown): PluginSelection {
-  if (Array.isArray(value)) return uniquePluginNames(value);
-  if (isRecord(value)) {
-    const merged: unknown[] = [];
-    for (const role of ROLES) {
-      if (!(role in value)) continue;
-      const list = value[role];
-      if (!Array.isArray(list)) {
-        throw new HttpError(400, "plugins.<role> must be a list of plugin names");
-      }
-      merged.push(...list);
-    }
-    return uniquePluginNames(merged);
-  }
-  throw new HttpError(400, "plugins must be a list of plugin names");
-}
-
-/**
- * Merge names into `target` in order, dropping duplicates. Thin local wrapper
- * over the shared `settings_store.ts` resolver helpers so this file's PUT and
- * startup paths read exactly like the CLI/TUI code they mirror.
- */
-function addPluginNames(target: PluginSelection, names: string[]): void {
-  addPluginSelectionNames(target, names);
-}
 
 /**
  * Filesystem-safe, collision-free session name. Second-precision stamps
@@ -867,68 +653,6 @@ function applyEnvOverrides(settings: RuntimeSettings, persist = true): void {
   else settings.applyInMemory(patch);
 }
 
-/** Public preset view — key material is never echoed back. */
-function publicProvider(preset: {
-  name: string;
-  base_url: string;
-  api_key: string;
-  kind: string;
-  models: string[];
-  context_window?: number;
-  catalog_id?: string;
-}): {
-  name: string;
-  base_url: string;
-  api_key_set: boolean;
-  kind: string;
-  models: string[];
-  context_window?: number;
-  catalog_id?: string;
-} {
-  return {
-    name: preset.name,
-    base_url: preset.base_url,
-    api_key_set: Boolean(preset.api_key),
-    kind: preset.kind || PROVIDER_KIND_DEFAULT,
-    models: [...preset.models],
-    // Additive: omitted when unknown (0/absent), so presets that never set a
-    // window stay byte-compatible with the pre-wave-26 response.
-    ...(typeof preset.context_window === "number" &&
-    Number.isSafeInteger(preset.context_window) &&
-    preset.context_window > 0
-      ? { context_window: preset.context_window }
-      : {}),
-    // Additive catalog provenance: omitted for manual/legacy presets, so their
-    // response shape is unchanged.
-    ...(typeof preset.catalog_id === "string" && preset.catalog_id
-      ? { catalog_id: preset.catalog_id }
-      : {}),
-  };
-}
-
-/**
- * Public view of a merged preset. `presetApiKey` resolves a seed's
- * `api_key_env` at use time, so `api_key_set` reflects an env-backed key
- * without the value ever leaving the server.
- */
-function publicPreset(preset: Preset): ReturnType<typeof publicProvider> {
-  let apiKey = "";
-  try {
-    apiKey = presetApiKey(preset);
-  } catch {
-    // Legacy/unknown provenance remains listed but unusable and masked.
-  }
-  return publicProvider({
-    name: preset.name,
-    base_url: preset.base_url,
-    api_key: apiKey,
-    kind: preset.kind,
-    models: preset.models,
-    context_window: preset.context_window,
-    catalog_id: preset.catalog_id,
-  });
-}
-
 /**
  * Default skill roots, shared by run assembly and `GET /api/skills`:
  * `TWO_BROTHERS_SKILLS_DIR` (one or more roots separated by the OS path-list
@@ -937,103 +661,6 @@ function publicPreset(preset: Preset): ReturnType<typeof publicProvider> {
  * then `~/.two-brothers/skills`. A missing root is not an error
  * (`discoverSkills` reports only real problems).
  */
-function defaultSkillsRoots(sessionsDir: string): string[] {
-  const roots: string[] = [];
-  const raw = process.env.TWO_BROTHERS_SKILLS_DIR;
-  if (raw) {
-    for (const part of raw.split(path.delimiter)) {
-      const dir = part.trim();
-      if (dir) roots.push(dir);
-    }
-  }
-  roots.push(
-    path.join(process.cwd(), "skills"),
-    path.join(sessionsDir, "skills"),
-    path.join(os.homedir(), ".two-brothers", "skills"),
-  );
-  return roots;
-}
-
-/**
- * Default slash-command roots, shared by `GET /api/commands`:
- * `TWO_BROTHERS_COMMANDS_DIR` (OS path-list separated), then
- * `<cwd>/commands`, then `~/.two-brothers/commands` — the same convention as
- * the skill roots. A missing root is not an error.
- */
-function defaultCommandsRoots(): string[] {
-  const roots: string[] = [];
-  const raw = process.env.TWO_BROTHERS_COMMANDS_DIR;
-  if (raw) {
-    for (const part of raw.split(path.delimiter)) {
-      const dir = part.trim();
-      if (dir) roots.push(dir);
-    }
-  }
-  roots.push(
-    path.join(process.cwd(), "commands"),
-    path.join(os.homedir(), ".two-brothers", "commands"),
-  );
-  return roots;
-}
-
-/** Tolerant at the boundary: keep unique non-empty strings, drop the rest. */
-function cleanModelList(value: unknown): string[] {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value)) throw invalidBody();
-  const out: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") continue;
-    const name = item.trim();
-    if (name && !out.includes(name)) out.push(name);
-  }
-  return out;
-}
-
-/**
- * Strict provider-preset `context_window` from a request body.
- *
- * Returns `undefined` when the field is absent/null (leave the stored value
- * unchanged), `0` when it is present as 0 (explicitly clear -> unknown), and
- * the positive value otherwise. A negative, float, string, boolean or
- * non-safe-integer value is a 400 — the preset window is operator data, never
- * model output, so unlike the settings-file reader this path never silently
- * coerces. `0` and absent are equivalent downstream (unknown).
- */
-function providerContextWindowPatch(body: Record<string, unknown>): number | undefined {
-  if (!("context_window" in body)) return undefined;
-  const value = body.context_window;
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new HttpError(400, "context_window must be an integer >= 0 (0 = unknown)");
-  }
-  return value;
-}
-
-/**
- * Strict provider-preset `catalog_id` from a request body.
- *
- * Returns `undefined` when the field is absent (leave the stored value
- * unchanged), `null` when it is explicitly cleared, and the bounded lowercase
- * id otherwise. A non-string or out-of-grammar value is a 400: the import
- * form carries this id invisibly, so a bad value is a client bug rather than
- * operator data.
- */
-function providerCatalogIdPatch(
-  body: Record<string, unknown>,
-): string | null | undefined {
-  if (!("catalog_id" in body)) return undefined;
-  const value = body.catalog_id;
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string") {
-    throw new HttpError(400, "catalog_id must be a models.dev catalog provider id");
-  }
-  const id = value.trim().toLowerCase();
-  if (id === "") return null;
-  if (!CATALOG_PROVIDER_ID_RE.test(id)) {
-    throw new HttpError(400, "catalog_id must be a models.dev catalog provider id");
-  }
-  return id;
-}
 
 // ---------------------------------------------------------------------------
 // Server factory
@@ -1266,182 +893,13 @@ class Respond {
   }
 }
 
-interface Ctx {
-  req: http.IncomingMessage;
-  res: http.ServerResponse;
-  params: Record<string, string>;
-  query: URLSearchParams;
-  /** Parsed JSON object body; non-objects and bad JSON -> 400. */
-  json(): Promise<Record<string, unknown>>;
-}
+// Ctx, Route, RouteHandler, and compileRoute now live in ./server_parse.ts.
 
-type RouteHandler = (ctx: Ctx) => unknown | Promise<unknown>;
 
-interface Route {
-  method: string;
-  regex: RegExp;
-  keys: string[];
-  handler: RouteHandler;
-}
+// normalizeServerAcceptanceOptions now lives in ./server_parse.ts.
 
-function compileRoute(method: string, pattern: string, handler: RouteHandler): Route {
-  const keys: string[] = [];
-  const parts = pattern.split("/").filter((part) => part.length > 0);
-  const regex =
-    "^/" +
-    parts
-      .map((part) => {
-        if (part.startsWith("{") && part.endsWith("}")) {
-          keys.push(part.slice(1, -1));
-          return "([^/]+)";
-        }
-        return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      })
-      .join("/") +
-    "/?$";
-  return { method, regex: new RegExp(regex), keys, handler };
-}
-
-/**
- * Resolve the default built-web-app directory from this module's location
- * (never cwd). The packaged `<package>/web` copy wins — it is what
- * `scripts/sync-web.mjs` puts in the npm tarball — then the repo layout
- * `<repo>/web/dist` for dev checkouts. Returns `null` when neither has an
- * `index.html`.
- */
-export function resolveDefaultWebDist(moduleUrl: string | URL = import.meta.url): string | null {
-  const moduleDir = path.dirname(fileURLToPath(moduleUrl));
-  const packageDir = path.resolve(moduleDir, "..");
-  const candidates = [
-    path.join(packageDir, "web"),
-    path.resolve(packageDir, "..", "..", "web", "dist"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(path.join(candidate, "index.html"))) return candidate;
-  }
-  return null;
-}
-
-function readPackageVersion(moduleUrl: string | URL = import.meta.url): string {
-  const pkgPath = path.join(path.dirname(fileURLToPath(moduleUrl)), "..", "package.json");
-  const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as { version?: unknown };
-  return typeof parsed.version === "string" && parsed.version.length > 0 ? parsed.version : "0.0.0";
-}
-
-function scrubHealthDiagnostic(text: string): string {
-  return text
-    .replace(/[A-Za-z]:[\\/][^\s"';,]*/g, "<path>")
-    .replace(/\\\\[^\s"';,]+/g, "<path>")
-    .slice(0, 200);
-}
-
-function normalizeServerAcceptanceOptions(
-  value: AcceptanceConfigPatch | undefined,
-): AcceptanceConfigPatch | undefined {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) throw new TypeError("acceptance must be an object");
-  const raw: Record<string, unknown> = {};
-  if (Object.hasOwn(value, "command")) raw.command = value.command;
-  if (Object.hasOwn(value, "timeoutMs")) raw.timeout_ms = value.timeoutMs;
-  if (Object.hasOwn(value, "required")) raw.required = value.required;
-  return normalizeAcceptanceConfigPatch(raw);
-}
-
-const SERVE_LOG_LINE_LIMIT = 4096;
-export const SERVE_LOG_ROTATE_BYTES = 10 * 1024 * 1024;
-
-function clipServeLogString(value: string, maxChars: number): string {
-  if (value.length <= maxChars) return value;
-  const suffix = `...[clipped ${value.length - maxChars} chars]`;
-  if (maxChars <= 0) return suffix.slice(0, Math.max(0, SERVE_LOG_LINE_LIMIT));
-  const keep = Math.max(0, maxChars - suffix.length);
-  return value.slice(0, keep) + suffix;
-}
-
-function serializeServeLogLine(event: Record<string, unknown>): string {
-  const serialize = (value: Record<string, unknown>): string => JSON.stringify(value);
-  let line = serialize(event);
-  if (line.length <= SERVE_LOG_LINE_LIMIT) return line;
-  const limits = [512, 256, 128, 64, 32, 16, 8, 0];
-  for (const limit of limits) {
-    const clipped: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(event)) {
-      clipped[key] = typeof value === "string" ? clipServeLogString(value, limit) : value;
-    }
-    line = serialize(clipped);
-    if (line.length <= SERVE_LOG_LINE_LIMIT) return line;
-  }
-  const minimal = {
-    ts: typeof event.ts === "string" ? event.ts : new Date().toISOString(),
-    event: typeof event.event === "string" ? clipServeLogString(event.event, 64) : "log_error",
-    message: "serve log line exceeded limit and was clipped",
-  };
-  line = serialize(minimal);
-  return line.length <= SERVE_LOG_LINE_LIMIT ? line : line.slice(0, SERVE_LOG_LINE_LIMIT);
-}
-
-export interface ServeLogWriterOptions {
-  rotateBytes?: number;
-}
-
-class ServeLogWriter {
-  private readonly filePath: string;
-  private failed = false;
-
-  constructor(filePath: string, options: ServeLogWriterOptions = {}) {
-    const rotateBytes = options.rotateBytes ?? SERVE_LOG_ROTATE_BYTES;
-    const resolved = path.resolve(filePath);
-    const st = fs.statSync(resolved, { throwIfNoEntry: false });
-    if (st?.isDirectory()) {
-      throw new Error(`serve log path is a directory: ${filePath}`);
-    }
-    if (st?.isFile() && st.size >= rotateBytes) {
-      this.rotate(resolved);
-    }
-    fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    const fd = fs.openSync(resolved, "a");
-    fs.closeSync(fd);
-    this.filePath = resolved;
-  }
-
-  private rotate(resolved: string): void {
-    const rotated = `${resolved}.1`;
-    try {
-      fs.rmSync(rotated, { force: true });
-      fs.renameSync(resolved, rotated);
-    } catch (exc) {
-      const message = exc instanceof Error ? exc.message : String(exc);
-      console.warn(
-        `[two-brothers] serve log rotation failed, appending to original: ${message}`,
-      );
-    }
-  }
-
-  write(event: Record<string, unknown>): void {
-    if (this.failed) return;
-    const ts = new Date().toISOString();
-    const { ts: _ignoredTs, ...rest } = event;
-    const line = serializeServeLogLine({ ts, ...rest });
-    try {
-      fs.appendFileSync(this.filePath, line + "\n", "utf-8");
-    } catch (exc) {
-      this.failed = true;
-      const message = exc instanceof Error ? exc.message : String(exc);
-      console.warn(`[two-brothers] serve log write failed: ${message}`);
-      try {
-        const errLine = serializeServeLogLine({
-          ts: new Date().toISOString(),
-          event: "log_error",
-          message,
-        });
-        fs.appendFileSync(this.filePath, errLine + "\n", "utf-8");
-      } catch {
-        // The log path is unusable; stderr warning above is the fail-soft signal.
-      }
-    }
-  }
-}
-
+import { SERVE_LOG_ROTATE_BYTES, ServeLogWriter, type ServeLogWriterOptions } from "./server_log.ts";
+export { SERVE_LOG_ROTATE_BYTES, type ServeLogWriterOptions } from "./server_log.ts";
 export function createServer(options: ServerOptions = {}): ServerHandle {
   // Validate executable configuration before creating directories or acquiring
   // the session writer lock. A bad boundary value is a startup programming
@@ -1823,29 +1281,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     );
   }
 
-  function sessionName(raw: string | null | undefined): string {
-    if (raw === "." || raw === "..") throw new HttpError(400, "invalid session name");
-    const name = raw ? path.basename(raw) : newSessionName();
-    if (name === "." || name === ".." || name === "") {
-      throw new HttpError(400, "invalid session name");
-    }
-    return name.endsWith(".jsonl") ? name : `${name}.jsonl`;
-  }
-
-  /**
-   * Validate a name that must already denote a session file: basename-
-   * flattened (never a path) and ending in `.jsonl`, so the session endpoints
-   * cannot touch the settings/provider JSON or the registry file living next
-   * to the sessions. `sessionName()` above appends the extension for run
-   * submissions; these handlers require it to be present instead.
-   */
-  function sessionFileName(raw: string): string {
-    const name = path.basename(raw);
-    if (name === "." || name === ".." || name === "" || !name.endsWith(".jsonl")) {
-      throw new HttpError(400, "invalid session name");
-    }
-    return name;
-  }
+  const sessionName = (raw: string | null | undefined): string => sessionNameParse(raw, newSessionName);
 
   function listSessions(workspaceId: string | null): Array<Record<string, unknown>> {
     const items: Array<Record<string, unknown>> = [];
@@ -2036,25 +1472,6 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     }
   }
 
-  /** HTTP status for a typed fork failure (never a generic 500 for user input). */
-  function forkErrorStatus(error: SessionForkError): number {
-    switch (error.code) {
-      case "source-missing":
-        return 404;
-      case "invalid-name":
-      case "invalid-seq":
-        return 400;
-      case "name-taken":
-        return 409;
-      case "source-unreadable":
-        return 422;
-      default:
-        // write-failed: the session directory is not writable, not a request
-        // problem, and the fork rollback already removed any partial file.
-        return 500;
-    }
-  }
-
   /**
    * The registered workspace whose canonical path equals an undo record's
    * recorded root. Undo records are restart-resilient, so the workspace is
@@ -2081,32 +1498,6 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       "workspace_mismatch",
       `undo record belongs to workspace ${recorded}, which is not registered`,
     );
-  }
-
-  /**
-   * Map a workspace-undo store failure onto the routes' honest contract:
-   * unknown/invalid records are 404, unusable records (corrupt, oversized,
-   * unsupported version, no longer registered workspace) 409, and unexpected
-   * store IO 422. A non-store exception is a 422 with a generic detail — the
-   * store is a local side artifact, never a request-shape problem.
-   */
-  function undoHttpError(exc: unknown): HttpError {
-    if (exc instanceof HttpError) return exc;
-    if (exc instanceof WorkspaceUndoError) {
-      switch (exc.code) {
-        case "invalid_run_id":
-        case "unknown_record":
-          return new HttpError(404, "not found");
-        case "corrupt_record":
-        case "unsupported_version":
-        case "oversized_record":
-        case "workspace_mismatch":
-          return new HttpError(409, exc.message);
-        default:
-          return new HttpError(422, exc.message);
-      }
-    }
-    return new HttpError(422, `undo store error: ${errorDetail(exc)}`);
   }
 
   /**
@@ -2600,17 +1991,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
    * registry (plugin tools, then the MCP buckets). Empty buckets are dropped
    * so the harness keeps its "no scopes configured" defaults.
    */
-  function mergeScopeBuckets(
-    scopes: ToolScopes | undefined,
-    buckets: PluginBindings["toolsByScope"],
-  ): ToolScopes | undefined {
-    const merged: ToolScopes = {};
-    for (const scope of ["shared", "senior", "junior"] as const) {
-      const list = [...(scopes?.[scope] ?? []), ...buckets[scope]];
-      if (list.length > 0) merged[scope] = list;
-    }
-    return Object.keys(merged).length > 0 ? merged : undefined;
-  }
+  // mergeScopeBuckets now lives in ./server_parse.ts.
 
   function buildRunJob(
     task: string,
@@ -2730,9 +2111,7 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     return id === "" ? null : id;
   }
 
-  function userMessageEvent(text: string): Array<Record<string, unknown>> {
-    return [{ from: "user", kind: "message", payload: { text } }];
-  }
+  // userMessageEvent now lives in ./server_parse.ts.
 
   /** One prepared operator submission: the task plus its mention injections. */
   interface PreparedSubmission {
@@ -2742,26 +2121,6 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     modeOverride?: "consult" | "work" | "auto";
     /** Rendered `<skill-loaded>`/`<file>` blocks, in injection order. */
     injections: string[];
-  }
-
-  /**
-   * The 400 for submitting a built-in *action* command as a task. Actions are
-   * performed by a surface (the web composer, the TUI, the CLI), never expanded
-   * into a prompt: this route cannot do anything meaningful with one, so it
-   * says what to do instead rather than submitting an empty turn.
-   */
-  function actionCommandError(command: BaseCommand): HttpError {
-    if (command.action === "compact") {
-      return new HttpError(
-        400,
-        "/compact is a built-in action, not a task: compact this session from the " +
-          "composer/TUI (POST /api/sessions/{name}/compact) instead.",
-      );
-    }
-    return new HttpError(
-      400,
-      `/${command.name} is a built-in action, not a task: perform it in the composer/TUI instead.`,
-    );
   }
 
   /**
@@ -2919,35 +2278,6 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     return { task, modeOverride, injections };
   }
 
-  /**
-   * `GET /api/workspaces/{id}/files` limit: an integer clamped to 1..200 and
-   * defaulting to 50 when absent or non-numeric (same parsing style as
-   * `searchLimit`).
-   */
-  function fileSearchLimit(raw: string | null): number {
-    const parsed = raw === null || raw.trim() === "" ? Number.NaN : Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed)) return FILE_SEARCH_DEFAULT_LIMIT;
-    return Math.min(FILE_SEARCH_MAX_LIMIT, Math.max(1, parsed));
-  }
-
-  /**
-   * Matching-entry count before the page limit. `searchWorkspaceFiles` ranks
-   * exact basename > basename prefix > basename substring > full-path
-   * substring; every basename tier is also a full-path substring, so a
-   * path-substring count is exactly its match set (a blank query matches all).
-   */
-  function countWorkspaceFileMatches(
-    files: readonly WorkspaceFileEntry[],
-    query: string,
-  ): number {
-    if (query === "") return files.length;
-    const needle = query.toLowerCase();
-    let total = 0;
-    for (const file of files) {
-      if (file.path.replace(/\\/g, "/").toLowerCase().includes(needle)) total += 1;
-    }
-    return total;
-  }
 
   /**
    * One session as an export document (`src/sessionsearch.ts` shape): envelopes
@@ -2981,15 +2311,6 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
     };
   }
 
-  /**
-   * `GET /api/search` limit param: an integer clamped to `1..SEARCH_MAX_LIMIT`,
-   * defaulting to `SEARCH_DEFAULT_LIMIT` when absent or non-numeric.
-   */
-  function searchLimit(raw: string | null): number {
-    const parsed = raw === null || raw.trim() === "" ? Number.NaN : Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed)) return SEARCH_DEFAULT_LIMIT;
-    return Math.min(SEARCH_MAX_LIMIT, Math.max(1, parsed));
-  }
 
   // -- routes: Stage 1 (session files + synchronous run) ---------------------
 

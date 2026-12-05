@@ -22,6 +22,7 @@
  */
 import { mcpServerLine, type McpServerStatus } from "../mcpstatus.ts";
 import { findCommand, formatChord, TUI_COMMANDS, type TuiCommand } from "../keymap.ts";
+import { pluginStats } from "./pluginstats.ts";
 import type { UsageTotals } from "../../provider.ts";
 import { blankRow, boxContentWidth, fitStyled, renderBox, sanitizeDisplayText } from "../screen.ts";
 import { truncateToWidth } from "../text.ts";
@@ -398,9 +399,10 @@ function compactionValue(compaction: SidePanelCompaction | undefined): string {
 }
 
 function pluginsValue(plugins: SidePanelPlugins | undefined): string {
-  if (plugins === undefined) return "unknown";
-  const errorText = plugins.errors === 1 ? "1 error" : `${plugins.errors} errors`;
-  return `${plugins.loaded} loaded${plugins.errors > 0 ? ` · ${errorText}` : ""}`;
+  const ps = pluginStats(plugins);
+  if (ps === undefined) return "unknown";
+  const errorText = ps.errors === 1 ? "1 error" : `${ps.errors} errors`;
+  return `${ps.loaded} loaded${ps.errors > 0 ? ` · ${errorText}` : ""}`;
 }
 
 function skillsValue(skills: SidePanelSkills | undefined): string {

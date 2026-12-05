@@ -1669,21 +1669,52 @@ test("cli source: values[\"mcp-config\"] is read only by mcpConfigFromValues", (
   // helper; this guards against a new call site reading the raw flag and
   // silently ignoring TWO_BROTHERS_MCP_CONFIG (the dry-run test above only
   // exercises the plan path; serve/chat/tui are not spawned here).
-  const source = fs.readFileSync(
+  const cliSource = fs.readFileSync(
     fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
     "utf-8",
   );
-  const rawReads = source
+  const serveSource = fs.readFileSync(
+    fileURLToPath(new URL("../src/cli/serve.ts", import.meta.url)),
+    "utf-8",
+  );
+  const tuiSource = fs.readFileSync(
+    fileURLToPath(new URL("../src/cli/tui.ts", import.meta.url)),
+    "utf-8",
+  );
+  const dryRunSource = fs.readFileSync(
+    fileURLToPath(new URL("../src/cli/dry_run.ts", import.meta.url)),
+    "utf-8",
+  );
+  const runSource = fs.readFileSync(
+    fileURLToPath(new URL("../src/cli/run.ts", import.meta.url)),
+    "utf-8",
+  );
+  const chatSource = fs.readFileSync(
+    fileURLToPath(new URL("../src/cli/chat.ts", import.meta.url)),
+    "utf-8",
+  );
+  const argsSource = fs.readFileSync(
+    fileURLToPath(new URL("../src/cli/args.ts", import.meta.url)),
+    "utf-8",
+  );
+  const cliRawReads = [...cliSource.split("\n"), ...serveSource.split("\n"), ...tuiSource.split("\n"), ...dryRunSource.split("\n"), ...runSource.split("\n"), ...chatSource.split("\n")]
+    .filter((line) => line.includes('values["mcp-config"]'));
+  assert.equal(
+    cliRawReads.length,
+    0,
+    `cli/serve/tui/dry-run sources must not read values["mcp-config"] directly:\n${cliRawReads.join("\n")}`,
+  );
+  const argsRawReads = argsSource
     .split("\n")
     .filter((line) => line.includes('values["mcp-config"]'));
   assert.equal(
-    rawReads.length,
+    argsRawReads.length,
     1,
-    `only the helper may read values["mcp-config"]:\n${rawReads.join("\n")}`,
+    `only the helper may read values["mcp-config"]:\n${argsRawReads.join("\n")}`,
   );
-  const helperCalls = source.match(/mcpConfigFromValues\(/g) ?? [];
+  const helperCalls = (cliSource + serveSource + tuiSource + dryRunSource + runSource + chatSource).match(/mcpConfigFromValues\(/g) ?? [];
   assert.ok(
-    helperCalls.length >= 6,
+    helperCalls.length >= 5,
     `expected the helper to be wired through run/chat/serve/tui/dry-run, found ${helperCalls.length} uses`,
   );
 });

@@ -23,6 +23,8 @@
  * template bodies. Nothing here performs I/O.
  */
 
+import type { TuiKeyNamespace } from "./keyoverrides.ts";
+
 /** Where a binding is active. */
 export type CommandWhen =
   | "always"
@@ -76,6 +78,8 @@ export interface KeyChord {
 export interface TuiCommand {
   /** Stable identifier used by the app, palette and tests. */
   id: string;
+  /** Co-live namespace this command belongs to (S0 model). */
+  namespace?: TuiKeyNamespace;
   /** Short human title. */
   title: string;
   /** One sentence for help/palette; must not restate the key label. */
@@ -105,7 +109,7 @@ export interface TuiCommand {
  * Slash-only commands (`/mode`, `/models`, …) intentionally have no chord:
  * the keyless entry is still a discoverable, searchable palette action.
  */
-export const TUI_COMMANDS: readonly TuiCommand[] = [
+const TUI_COMMANDS_BASE: readonly TuiCommand[] = [
   {
     id: "palette",
     title: "Command palette",
@@ -675,6 +679,29 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
     idleOnly: true,
   },
 ];
+
+/** Derive one command's co-live namespace from its `when` scope (S0). */
+export function commandNamespaceOf(
+  when: CommandWhen | undefined,
+): TuiKeyNamespace {
+  const resolved = when ?? "always";
+  if (resolved === "overlay") return "overlay";
+  if (resolved === "find") return "find";
+  if (resolved === "mention") return "mention";
+  if (resolved === "approval") return "approval";
+  return "app";
+}
+
+/** The registry with namespace metadata populated on every command (S0). */
+export const TUI_COMMANDS: readonly TuiCommand[] = TUI_COMMANDS_BASE.map(
+  (command) => ({ ...command, namespace: commandNamespaceOf(command.when) }),
+);
+
+/** Map from command id to its co-live namespace (S0). */
+export const COMMAND_NAMESPACES: Readonly<Record<string, TuiKeyNamespace>> =
+  Object.freeze(
+    Object.fromEntries(TUI_COMMANDS.map((command) => [command.id, command.namespace as TuiKeyNamespace])),
+  );
 
 // --------------------------------------------------------------------------- //
 // key formatting and matching

@@ -348,7 +348,12 @@ import {
   type SubagentStatus,
   type SubagentTranscriptEntry,
 } from "./subagent.ts";
-
+import {
+  type ChildControl,
+  type SubagentOutcome,
+  interruptSubagentChild,
+  queueSubagentFollowUp,
+} from "./harness-subagents.ts";
 export type {
   AcceptanceCheck,
   AcceptanceReport,
@@ -1899,58 +1904,6 @@ function providerFromEndpoint(
 interface ReasoningCapture {
   options: ChatOptions | undefined;
   finish(): void;
-}
-
-/**
- * One live child's control state (the mutable half; `SubagentControlHandle` is
- * the read-only view the server registers). The child's own controller is
- * composed with the parent run signal: an interrupt aborts this child only,
- * while a parent stop still unwinds every child. `parentSignal` alone decides
- * whether the parent run unwinds.
- */
-interface ChildControl {
-  id: string;
-  runId: string | null;
-  label: string;
-  background: boolean;
-  startedAt: number;
-  /** The child's role/model, kept for `list_agents`/`subagent_report` rows. */
-  role: SubagentRole;
-  model: string;
-  controller: AbortController;
-  /** Who ended this child early; null until an interrupt/run-end reap arrives. */
-  cancelledBy: "operator" | "senior" | "parent_run" | null;
-  /** Live status for the handle; set to its terminal value before release. */
-  status: SubagentStatus;
-  /** Follow-ups accepted but not yet delivered (bounded, drained between steps). */
-  followups: SubagentFollowUp[];
-  /** Delivered / dropped follow-up counts for the durable `end` row. */
-  delivered: number;
-  dropped: number;
-  /** Latest child-conversation size estimate (chars) for the send-time guard. */
-  contextChars: number;
-  /** Terminal outcome, kept for the rest of the run (`subagent_report`). */
-  outcome: SubagentOutcome | null;
-  /** True once `subagent_report` returned this child's terminal payload. */
-  reported: boolean;
-  /** True once this child's single `subagent_completed` event was emitted. */
-  terminalEmitted: boolean;
-  /** Latest bounded activity line for `list_agents` (never the task text). */
-  lastActivity: string | null;
-  /** The background settle promise; null for a synchronous child. */
-  settled: Promise<void> | null;
-}
-
-/** What one settled child leaves behind for the rest of the run. */
-interface SubagentOutcome {
-  status: Exclude<SubagentStatus, "running">;
-  report: string;
-  error?: string;
-  usage: UsageTotals;
-  durationMs: number;
-  toolCalls: number;
-  followups?: { delivered: number; dropped: number };
-  preflight?: SubagentPreflightMetadata;
 }
 
 export class TwoBrothersHarness {
@@ -3600,63 +3553,11 @@ export class TwoBrothersHarness {
       label: control.label,
       background: control.background,
       startedAt: control.startedAt,
-      interrupt: (by) => this.interruptChild(control, by),
-      send: (text, from) => this.queueFollowUp(control, text, from),
+      interrupt: (by) => interruptSubagentChild(control, by),
+      send: (text, from) => queueSubagentFollowUp(control, text, from),
       pendingFollowUps: () => control.followups.length,
       status: () => control.status,
     };
-  }
-
-  /**
-   * Abort one child only — never its parent run. Idempotent: false when the
-   * child already settled or was already interrupted.
-   */
-  private interruptChild(
-    control: ChildControl,
-    by: "operator" | "senior" | "parent_run",
-  ): boolean {
-    if (control.status !== "running" || control.controller.signal.aborted) {
-      return false;
-    }
-    control.cancelledBy = by;
-    control.controller.abort();
-    return true;
-  }
-
-  /**
-   * Queue one follow-up on a live child. Bounds mirror operator steering:
-   * trimmed non-empty strings of at most {@link SUBAGENT_FOLLOWUP_TEXT_MAX_CHARS},
-   * at most {@link SUBAGENT_FOLLOWUP_QUEUE_MAX} pending. An accepted text is
-   * only QUEUED — the child reads it at its next provider step (step >= 1, never
-   * inside a parked approval wait). A text that would push the child past
-   * {@link SUBAGENT_CONTEXT_MAX_CHARS} is refused honestly with the estimate,
-   * because a child has no compaction. Never reports `delivered`.
-   */
-  private queueFollowUp(
-    control: ChildControl,
-    text: unknown,
-    from: SubagentFollowUpFrom,
-  ): SubagentFollowUpSendResult {
-    if (control.status !== "running" || control.controller.signal.aborted) {
-      return { ok: false, reason: "not_running" };
-    }
-    if (from !== "operator" && from !== "senior") {
-      return { ok: false, reason: "invalid_text" };
-    }
-    if (typeof text !== "string") return { ok: false, reason: "invalid_text" };
-    const trimmed = text.trim();
-    if (trimmed === "" || trimmed.length > SUBAGENT_FOLLOWUP_TEXT_MAX_CHARS) {
-      return { ok: false, reason: "invalid_text" };
-    }
-    if (control.followups.length >= SUBAGENT_FOLLOWUP_QUEUE_MAX) {
-      return { ok: false, reason: "queue_full" };
-    }
-    const cost = subagentFollowUpMessage({ text: trimmed, from }).length;
-    if (control.contextChars + cost > SUBAGENT_CONTEXT_MAX_CHARS) {
-      return { ok: false, reason: "context_full", chars: control.contextChars };
-    }
-    control.followups.push({ text: trimmed, from, at: Date.now() });
-    return { ok: true, pending: control.followups.length };
   }
 
   /**
@@ -3749,7 +3650,7 @@ export class TwoBrothersHarness {
             `send_message: helper ${agentId} already ${control.status}; its report is final — call subagent_report`,
           );
         }
-        const queued = this.queueFollowUp(control, text, "senior");
+        const queued = queueSubagentFollowUp(control, text, "senior");
         if (queued.ok) {
           return JSON.stringify({
             tool: SEND_MESSAGE_TOOL_NAME,
@@ -3809,7 +3710,7 @@ export class TwoBrothersHarness {
         }
         const reason =
           typeof args.reason === "string" ? clipText(sanitizeOutput(args.reason), 200) : "";
-        const interrupted = this.interruptChild(control, "senior");
+        const interrupted = interruptSubagentChild(control, "senior");
         return JSON.stringify({
           tool: INTERRUPT_AGENT_TOOL_NAME,
           agent_id: agentId,
@@ -4505,7 +4406,7 @@ export class TwoBrothersHarness {
     const pending: ChildControl[] = [];
     for (const control of this.childRecords.values()) {
       if (!control.background || control.status !== "running") continue;
-      this.interruptChild(control, "parent_run");
+      interruptSubagentChild(control, "parent_run");
       pending.push(control);
     }
     if (pending.length === 0) return;

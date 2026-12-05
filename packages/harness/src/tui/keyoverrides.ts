@@ -142,6 +142,22 @@ import {
   type TuiCommand,
 } from "./keymap.ts";
 
+/** Co-live namespace for one TUI command (S0 model). */
+export type TuiKeyNamespace = "app" | "overlay" | "find" | "mention" | "approval";
+
+/** Reservation class of a namespace (S0 model). */
+export type TuiKeyClass = "typing" | "query" | "decision";
+
+/** Policy for one namespace (S0 model). */
+export interface TuiNamespacePolicy {
+  namespace: TuiKeyNamespace;
+  className: TuiKeyClass;
+  /** Command ids open to rebinding in this namespace. */
+  rebindable: readonly string[];
+  /** Namespaces co-live with this one (must not share chords). */
+  coLive: readonly TuiKeyNamespace[];
+}
+
 /** Latest keys-document version this module writes. */
 export const TUI_KEYS_VERSION = 2;
 
@@ -230,7 +246,92 @@ export type TuiChordParse = { ok: true; chord: KeyChord } | { ok: false; error: 
 
 const REBINDABLE_SET: ReadonlySet<string> = new Set(REBINDABLE_TUI_COMMAND_IDS);
 
-const NAMED_KEYS: ReadonlyMap<string, string> = new Map<string, string>([
+/** Co-liveness: may two namespaces share a chord? (S0) */
+export function tuiNamespacesCoLive(
+  a: TuiKeyNamespace,
+  b: TuiKeyNamespace,
+): boolean {
+  if (a === b) return true;
+  if ((a === "app" && b === "overlay") || (a === "overlay" && b === "app")) {
+    return true;
+  }
+  return false;
+}
+
+/** Alias for {@link tuiNamespacesCoLive}. */
+export const namespacesCoLive = tuiNamespacesCoLive;
+/** Alias for {@link tuiNamespacesCoLive}. */
+export const areNamespacesCoLive = tuiNamespacesCoLive;
+/** Alias for {@link tuiNamespacesCoLive}. */
+export const coLiveNamespaces = tuiNamespacesCoLive;
+/** Alias for {@link tuiNamespacesCoLive}. */
+export const tuiNamespaceCoLive = tuiNamespacesCoLive;
+
+/** The co-liveness matrix as a nested record (S0). */
+export const TUI_NAMESPACE_CO_LIVE_MATRIX: Readonly<
+  Record<TuiKeyNamespace, Readonly<Record<TuiKeyNamespace, boolean>>>
+> = Object.freeze(
+  (["app", "overlay", "find", "mention", "approval"] as TuiKeyNamespace[]).reduce(
+    (acc, a) => {
+      acc[a] = Object.freeze(
+        (["app", "overlay", "find", "mention", "approval"] as TuiKeyNamespace[]).reduce(
+          (inner, b) => {
+            inner[b] = tuiNamespacesCoLive(a, b);
+            return inner;
+          },
+          {} as Record<TuiKeyNamespace, boolean>,
+        ),
+      );
+      return acc;
+    },
+    {} as Record<TuiKeyNamespace, Readonly<Record<TuiKeyNamespace, boolean>>>,
+  ),
+);
+
+/** Alias for {@link TUI_NAMESPACE_CO_LIVE_MATRIX}. */
+export const NAMESPACE_CO_LIVE_MATRIX = TUI_NAMESPACE_CO_LIVE_MATRIX;
+/** Alias for {@link TUI_NAMESPACE_CO_LIVE_MATRIX}. */
+export const CO_LIVE_TABLE = TUI_NAMESPACE_CO_LIVE_MATRIX;
+/** Alias for {@link TUI_NAMESPACE_CO_LIVE_MATRIX}. */
+export const TUI_CO_LIVE_TABLE = TUI_NAMESPACE_CO_LIVE_MATRIX;
+
+/** Namespace policies (S0). */
+export function tuiNamespacePolicies(): readonly TuiNamespacePolicy[] {
+  return [
+    {
+      namespace: "app",
+      className: "typing",
+      rebindable: REBINDABLE_TUI_COMMAND_IDS,
+      coLive: ["app", "overlay"],
+    },
+    {
+      namespace: "overlay",
+      className: "query",
+      rebindable: [],
+      coLive: ["overlay", "app"],
+    },
+    {
+      namespace: "find",
+      className: "query",
+      rebindable: [],
+      coLive: ["find"],
+    },
+    {
+      namespace: "mention",
+      className: "query",
+      rebindable: [],
+      coLive: ["mention"],
+    },
+    {
+      namespace: "approval",
+      className: "decision",
+      rebindable: [],
+      coLive: ["approval"],
+    },
+  ];
+}
+
+export const NAMED_KEYS: ReadonlyMap<string, string> = new Map<string, string>([
   ["return", "return"],
   ["enter", "return"],
   ["escape", "escape"],
@@ -265,7 +366,7 @@ const MODIFIERS: ReadonlyMap<string, "ctrl" | "shift" | "alt"> = new Map([
 ]);
 
 /** Keys that belong to typing, modal layering or navigation; never rebindable. */
-const RESERVED_KEY_NAMES: ReadonlySet<string> = new Set([
+export const RESERVED_KEY_NAMES: ReadonlySet<string> = new Set([
   "return",
   "escape",
   "tab",
@@ -284,7 +385,7 @@ const RESERVED_KEY_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Terminal/quit control chords that must keep their meaning. */
-const RESERVED_CTRL_KEYS: ReadonlySet<string> = new Set(["c", "z", "q", "s"]);
+export const RESERVED_CTRL_KEYS: ReadonlySet<string> = new Set(["c", "z", "q", "s"]);
 
 const NAME_ALIASES: ReadonlyMap<string, string> = new Map([
   ["enter", "return"],
@@ -396,7 +497,12 @@ function chordIdentity(chord: KeyChord): string {
 }
 
 /** Validate an already-shaped chord for rebinding (shared by parser + resolver). */
-function chordBindingProblem(chord: unknown, where: string): string | null {
+export function chordBindingProblem(
+  chord: unknown,
+  where: string,
+  policy?: TuiNamespacePolicy,
+): string | null {
+  void policy;
   if (chord === null || typeof chord !== "object" || Array.isArray(chord)) {
     return `${where}: chord must be an object`;
   }

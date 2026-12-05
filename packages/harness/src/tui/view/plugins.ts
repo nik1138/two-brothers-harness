@@ -1,3 +1,4 @@
+import { pluginStats } from "./pluginstats.ts";
 /**
  * Pure renderer for the TUI `/plugins` command.
  *
@@ -130,7 +131,8 @@ export function renderPluginsView(input: PluginsViewInput, width: number): strin
   const bundles = [...manager.bundles.values()].sort((a, b) => a.name.localeCompare(b.name));
   const errorCount = manager.errors.length;
 
-  push(`plugins: ${loadedPlugins.length} loaded · ${errorCount} error(s) · ${manager.pluginsDir || "default plugins directory"}`);
+  const ps = pluginStats(manager);
+  push(`plugins: ${ps?.loaded ?? loadedPlugins.length} loaded · ${ps?.errors ?? errorCount} error(s) · ${manager.pluginsDir || "default plugins directory"}`);
   push(
     selectionNames.length > 0
       ? `selection: ${selectionNames.join(", ")} (code plugins are strict opt-in)`

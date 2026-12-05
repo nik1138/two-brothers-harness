@@ -1,3 +1,4 @@
+import { joinSections, msgList, optionalLine, textField } from "./envelopeformat.ts";
 /**
  * The interactive TUI's state machine and harness glue.
  *
@@ -286,6 +287,10 @@ import {
   reduceModelEvent,
   type TuiModel,
 } from "./model.ts";
+import { usageFields } from "./usage.ts";
+export { usageFields, normalizeUsage, normalizedUsage } from "./usage.ts";
+export { scrollByPages } from "./view/transcript.ts";
+import { pluginStats } from "./view/pluginstats.ts";
 import {
   newestToolBlock,
   toggleNewestToolExpansion,
@@ -434,6 +439,7 @@ import {
   homeTranscriptScroll,
   scrollToBlock,
   scrollTranscript,
+  scrollByPages,
   type TranscriptScroll,
 } from "./view/transcript.ts";
 import {
@@ -684,18 +690,6 @@ function clipText(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars)}… (+${text.length - maxChars} chars)`;
 }
 
-function textField(payload: Record<string, unknown>, key: string): string {
-  const value = payload[key];
-  return value === undefined || value === null ? "" : String(value);
-}
-
-function optionalLine(label: string, value: string): string {
-  return value.trim() === "" ? "" : `${label}: ${value}`;
-}
-
-function joinSections(sections: string[]): string {
-  return sections.filter((section) => section.trim() !== "").join("\n");
-}
 
 /**
  * Project one protocol envelope onto a chat line. The payload is rendered as
@@ -761,10 +755,6 @@ export function envelopeToLine(message: Message, maxChars = 2000): TuiLine {
   return { kind, text: clipText(text, maxChars) };
 }
 
-function msgList(value: unknown, label: string): string {
-  if (!Array.isArray(value) || value.length === 0) return "";
-  return joinSections([`${label}:`, ...value.map((item) => `  - ${String(item)}`)]);
-}
 
 /**
  * Fold one in-process stream event into the chat buffer. Pure: the input
@@ -837,13 +827,7 @@ export function reduceStreamEvent(
       return { buffer: { lines, pending: buffer.pending }, status };
     }
     case "result": {
-      const usage = event.result.usage ?? {};
-      const input = Number(usage.input_tokens ?? 0) || 0;
-      const prompt = Number(usage.prompt_tokens ?? input) || input;
-      const output = Number(usage.output_tokens ?? 0) || 0;
-      const cached = Number(usage.cached_tokens ?? 0) || 0;
-      const percent =
-        prompt > 0 ? Math.min(100, Math.round((cached * 100) / prompt)) : cached > 0 ? 100 : 0;
+      const { prompt, output, percent } = usageFields(event.result.usage ?? {});
       return {
         buffer: { lines, pending: null },
         status: `ready — ${prompt}/${output} tokens (in/out) · cache ${percent}%`,
@@ -2732,6 +2716,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
   const sidePanelDiscovery = (): SidePanelDiscovery => {
     const plugins = resources.plugins;
     const skills = resources.skills.skills;
+    const ps = pluginStats(plugins);
     const pluginServers =
       plugins === null
         ? 0
@@ -2740,9 +2725,7 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
             0,
           );
     return {
-      ...(plugins !== null
-        ? { plugins: { loaded: plugins.plugins.size, errors: plugins.errors.length } }
-        : {}),
+      ...(ps !== undefined ? { plugins: ps } : {}),
       skills: {
         shared: skills.filter((skill) => skill.scope === "shared").length,
         senior: skills.filter((skill) => skill.scope === "senior").length,
@@ -5090,12 +5073,13 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
                     .join("; ")
             }`,
           ];
+    const ps = pluginStats(plugins);
     const lines = [
       ...approvalLines,
       "tool scopes: built per turn from plugins + MCP (shared / senior / junior belts)",
-      plugins === null
+      ps === undefined
         ? "plugins: discovery failed"
-        : `plugins: ${plugins.plugins.size} loaded · ${pluginTools} tool(s) · ${plugins.errors.length} error(s)`,
+        : `plugins: ${ps.loaded} loaded · ${pluginTools} tool(s) · ${ps.errors} error(s)`,
       `MCP: ${options.mcpConfig !== undefined ? options.mcpConfig : "no --mcp-config"}${
         pluginServers > 0 ? ` · ${pluginServers} plugin server(s)` : ""
       }`,
@@ -5270,6 +5254,10 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
 
   /** Run a palette/help entry: commands dispatch, templates become tasks. */
   const dispatchEntry = (entry: PaletteEntry): void => {
+    if (entry.disabled) {
+      baseNotice("warn", entry.disabledReason || "command unavailable");
+      return;
+    }
     if (entry.kind === "base-command") {
       const command = findBaseCommand(entry.id.slice(BASE_COMMAND_ENTRY_PREFIX.length));
       if (command === undefined) return;
@@ -6540,33 +6528,45 @@ async function runTuiAppInner(options: TuiAppOptions): Promise<number> {
         submitEditor();
         break;
       case "scroll-prev":
-        scroll = scrollTranscript(model, scroll, -pageSize(), {
-          width: transcriptWidth(),
-          height: transcriptBodyHeight(),
-          theme,
-          // The replayed section is part of the row document the scroll math
-          // counts; the hidden-record marker row must be passed too or the
-          // document is one row shorter than the rendered frame.
-          ...(replayedReasoning.length > 0
-            ? {
-                replayedReasoning,
-                ...(hiddenReplayedReasoning > 0 ? { hiddenReplayedReasoning } : {}),
-              }
-            : {}),
-        });
+        scroll = scrollByPages(
+          model,
+          scroll,
+          -1,
+          {
+            width: transcriptWidth(),
+            height: transcriptBodyHeight(),
+            theme,
+            // The replayed section is part of the row document the scroll math
+            // counts; the hidden-record marker row must be passed too or the
+            // document is one row shorter than the rendered frame.
+            ...(replayedReasoning.length > 0
+              ? {
+                  replayedReasoning,
+                  ...(hiddenReplayedReasoning > 0 ? { hiddenReplayedReasoning } : {}),
+                }
+              : {}),
+          },
+          pageSize(),
+        );
         break;
       case "scroll-next":
-        scroll = scrollTranscript(model, scroll, pageSize(), {
-          width: transcriptWidth(),
-          height: transcriptBodyHeight(),
-          theme,
-          ...(replayedReasoning.length > 0
-            ? {
-                replayedReasoning,
-                ...(hiddenReplayedReasoning > 0 ? { hiddenReplayedReasoning } : {}),
-              }
-            : {}),
-        });
+        scroll = scrollByPages(
+          model,
+          scroll,
+          1,
+          {
+            width: transcriptWidth(),
+            height: transcriptBodyHeight(),
+            theme,
+            ...(replayedReasoning.length > 0
+              ? {
+                  replayedReasoning,
+                  ...(hiddenReplayedReasoning > 0 ? { hiddenReplayedReasoning } : {}),
+                }
+              : {}),
+          },
+          pageSize(),
+        );
         break;
       case "cancel":
         cancelKey();

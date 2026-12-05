@@ -437,6 +437,21 @@ export function scrollTranscript(
   return scrollFor(rows, target, height);
 }
 
+export function scrollByPages(
+  model: TuiModel,
+  scroll: TranscriptScroll,
+  pages: number,
+  options: TranscriptViewOptions,
+  pageSize?: number,
+): TranscriptScroll {
+  const size =
+    typeof pageSize === "number" && Number.isFinite(pageSize) && pageSize > 0
+      ? Math.floor(pageSize)
+      : Math.max(1, Math.floor(options.height));
+  const delta = (Number.isFinite(pages) ? pages : 0) * size;
+  return scrollTranscript(model, scroll, delta, options);
+}
+
 export function renderTranscriptWindow(model: TuiModel, options: TranscriptViewOptions): string[] {
   return transcriptView(model, options).lines;
 }

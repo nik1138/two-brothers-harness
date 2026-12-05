@@ -37,6 +37,7 @@ import {
   tuiHelpLines,
   type KeyLike,
 } from "../src/tui/keymap.ts";
+import { resolveTuiCommands } from "../src/tui/keyoverrides.ts";
 import {
   addNotice,
   addToolCall,
@@ -591,6 +592,27 @@ test("Ctrl+F is a conflict-free registry command exposed in help, palette and sl
   assert.equal(resolveKey(TUI_COMMANDS, key("escape", "\u001b"), "find")?.command.id, "find-close");
   assert.equal(resolveKey(TUI_COMMANDS, key("p", "\u0010", { ctrl: true }), "find"), null);
   assert.equal(resolveKey(TUI_COMMANDS, key("return", "\r"), "find")?.command.when, "find");
+});
+
+test("S2: rebound find chord toggles close inside the find bar", () => {
+  const rebound = resolveTuiCommands({ find: [{ name: "f6" }] }).commands;
+  const reboundChord = key("f6");
+  const defaultChord = key("f", "\u0006", { ctrl: true });
+
+  assert.equal(resolveKey(rebound, reboundChord, "app")?.command.id, "find");
+  assert.equal(resolveKey(rebound, defaultChord, "app")?.command.id ?? null, null);
+
+  let state = openFind([{ id: "b1", text: "hello world" }]);
+  state = { ...state, query: "hello" };
+
+  // The rebound opener closes the bar (app-scope toggle path in findKey).
+  const close = findKey(rebound, state, reboundChord);
+  assert.equal(close.action, "close");
+
+  // The old default is no longer bound to find, so it must not close the bar;
+  // it falls through as printable text only if it were printable — F6 is not.
+  const stale = findKey(rebound, state, defaultChord);
+  assert.notEqual(stale.action, "close");
 });
 
 // --------------------------------------------------------------------------- //

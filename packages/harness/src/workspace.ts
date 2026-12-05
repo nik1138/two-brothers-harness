@@ -25,9 +25,7 @@
  * approval mid-run.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 
 import {
@@ -42,20 +40,34 @@ import {
 } from "./permissions.ts";
 import { ShellRunner } from "./shell.ts";
 import { boundOutput, resultSize, type BoundedText } from "./output.ts";
+import { splitBom, makeDiff, type DiffResult, detectLineEnding, normalizeToLF, restoreLineEndings } from "./workspace-edit.ts";
+import { isSensitivePath, SENSITIVE_DIRS, expandUser, realpathNonStrict, registryId } from "./workspace_paths.ts";
+import {
+  DEFAULT_MAX_CHARS,
+  DEFAULT_READ_LINES,
+  MAX_READ_LINES,
+  decodeUtf8Text,
+  Utf8TextProbe,
+  clampLineOffset,
+  clampLineLimit,
+  clampRangeChars,
+  clampCharOffset,
+  safeCharPrefix,
+} from "./workspace_text.ts";
 import type { Tool } from "./provider.ts";
 
 /** read_file content cap: head+tail window via `boundOutput`. */
-export const DEFAULT_MAX_CHARS = 20_000;
+export { DEFAULT_MAX_CHARS } from "./workspace_text.ts";
 /** read_file range mode: default page size in lines. */
-export const DEFAULT_READ_LINES = 2_000;
+export { DEFAULT_READ_LINES } from "./workspace_text.ts";
 /** read_file range mode: largest line window a model-supplied `limit` is clamped to. */
-export const MAX_READ_LINES = 5_000;
+export { MAX_READ_LINES } from "./workspace_text.ts";
 /** search_text aggregate cap over the serialized match list. */
 export const MAX_SEARCH_RESULT_CHARS = 20_000;
 /** list_dir entry cap; the result carries `truncated` beyond it. */
 export const MAX_LIST_ENTRIES = 400;
 export const DEFAULT_MAX_MATCHES = 50;
-export const DIFF_CONTEXT_LINES = 3;
+export { DIFF_CONTEXT_LINES, makeDiff, type DiffResult } from "./workspace-edit.ts";
 /** run_shell timeout ceiling for model-supplied positive values (the default stays 30 s). */
 export const MAX_SHELL_TIMEOUT_S = 600;
 /** run_shell timeout floor for positive values; zero/negative means "run without a timer". */
@@ -85,24 +97,10 @@ export const SHELL_APPROVAL_REASON =
 export const DELETE_APPROVAL_REASON =
   "permanently removes the file from the workspace — deletion cannot be undone";
 
-// Refused everywhere, reads included. Patterns are matched against each path
-// component (case-insensitively on case-insensitive filesystems).
-const SENSITIVE_COMPONENTS = new Set([
-  ".env",
-  ".npmrc",
-  ".pypirc",
-  ".netrc",
-  ".aws",
-  ".ssh",
-  "id_rsa",
-  "id_dsa",
-  "id_ecdsa",
-  "id_ed25519",
-  "credentials",
-]);
-const SENSITIVE_SUFFIXES = [".pem", ".key", ".p12", ".pfx", ".kdbx"];
-const VCS_DIRS = new Set([".git", ".svn", ".hg"]);
-const SENSITIVE_DIRS = new Set([".git", ".svn", ".hg", "__pycache__", ".two_brothers"]);
+// Sensitive-path detection lives in `./workspace_paths.ts` (BE-R4 extraction).
+export { isSensitivePath } from "./workspace_paths.ts";
+// Workspace registry id helpers live in `./workspace_paths.ts` (BE-R4 extraction).
+export { slugify, registryId } from "./workspace_paths.ts";
 
 /** Raised for unrecoverable workspace misuse (bad root, I/O failure). */
 export class WorkspaceError extends Error {
@@ -110,302 +108,6 @@ export class WorkspaceError extends Error {
     super(message);
     this.name = "WorkspaceError";
   }
-}
-
-/** Split a workspace-relative path into components (POSIX or Windows sep). */
-function pathParts(rel: string): string[] {
-  return rel.split(/[\\/]+/).filter((part) => part.length > 0);
-}
-
-/**
- * Return the matched sensitive pattern for `rel`, or null if clean. Ports
- * python's is_sensitive_path; VCS internals match only when they are not the
- * final component (a bare `.git` as the whole target is resolvable, like
- * Python).
- */
-export function isSensitivePath(rel: string): string | null {
-  const parts = pathParts(rel);
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const low = part.toLowerCase();
-    if (SENSITIVE_COMPONENTS.has(low)) return part;
-    if (SENSITIVE_SUFFIXES.some((suffix) => low.endsWith(suffix))) return part;
-    if (low.startsWith(".env.")) return part;
-    if (SENSITIVE_DIRS.has(low)) {
-      // VCS internals (.git/.svn/.hg) allow a bare final component (like Python);
-      // other sensitive dirs such as .two_brothers and __pycache__ are refused
-      // even as the directory target itself.
-      if (VCS_DIRS.has(low) && i === parts.length - 1) {
-        continue;
-      }
-      return part;
-    }
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// unified diff — a faithful port of difflib (SequenceMatcher + unified_diff)
-// so the output format is byte-compatible with Python's make_diff.
-// ---------------------------------------------------------------------------
-
-interface Match {
-  ai: number;
-  bj: number;
-  size: number;
-}
-
-type Opcode = [tag: "replace" | "delete" | "insert" | "equal", i1: number, i2: number, j1: number, j2: number];
-
-/**
- * difflib.SequenceMatcher (Ratcliff-Obershelp) without an isjunk predicate
- * and with Python's autojunk heuristic (popular b-elements purged when b has
- * 200+ items).
- */
-class SequenceMatcher {
-  private readonly a: string[];
-  private readonly b: string[];
-  private readonly b2j = new Map<string, number[]>();
-  private readonly bjunk = new Set<string>();
-
-  constructor(a: string[], b: string[], autojunk = true) {
-    this.a = a;
-    this.b = b;
-    this.b.forEach((elt, i) => {
-      const indices = this.b2j.get(elt);
-      if (indices) indices.push(i);
-      else this.b2j.set(elt, [i]);
-    });
-    const n = this.b.length;
-    if (autojunk && n >= 200) {
-      const nt = Math.floor(n / 100) + 1;
-      for (const [elt, idxs] of [...this.b2j.entries()]) {
-        if (idxs.length > nt) this.b2j.delete(elt);
-      }
-    }
-  }
-
-  findLongestMatch(alo: number, ahi: number, blo: number, bhi: number): Match {
-    let besti = alo;
-    let bestj = blo;
-    let bestsize = 0;
-    let j2len = new Map<number, number>();
-    const nothing: number[] = [];
-    for (let i = alo; i < ahi; i++) {
-      const newj2len = new Map<number, number>();
-      for (const j of this.b2j.get(this.a[i]) ?? nothing) {
-        if (j < blo) continue;
-        if (j >= bhi) break;
-        const k = (j2len.get(j - 1) ?? 0) + 1;
-        newj2len.set(j, k);
-        if (k > bestsize) {
-          besti = i - k + 1;
-          bestj = j - k + 1;
-          bestsize = k;
-        }
-      }
-      j2len = newj2len;
-    }
-    while (
-      besti > alo &&
-      bestj > blo &&
-      !this.bjunk.has(this.b[bestj - 1]) &&
-      this.a[besti - 1] === this.b[bestj - 1]
-    ) {
-      besti -= 1;
-      bestj -= 1;
-      bestsize += 1;
-    }
-    while (
-      besti + bestsize < ahi &&
-      bestj + bestsize < bhi &&
-      !this.bjunk.has(this.b[bestj + bestsize]) &&
-      this.a[besti + bestsize] === this.b[bestj + bestsize]
-    ) {
-      bestsize += 1;
-    }
-    return { ai: besti, bj: bestj, size: bestsize };
-  }
-
-  getMatchingBlocks(): Match[] {
-    const queue: Array<[number, number, number, number]> = [[0, this.a.length, 0, this.b.length]];
-    const matchingBlocks: Match[] = [];
-    while (queue.length > 0) {
-      const [alo, ahi, blo, bhi] = queue.pop() as [number, number, number, number];
-      const m = this.findLongestMatch(alo, ahi, blo, bhi);
-      if (m.size > 0) {
-        matchingBlocks.push(m);
-        if (alo < m.ai && blo < m.bj) queue.push([alo, m.ai, blo, m.bj]);
-        if (m.ai + m.size < ahi && m.bj + m.size < bhi) {
-          queue.push([m.ai + m.size, ahi, m.bj + m.size, bhi]);
-        }
-      }
-    }
-    matchingBlocks.sort((x, y) => x.ai - y.ai);
-    // sentinel, then collapse adjacent blocks
-    matchingBlocks.push({ ai: this.a.length, bj: this.b.length, size: 0 });
-    const nonAdjacent: Match[] = [];
-    let i = 0;
-    let j = 0;
-    let k = 0;
-    for (const m of matchingBlocks) {
-      if (k > 0 && m.ai === i + k && m.bj === j + k) {
-        k += m.size;
-        continue;
-      }
-      if (k > 0) nonAdjacent.push({ ai: i, bj: j, size: k });
-      i = m.ai;
-      j = m.bj;
-      k = m.size;
-    }
-    if (k > 0) nonAdjacent.push({ ai: i, bj: j, size: k });
-    return nonAdjacent;
-  }
-
-  getOpcodes(): Opcode[] {
-    const opcodes: Opcode[] = [];
-    let i = 0;
-    let j = 0;
-    for (const m of this.getMatchingBlocks()) {
-      let tag: Opcode[0] | null = null;
-      if (i < m.ai && j < m.bj) tag = "replace";
-      else if (i < m.ai) tag = "delete";
-      else if (j < m.bj) tag = "insert";
-      if (tag !== null) opcodes.push([tag, i, m.ai, j, m.bj]);
-      opcodes.push(["equal", m.ai, m.ai + m.size, m.bj, m.bj + m.size]);
-      i = m.ai + m.size;
-      j = m.bj + m.size;
-    }
-    const la = this.a.length;
-    const lb = this.b.length;
-    if (i < la || j < lb) {
-      const tag: Opcode[0] =
-        i < la && j < lb ? "replace" : i < la ? "delete" : "insert";
-      opcodes.push([tag, i, la, j, lb]);
-    }
-    return opcodes;
-  }
-
-  getGroupedOpcodes(n: number): Opcode[][] {
-    let codes = this.getOpcodes();
-    if (codes.length === 0) codes = [["equal", 0, 1, 0, 1]];
-    if (codes[0][0] === "equal") {
-      const c = codes[0];
-      codes[0] = ["equal", Math.max(c[1], c[2] - n), c[2], Math.max(c[3], c[4] - n), c[4]];
-    }
-    const last = codes[codes.length - 1];
-    if (last[0] === "equal") {
-      codes[codes.length - 1] = ["equal", last[1], Math.min(last[2], last[1] + n), last[3], Math.min(last[4], last[3] + n)];
-    }
-    const nn = n + n;
-    const groups: Opcode[][] = [];
-    let group: Opcode[] = [];
-    for (let [tag, i1, i2, j1, j2] of codes) {
-      // Finish the current group and start a new one whenever there is a
-      // large range with no changes.
-      if (tag === "equal" && i2 - i1 > nn) {
-        group.push(["equal", i1, Math.min(i2, i1 + n), j1, Math.min(j2, j1 + n)]);
-        groups.push(group);
-        group = [];
-        i1 = Math.max(i1, i2 - n);
-        j1 = Math.max(j1, j2 - n);
-      }
-      group.push([tag, i1, i2, j1, j2]);
-    }
-    if (group.length > 0 && !(group.length === 1 && group[0][0] === "equal")) {
-      groups.push(group);
-    }
-    return groups;
-  }
-}
-
-/** difflib._format_range_unified. */
-function formatRangeUnified(start: number, stop: number): string {
-  let beginning = start + 1; // lines start numbering with one
-  const length = stop - start;
-  if (length === 1) return `${beginning}`;
-  if (length === 0) beginning -= 1; // empty ranges begin just before
-  return `${beginning},${length}`;
-}
-
-/** str.splitlines(keepends=True) for the line breaks files actually use. */
-function splitLinesKeepEnds(text: string): string[] {
-  if (text === "") return [];
-  const lines: string[] = [];
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "\n") {
-      lines.push(text.slice(start, i + 1));
-      start = i + 1;
-    } else if (ch === "\r") {
-      if (text[i + 1] === "\n") {
-        lines.push(text.slice(start, i + 2));
-        i += 1;
-        start = i + 1;
-      } else {
-        lines.push(text.slice(start, i + 1));
-        start = i + 1;
-      }
-    }
-  }
-  if (start < text.length) lines.push(text.slice(start));
-  return lines;
-}
-
-/** difflib.unified_diff as a joined string (headers only when hunks exist). */
-function unifiedDiff(aLines: string[], bLines: string[], fromfile: string, tofile: string, n: number): string {
-  const out: string[] = [];
-  const matcher = new SequenceMatcher(aLines, bLines);
-  let started = false;
-  for (const group of matcher.getGroupedOpcodes(n)) {
-    if (!started) {
-      started = true;
-      out.push(`--- ${fromfile}\n`, `+++ ${tofile}\n`);
-    }
-    const first = group[0];
-    const last = group[group.length - 1];
-    out.push(
-      `@@ -${formatRangeUnified(first[1], last[2])} +${formatRangeUnified(first[3], last[4])} @@\n`,
-    );
-    for (const [tag, i1, i2, j1, j2] of group) {
-      if (tag === "equal") {
-        for (const line of aLines.slice(i1, i2)) out.push(` ${line}`);
-      } else if (tag === "delete") {
-        for (const line of aLines.slice(i1, i2)) out.push(`-${line}`);
-      } else if (tag === "insert") {
-        for (const line of bLines.slice(j1, j2)) out.push(`+${line}`);
-      } else {
-        for (const line of aLines.slice(i1, i2)) out.push(`-${line}`);
-        for (const line of bLines.slice(j1, j2)) out.push(`+${line}`);
-      }
-    }
-  }
-  return out.join("");
-}
-
-/** A unified diff plus compact metadata, JSON-serializable. */
-export interface DiffResult {
-  unified: string;
-  added_lines: number;
-  removed_lines: number;
-}
-
-export function makeDiff(relPath: string, oldText: string, newText: string, context = DIFF_CONTEXT_LINES): DiffResult {
-  const unified = unifiedDiff(
-    splitLinesKeepEnds(oldText),
-    splitLinesKeepEnds(newText),
-    `a/${relPath}`,
-    `b/${relPath}`,
-    context,
-  );
-  let addedLines = 0;
-  let removedLines = 0;
-  for (const line of unified.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) addedLines += 1;
-    if (line.startsWith("-") && !line.startsWith("---")) removedLines += 1;
-  }
-  return { unified, added_lines: addedLines, removed_lines: removedLines };
 }
 
 /** Files above this size are approved by path only (no content preview read). */
@@ -439,25 +141,6 @@ function diffDetail(
 // ---------------------------------------------------------------------------
 // edit matching — exact first, then pi-style normalized fuzzy tiers
 // ---------------------------------------------------------------------------
-
-type LineEnding = "\r\n" | "\n";
-
-/** Line ending used by a file: CRLF when its first break is CRLF. */
-function detectLineEnding(text: string): LineEnding {
-  const lf = text.indexOf("\n");
-  if (lf === -1) return "\n";
-  return lf > 0 && text[lf - 1] === "\r" ? "\r\n" : "\n";
-}
-
-/** Collapse CRLF/CR breaks to LF before matching (pi's `normalizeToLF`). */
-function normalizeToLF(text: string): string {
-  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-}
-
-/** Write an edit back in the file's own line ending style. */
-function restoreLineEndings(text: string, ending: LineEnding): string {
-  return ending === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
-}
 
 /**
  * Fuzzy-matching view of a text, ported from pi's `normalizeForFuzzyMatch`:
@@ -763,63 +446,7 @@ function planEdit(text: string, oldText: string, newText: string, replaceAll: bo
   return { updated: restoreLineEndings(updatedLf, ending), replaced: selected.length, tier: "indentation" };
 }
 
-/** A BOM is stripped for matching and written back untouched. */
-function splitBom(text: string): { bom: string; text: string } {
-  return text.startsWith("\uFEFF") ? { bom: "\uFEFF", text: text.slice(1) } : { bom: "", text };
-}
-
-/**
- * Decode bytes as UTF-8 text only when re-encoding reproduces them exactly and
- * the content carries no NUL byte. A non-UTF-8 encoding (Latin-1/cp1251, a
- * UTF-16 BOM) or binary content fails the round trip; a BOM-less ASCII UTF-16
- * file decodes to NUL-interleaved text that *would* round-trip, so the NUL
- * sniff is required too. Returns null when `text` is not safe to rewrite —
- * `edit_file` refuses those files instead of replacing every unmappable byte
- * with U+FFFD.
- */
-function decodeUtf8Text(buf: Buffer): string | null {
-  const text = buf.toString("utf-8");
-  if (text.includes("\u0000")) return null;
-  return Buffer.from(text, "utf-8").equals(buf) ? text : null;
-}
-
-/**
- * Streaming twin of `decodeUtf8Text` for the read paths that never hold the
- * whole file: true while every byte seen so far decodes as strict UTF-8 and no
- * NUL byte occurs. A truncated trailing sequence (the streaming analogue of a
- * failed re-encode) is invalid too, so the additive `binary` marker means the
- * same thing on the paged, streamed and whole-file reads: `edit_file` will
- * refuse this file.
- */
-class Utf8TextProbe {
-  private readonly decoder = new TextDecoder("utf-8", { fatal: true });
-  private utf8 = true;
-
-  /** Feed one raw chunk; ignored once the bytes are known to be non-text. */
-  update(chunk: Buffer): void {
-    if (!this.utf8) return;
-    if (chunk.includes(0)) {
-      this.utf8 = false;
-      return;
-    }
-    try {
-      this.decoder.decode(chunk, { stream: true });
-    } catch {
-      this.utf8 = false;
-    }
-  }
-
-  /** Flush the decoder; safe to call once after the last `update`. */
-  valid(): boolean {
-    if (!this.utf8) return false;
-    try {
-      this.decoder.decode();
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
+// UTF-8 probe helpers live in `./workspace_text.ts` (BE-R4 extraction).
 
 // ---------------------------------------------------------------------------
 // per-file mutation queue (pi's file-mutation-queue.ts)
@@ -866,34 +493,7 @@ async function withFileMutationQueue<T>(target: string, fn: () => Promise<T>): P
 // Workspace
 // ---------------------------------------------------------------------------
 
-/** Expand a leading `~` the way pathlib's expanduser does. */
-function expandUser(p: string): string {
-  if (p === "~") return os.homedir();
-  if (p.startsWith(`~${path.sep}`) || p.startsWith("~/")) {
-    return path.join(os.homedir(), p.slice(2));
-  }
-  return p;
-}
-
-/**
- * Resolve symlinks on the existing prefix of `target` and keep the remaining
- * (possibly not-yet-existing) suffix verbatim — pathlib's resolve(strict=False).
- */
-function realpathNonStrict(target: string): string {
-  let anchor = target;
-  const rest: string[] = [];
-  for (;;) {
-    try {
-      const resolved = fs.realpathSync(anchor);
-      return path.resolve(resolved, ...rest.reverse());
-    } catch {
-      const parent = path.dirname(anchor);
-      if (parent === anchor) return target;
-      rest.push(path.basename(anchor));
-      anchor = parent;
-    }
-  }
-}
+// `expandUser` and `realpathNonStrict` live in `./workspace_paths.ts` (BE-R4 extraction).
 
 export type WorkspaceResult = Record<string, unknown>;
 
@@ -1012,39 +612,7 @@ interface FilePage {
   binary: boolean;
 }
 
-/** Tolerant 1-based line offset: junk becomes 1, huge values stay safe integers. */
-function clampLineOffset(value: unknown): number {
-  if (typeof value !== "number" || Number.isNaN(value)) return 1;
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, Math.floor(value)));
-}
-
-/** Tolerant line limit: junk gets the default, everything else clamps to 1..max. */
-function clampLineLimit(value: unknown): number {
-  if (typeof value !== "number" || Number.isNaN(value)) return DEFAULT_READ_LINES;
-  return Math.min(MAX_READ_LINES, Math.max(1, Math.floor(value)));
-}
-
-/** Range-mode character budget: a positive finite integer, default otherwise. */
-function clampRangeChars(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_MAX_CHARS;
-  return Math.max(1, Math.floor(value));
-}
-
-/** Optional 0-based character offset into the first requested line. */
-function clampCharOffset(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
-  return Math.max(0, Math.floor(value));
-}
-
-/** Slice a string to `maxChars` UTF-16 units without splitting a surrogate pair. */
-function safeCharPrefix(text: string, maxChars: number): string {
-  if (maxChars <= 0) return "";
-  if (text.length <= maxChars) return text;
-  let end = maxChars;
-  const code = text.charCodeAt(end - 1);
-  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
-  return text.slice(0, end);
-}
+// Pure read/clamp helpers live in `./workspace_text.ts` (BE-R4 extraction).
 
 /**
  * Stream a file line by line and return one 1-based line page. The whole file
@@ -2123,23 +1691,6 @@ export interface RegisteredWorkspace {
  * name; the operator sees the stored value come back).
  */
 export const WORKSPACE_NAME_MAX_CHARS = 120;
-
-/** `re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")` or "workspace". */
-function slugify(text: string): string {
-  const slug = text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug || "workspace";
-}
-
-function registryId(name: string): string {
-  const hex =
-    typeof randomUUID === "function"
-      ? randomUUID().replace(/-/g, "").slice(0, 8)
-      : Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0");
-  return `${slugify(name)}-${hex}`;
-}
 
 /**
  * JSON-backed registry of operator-selected workspace directories.

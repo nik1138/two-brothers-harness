@@ -15,12 +15,11 @@
  */
 import type { Message } from "../protocol.ts";
 import type { StreamEvent, StreamRole, StreamToolStatus } from "../runstream.ts";
-import {
-  COMPACTION_SUMMARY_PREFIX,
-  COMPACTION_SUMMARY_SUFFIX,
-  compactionSummaryText,
-  isCompactionSummary,
-} from "../compaction.ts";
+import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX, compactionSummaryText, isCompactionSummary } from "../compaction.ts";
+import { usageFields } from "./usage.ts";
+export { usageFields, normalizeUsage, normalizedUsage } from "./usage.ts";
+export { scrollByPages } from "./view/transcript.ts";
+import { jsonFallback, joinSections, msgList, optionalLine, textField } from "./envelopeformat.ts";
 
 // Attribution: the two exported TUI marker constants below mirror
 // `packages/harness/src/compaction.ts::COMPACTION_SUMMARY_PREFIX` /
@@ -371,31 +370,6 @@ export type ProjectedMessage =
       readonly at?: string;
     };
 
-function textField(payload: Record<string, unknown>, key: string): string {
-  const value = payload[key];
-  return value === undefined || value === null ? "" : String(value);
-}
-
-function optionalLine(label: string, value: string): string {
-  return value.trim() === "" ? "" : `${label}: ${value}`;
-}
-
-function joinSections(sections: string[]): string {
-  return sections.filter((section) => section.trim() !== "").join("\n");
-}
-
-function msgList(value: unknown, label: string): string {
-  if (!Array.isArray(value) || value.length === 0) return "";
-  return joinSections([`${label}:`, ...value.map((item) => `  - ${String(item)}`)]);
-}
-
-function jsonFallback(payload: Record<string, unknown>): string {
-  try {
-    return JSON.stringify(payload);
-  } catch {
-    return String(payload);
-  }
-}
 
 /** Render one role envelope payload as readable full text. */
 export function envelopeText(kind: string, payload: Record<string, unknown>): string {
@@ -938,13 +912,7 @@ export function reduceModelEvent(
       // documents that the event is known and intentionally display-only.
       return { model };
     case "result": {
-      const usage = event.result.usage ?? {};
-      const input = Number(usage.input_tokens ?? 0) || 0;
-      const prompt = Number(usage.prompt_tokens ?? input) || input;
-      const output = Number(usage.output_tokens ?? 0) || 0;
-      const cached = Number(usage.cached_tokens ?? 0) || 0;
-      const percent =
-        prompt > 0 ? Math.min(100, Math.round((cached * 100) / prompt)) : cached > 0 ? 100 : 0;
+      const { prompt, output, percent } = usageFields(event.result.usage ?? {});
       return {
         model: finalizeStreamingDrafts(clearLiveThinking(model)),
         status: `ready — ${prompt}/${output} tokens (in/out) · cache ${percent}%`,

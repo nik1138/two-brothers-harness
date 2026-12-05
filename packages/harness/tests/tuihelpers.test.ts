@@ -15,6 +15,7 @@ import { resolveConfig } from "../src/config.ts";
 import { emptyUsage, type UsageTotals } from "../src/provider.ts";
 import type { RuntimeEvent } from "../src/runevents.ts";
 import { resolveKey, TUI_COMMANDS } from "../src/tui/keymap.ts";
+import { resolveTuiCommands } from "../src/tui/keyoverrides.ts";
 import {
   emptyRuntimeSnapshot,
   resolveTuiProviderState,
@@ -660,6 +661,22 @@ test("Ctrl+Y (agents) resolves in the app scope and never while an overlay owns 
   const key = { name: "y", ctrl: true, raw: "\u0019" };
   assert.equal(resolveKey(TUI_COMMANDS, key, "app")?.command.id, "agents");
   assert.equal(resolveKey(TUI_COMMANDS, key, "overlay"), null, "overlay scope does not claim it");
+});
+
+test("S2: rebound agents chord toggles close inside the helpers overlay", () => {
+  const rebound = resolveTuiCommands({ agents: [{ name: "f7" }] }).commands;
+  const reboundChord = { name: "f7", raw: "\u001b[18~" };
+  const defaultChord = { name: "y", ctrl: true, raw: "\u0019" };
+
+  assert.equal(resolveKey(rebound, reboundChord, "app")?.command.id, "agents");
+  assert.equal(resolveKey(rebound, defaultChord, "app")?.command.id ?? null, null);
+
+  const state = createHelperOverlayState();
+  const closed = helperOverlayKey(rebound, [], state, reboundChord);
+  assert.equal(closed.action, "close", "rebound opener toggles overlay closed");
+
+  const stale = helperOverlayKey(rebound, [], state, defaultChord);
+  assert.notEqual(stale.action, "close", "old default no longer closes the overlay");
 });
 
 test("unknown-id copy is the honest state the app reports", () => {

@@ -104,6 +104,7 @@ import "./todos.test.ts";
 import "./tui.test.ts";
 import "./tuieditor.test.ts";
 import "./tuikeymap.test.ts";
+import "./tuinamespace.test.ts";
 import "./tuicopy.test.ts";
 import "./tuicopyhonesty.test.ts";
 import "./tuiattention.test.ts";
