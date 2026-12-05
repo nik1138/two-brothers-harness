@@ -267,7 +267,7 @@ export async function main(
     // Modern-CLI convention: an interactive terminal opens the full TUI
     // (like opencode/kimi bare invocations); piped or CI invocations get
     // the usage screen so scripts keep working.
-    if (process.stdin.isTTY === true) return doTui([], io, cliStyle);
+    if (io.isTTY === true) return doTui([], io, cliStyle);
     printHelp(io, cliStyle);
     return 0;
   }
