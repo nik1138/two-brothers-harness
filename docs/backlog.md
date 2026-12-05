@@ -2296,7 +2296,7 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 
 ## Decisions recorded 2026-12-02
 
-- **Program 7 (2026-12-02, night shift) вЂ” operate, observe, resume.** Shipped
+- **Program 7 (2026-12-02, night shift) — operate, observe, resume.** Shipped
   and independently reviewed in two waves. Wave 1: structured
   `serve --log-file` JSONL (bounded lines, query/userinfo stripped, fail-soft
   writes), read-only `runs list|show` over both store layouts (streamed parse,
@@ -2348,13 +2348,13 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   never acquires or removes the lock.
 - **The sidebar filter is client-side.** It is visible whenever sessions
   exist, matches title/workspace/stem, shows `N of M`, restores focus on
-  `Escape`/clear, and does not change the `Ctrl/вЊ+K` palette, API calls, or
+  `Escape`/clear, and does not change the `Ctrl/⌘+K` palette, API calls, or
   keyboard shortcuts. Pin/unpin is the row-menu action; pinned-first sorting
   composes with the filter.
 
 ## Decisions recorded 2026-12-02 (program 8)
 
-- **Program 8 (2026-12-02, day shift) вЂ” session organization & history.**
+- **Program 8 (2026-12-02, day shift) — session organization & history.**
   Shipped and reviewed: per-session `archived` metadata with HTTP/CLI/web
   surfaces (server list keeps mtime order; the web hides archived by default
   behind a "Show archived (N)" toggle, with an all-archived empty state, a
@@ -2390,7 +2390,7 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
 
 ## Decisions recorded 2026-12-02 (program 9)
 
-- **Program 9 (2026-12-02, night shift) вЂ” deletion safety, retention and
+- **Program 9 (2026-12-02, night shift) — deletion safety, retention and
   terminal history.** Shipped and reviewed: restorable session trash
   (move-on-delete for flat/dirs stores with a v1 manifest, `/api/sessions/trash`
   list/restore/purge routes, `sessions trash` CLI, web Undo + Recently deleted

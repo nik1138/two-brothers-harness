@@ -607,7 +607,7 @@ function printResolvedRoles(cfg: Config, io: CliIO): void {
 /**
  * The shipped package version for `--version`. Read from `package.json` at
  * the package root (a repo checkout and the packed tarball both place it one
- * level up from `src/`/`dist/`) вЂ” plain `node:fs`, no import assertions.
+ * level up from `src/`/`dist/`) — plain `node:fs`, no import assertions.
  */
 export function packageVersion(): string {
   const pkgPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json");

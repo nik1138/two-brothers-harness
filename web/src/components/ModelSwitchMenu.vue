@@ -124,7 +124,7 @@ const routeAriaLabel = computed(() => {
     const effort = route?.effort ? `, ${effortLabel(route.effort)} effort` : ''
     return `${role}: ${model}${source}${effort}`
   }
-  return `Model switch вЂ” ${describe('Senior', seniorRoute.value)}; ${describe(
+  return `Model switch — ${describe('Senior', seniorRoute.value)}; ${describe(
     'Junior',
     juniorRoute.value,
   )}. Opens model choices for the message input.`
@@ -157,7 +157,7 @@ const settingsHint = computed(
 // provider-grouped model list with the current row checked. Selecting writes
 // that role's `provider_ref` + `model` through PUT /api/settings, so the base
 // URL, wire kind and key follow the chosen preset. The menu labels the choice
-// "saved for new runs" вЂ” it is a persisted setting, not a one-shot override.
+// "saved for new runs" — it is a persisted setting, not a one-shot override.
 
 const modelOpen = ref(false)
 const modelTrigger = ref<HTMLButtonElement | null>(null)
@@ -241,7 +241,7 @@ const keylessToggleLabel = computed(() =>
     : `Show ${hiddenKeylessCount.value} providers without keys`,
 )
 const modelEmptyText = computed(() => {
-  if (modelProvidersState.value === 'loading') return 'Loading modelsвЂ¦'
+  if (modelProvidersState.value === 'loading') return 'Loading models…'
   if (modelQuery.value.trim()) {
     return hiddenKeylessCount.value > 0
       ? 'No keyed models match. Show providers without keys to search the full catalog.'
@@ -250,7 +250,7 @@ const modelEmptyText = computed(() => {
   if (hiddenKeylessCount.value > 0) {
     return 'No keyed models for this role. Show providers without keys to browse the catalog.'
   }
-  return 'No models are configured for this role вЂ” use Configure providers.'
+  return 'No models are configured for this role — use Configure providers.'
 })
 
 
@@ -465,7 +465,7 @@ async function chooseModel(choice: ModelChoice) {
     emit('modelsChanged')
     emit(
       'notice',
-      `${role === 'senior' ? 'Senior' : 'Junior'} model set to ${choice.model} вЂ” saved for new runs.` +
+      `${role === 'senior' ? 'Senior' : 'Junior'} model set to ${choice.model} — saved for new runs.` +
         (hadEffort ? ' Effort reset to Default.' : ''),
     )
     modelSaving.value = false
@@ -495,8 +495,8 @@ async function chooseEffort(value: string) {
     emit(
       'notice',
       value === ''
-        ? `${role === 'senior' ? 'Senior' : 'Junior'} effort uses the provider default вЂ” saved for new runs.`
-        : `${role === 'senior' ? 'Senior' : 'Junior'} effort set to ${effortLabel(value)} вЂ” saved for new runs.`,
+        ? `${role === 'senior' ? 'Senior' : 'Junior'} effort uses the provider default — saved for new runs.`
+        : `${role === 'senior' ? 'Senior' : 'Junior'} effort set to ${effortLabel(value)} — saved for new runs.`,
     )
     modelSaving.value = false
     closeModels(true)
@@ -560,7 +560,7 @@ onMounted(() => {
                   <span v-if="seniorRoute?.effort" class="route-effort">{{
                     effortLabel(seniorRoute.effort)
                   }}</span>
-                  <span class="route-sep" aria-hidden="true">В·</span>
+                  <span class="route-sep" aria-hidden="true">·</span>
                   <span class="route-role is-junior">J</span>
                   <span class="route-model">{{ modelLabel(juniorRoute) }}</span>
                   <span v-if="juniorRoute?.effort" class="route-effort">{{
@@ -568,7 +568,7 @@ onMounted(() => {
                   }}</span>
                 </span>
                 <span v-else class="chip-value">
-                  {{ settingsState === 'loading' ? 'Loading modelsвЂ¦' : 'Models from settings' }}
+                  {{ settingsState === 'loading' ? 'Loading models…' : 'Models from settings' }}
                 </span>
                 <svg class="chip-chevron" viewBox="0 0 16 16" aria-hidden="true">
                   <path
@@ -596,7 +596,7 @@ onMounted(() => {
                 <p class="model-switch-note">Saved for new runs</p>
 
                 <template v-if="settingsState === 'loading'">
-                  <p class="menu-empty">Loading model settingsвЂ¦</p>
+                  <p class="menu-empty">Loading model settings…</p>
                 </template>
                 <template v-else-if="settingsState === 'unknown'">
                   <p class="menu-empty">Model settings could not be loaded.</p>
@@ -673,7 +673,7 @@ onMounted(() => {
                 </template>
 
                 <p v-if="modelProvidersState === 'loading'" class="menu-empty">
-                  Loading provider modelsвЂ¦
+                  Loading provider models…
                 </p>
                 <p v-else-if="modelProvidersError" class="model-error" role="alert">
                   {{ modelProvidersError }}
@@ -705,7 +705,7 @@ onMounted(() => {
                     title="Back to roles"
                     @click="backToModelRoot"
                   >
-                    вЂ№
+                    ‹
                   </button>
                   <p class="menu-heading">{{ activeModelRoleLabel }} model</p>
                 </div>
@@ -731,7 +731,7 @@ onMounted(() => {
                   </svg>
                 </button>
                 <p v-else-if="effortLoading" class="model-effort-note">
-                  Loading effort levelsвЂ¦
+                  Loading effort levels…
                 </p>
                 <p v-else-if="effortError" class="model-effort-note">
                   Effort levels unavailable.
@@ -787,7 +787,7 @@ onMounted(() => {
                       @click="chooseModel(choice)"
                     >
                       <span class="model-choice-name">{{ choice.model }}</span>
-                      <span v-if="choice.current" class="model-check" aria-hidden="true">вњ“</span>
+                      <span v-if="choice.current" class="model-check" aria-hidden="true">✓</span>
                     </button>
                   </div>
                   <p v-if="!filteredModelGroups.length" class="menu-empty">
@@ -830,7 +830,7 @@ onMounted(() => {
                     title="Back to models"
                     @click="backToRoleModels"
                   >
-                    вЂ№
+                    ‹
                   </button>
                   <p class="menu-heading">{{ activeModelRoleLabel }} effort</p>
                 </div>
@@ -840,7 +840,7 @@ onMounted(() => {
                   effort control.
                 </p>
 
-                <p v-if="effortLoading" class="menu-empty">Loading effort levelsвЂ¦</p>
+                <p v-if="effortLoading" class="menu-empty">Loading effort levels…</p>
                 <p v-else-if="effortError" class="model-error" role="alert">{{ effortError }}</p>
                 <div
                   v-else
@@ -865,11 +865,11 @@ onMounted(() => {
                       class="model-check"
                       aria-hidden="true"
                     >
-                      вњ“
+                      ✓
                     </span>
                   </button>
                   <p v-if="activeEffortUnsupported" class="model-error" role="alert">
-                    The saved effort вЂњ{{ effortLabel(activeEffort) }}вЂќ is not reported by this
+                    The saved effort “{{ effortLabel(activeEffort) }}” is not reported by this
                     model. Choose a level or Default.
                   </p>
                 </div>

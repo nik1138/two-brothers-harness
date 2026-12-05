@@ -86,7 +86,7 @@ const props = defineProps<{
   /**
    * A run is working on the session (queued/running): the box stays usable and
    * a submission joins the backend's FIFO queue behind it. This no longer locks
-   * sending РІР‚вЂќ see `waiting` for the parked-on-approval block.
+   * sending — see `waiting` for the parked-on-approval block.
    */
   busy: boolean
   /** How many submissions already wait behind the working run (honest copy). */
@@ -160,7 +160,7 @@ const emit = defineEmits<{
   modelsChanged: []
   /** A first-party base action chosen from the `/` menu or typed directly. */
   command: [request: ComposerCommandRequest]
-  /** Neutral, composer-local notice for the shell to surface (usage errorsРІР‚В¦). */
+  /** Neutral, composer-local notice for the shell to surface (usage errors…). */
   notice: [message: string]
   /**
    * Steer the followed run with this text (wave 23). The shell calls
@@ -356,36 +356,36 @@ const canSteer = computed(
 const steerTitle = computed(() => {
   const base =
     props.steerHelp?.trim() ||
-    'Applies to the running run at its next step РІР‚вЂќ it does not start a new task.'
+    'Applies to the running run at its next step — it does not start a new task.'
   const pending = clampSteerPending(props.steerPending)
   return pending > 0 ? `${base} (${pending} pending)` : base
 })
 
 const placeholder = computed(() => {
-  if (lockReason.value === 'workspace') return `${SELECT_WORKSPACE_NOTE} РІР‚вЂќ it is required for a runРІР‚В¦`
-  if (lockReason.value === 'compacting') return 'Compacting context РІР‚вЂќ sending unlocks when it finishesРІР‚В¦'
-  if (lockReason.value === 'waiting') return 'Draft the next taskРІР‚В¦'
-  if (props.busy) return 'Type the next task РІР‚вЂќ it will queue behind the run in progressРІР‚В¦'
-  return 'Describe a task for the two brothersРІР‚В¦'
+  if (lockReason.value === 'workspace') return `${SELECT_WORKSPACE_NOTE} — it is required for a run…`
+  if (lockReason.value === 'compacting') return 'Compacting context — sending unlocks when it finishes…'
+  if (lockReason.value === 'waiting') return 'Draft the next task…'
+  if (props.busy) return 'Type the next task — it will queue behind the run in progress…'
+  return 'Describe a task for the two brothers…'
 })
 
 const statusHint = computed(() => {
-  if (props.busy && props.stopping) return 'Stopping the runРІР‚В¦'
+  if (props.busy && props.stopping) return 'Stopping the run…'
   if (lockReason.value === 'compacting') {
-    return 'Compacting contextРІР‚В¦ sending unlocks when it finishes.'
+    return 'Compacting context… sending unlocks when it finishes.'
   }
   if (lockReason.value === 'waiting') {
     const steer = props.steerable ? ' Alt+Enter steers this run at its next step.' : ''
-    return `Drafting only РІР‚вЂќ sending unlocks when the run continues.${steer}`
+    return `Drafting only — sending unlocks when the run continues.${steer}`
   }
-  if (submitting.value) return props.busy ? 'Queueing the taskРІР‚В¦' : 'Sending the taskРІР‚В¦'
+  if (submitting.value) return props.busy ? 'Queueing the task…' : 'Sending the task…'
   if (props.busy) {
     const queued = Math.max(0, props.queuedCount ?? 0)
     const suffix = queued > 0 ? ` ${queued} already queued.` : ''
     const steer = props.steerable ? ' Alt+Enter steers this run at its next step.' : ''
-    return `New tasks queue РІР‚вЂќ they start after the current run finishes.${suffix}${steer}`
+    return `New tasks queue — they start after the current run finishes.${suffix}${steer}`
   }
-  return 'Enter to send Р’В· Shift+Enter new line Р’В· Ctrl/РІРЉВ+Enter send now'
+  return 'Enter to send · Shift+Enter new line · Ctrl/⌘+Enter send now'
 })
 
 const settingsHint = computed(
@@ -393,7 +393,7 @@ const settingsHint = computed(
 )
 
 /**
- * Truthful status seats (models Р’В· effective permission mode Р’В· latest
+ * Truthful status seats (models · effective permission mode · latest
  * audit-derived context breakdown). Each seat hides itself when its data is
  * unknown, so the row never shows placeholders or fabricated token counts.
  * The permission seat names the saved approval mode (`ask` when the backend
@@ -412,11 +412,11 @@ const statusSeats = computed(() =>
 )
 
 // -- unsent draft persistence -------------------------------------------------
-// The box holds one draft at a time: the active session's unsent text, or РІР‚вЂќ
-// with no session selected РІР‚вЂќ the welcome-screen text, remembered in memory.
+// The box holds one draft at a time: the active session's unsent text, or —
+// with no session selected — the welcome-screen text, remembered in memory.
 // Switching without remounting flushes the previous state synchronously and
 // restores the next one, so drafts never leak across sessions. Busy/approval-
-// waiting changes only lock sending РІР‚вЂќ they must never touch the text or the
+// waiting changes only lock sending — they must never touch the text or the
 // saved copy.
 
 const DRAFT_SAVE_DELAY_MS = 300
@@ -457,7 +457,7 @@ function flushDraft(sessionId: string | null | undefined = props.sessionId) {
   // stashed one: the recalled text must never overwrite the saved draft.
   const text = recallState.active ? recallState.draft : task.value
   if (!sessionId) {
-    // no storage key for the welcome screen РІР‚вЂќ remember the text in memory
+    // no storage key for the welcome screen — remember the text in memory
     unsessionedDraft = text
     return
   }
@@ -480,7 +480,7 @@ function restoreDraft(sessionId: string | null | undefined) {
 /**
  * null -> id: a non-empty welcome-screen draft follows the operator into the
  * session they just picked (persisted under that id), unless the session
- * already has its own saved draft РІР‚вЂќ then that saved draft wins.
+ * already has its own saved draft — then that saved draft wins.
  */
 function adoptOrRestore(sessionId: string) {
   if (getDraft(sessionId) === '' && task.value.trim().length > 0) {
@@ -523,7 +523,7 @@ function submit() {
   const text = task.value.trim()
   // Locked states keep the draft intact: a run parked on an approval and an
   // in-flight context compaction (the server rejects a run that races one).
-  // A working run is not a lock РІР‚вЂќ the submission queues behind it.
+  // A working run is not a lock — the submission queues behind it.
   if (!canSubmitComposer(sendContext.value)) return
   // a typed `/action` is performed locally instead of becoming a run
   if (interceptCommandSubmit()) return
@@ -558,7 +558,7 @@ function steer() {
 
 /**
  * App reports each submission's outcome. On acceptance the accepted text is
- * consumed РІР‚вЂќ unless the operator already typed something new, which stays.
+ * consumed — unless the operator already typed something new, which stays.
  * On rejection nothing is cleared: the draft is exactly where it was.
  */
 watch(
@@ -664,7 +664,7 @@ function applyRecallStep(action: 'recall-previous' | 'recall-next'): void {
   const liveText = composerValue()
   if (!recallState.active) {
     // Capture the unsent draft synchronously before the box is replaced, so
-    // stepping back to it РІР‚вЂќ or switching sessions РІР‚вЂќ restores exactly this text
+    // stepping back to it — or switching sessions — restores exactly this text
     // while drafts.ts keeps its copy.
     flushDraft()
   }
@@ -803,7 +803,7 @@ const pickerNotes = computed<string[]>(() => {
     if (skillsState.value === 'error') notes.push('Skills are unavailable.')
     else if (!items.length) {
       const sharedCount = skills.value.filter((skill) => skill.scope === 'shared').length
-      if (skillsState.value === 'loading') notes.push('Loading skillsРІР‚В¦')
+      if (skillsState.value === 'loading') notes.push('Loading skills…')
       else if (sharedCount === 0) notes.push('No shared skills')
       else if (query) notes.push('No matching skills')
     }
@@ -820,7 +820,7 @@ const pickerNotes = computed<string[]>(() => {
     } else if (filesState.value === 'error') {
       notes.push('Files are unavailable right now.')
     } else if (!fileItems.value.length) {
-      if (filesState.value === 'loading') notes.push('Searching filesРІР‚В¦')
+      if (filesState.value === 'loading') notes.push('Searching files…')
       else notes.push(query ? 'No matching files' : 'No files in this workspace')
     }
   }
@@ -829,7 +829,7 @@ const pickerNotes = computed<string[]>(() => {
     const catalogSize = baseCommands.value.length + commands.value.length
     if (commandsState.value === 'error') notes.push('Slash commands are unavailable.')
     else if (commandRowCount.value === 0) {
-      if (commandsState.value === 'loading') notes.push('Loading commandsРІР‚В¦')
+      if (commandsState.value === 'loading') notes.push('Loading commands…')
       else if (query && catalogSize > 0) notes.push('No matching commands')
       else notes.push('No commands available')
     }
@@ -1199,7 +1199,7 @@ function activatePickerRow(item: MentionItem | null): boolean {
 /**
  * Run one picker row: action rows act/insert locally, everything else inserts.
  * The row's span is the whole command line the `/` trigger opens (typed
- * arguments included) РІР‚вЂќ exactly what Enter on that line would dispatch РІР‚вЂќ so
+ * arguments included) — exactly what Enter on that line would dispatch — so
  * picker activation and Enter never diverge and no text is orphaned.
  */
 function runActionRow(item: MentionItem): boolean {
@@ -1391,7 +1391,7 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   // a run parked on an approval owns the turn: Enter stays a newline, the
-  // text is a draft. A working run does not block РІР‚вЂќ Enter queues a submission.
+  // text is a draft. A working run does not block — Enter queues a submission.
   if (props.waiting) return
   if (intent === 'submit' || intent === 'submit-accelerated') {
     e.preventDefault()
@@ -1462,7 +1462,7 @@ watch(
     // id (or remember it when there was no session), then swap the box. While
     // browsing history, `flushDraft` writes the stashed live draft instead of
     // the recalled text, and the box is put back on that draft before the new
-    // session adopts it РІР‚вЂќ a recalled task must never leak into a draft.
+    // session adopts it — a recalled task must never leak into a draft.
     const stashedRecall = recallState.active ? recallState.draft : null
     flushDraft(prev)
     recallState = createRecallState()
@@ -1490,7 +1490,7 @@ watch(
     // occupied one keeps the operator's text with an honest notice instead.
     const current = task.value.trim()
     if (current !== '' && current !== prefill.text.trim()) {
-      emit('notice', 'The composer already has a draft РІР‚вЂќ clear it to use the starter.')
+      emit('notice', 'The composer already has a draft — clear it to use the starter.')
       return
     }
     cancelDraftSave()
@@ -1767,11 +1767,11 @@ onBeforeUnmount(() => {
           :disabled="stopping"
           @click="emit('stop')"
         >
-          {{ stopping ? 'StoppingРІР‚В¦' : 'Stop' }}
+          {{ stopping ? 'Stopping…' : 'Stop' }}
         </n-button>
         <!-- Explicit mid-run steering (wave 23): applies the draft to the
              followed run at its next step. It never queues a new task, and it
-             is hidden without a steerable run РІР‚вЂќ the normal composer chrome is
+             is hidden without a steerable run — the normal composer chrome is
              unchanged. -->
         <n-button
           v-if="steerable"
@@ -1782,7 +1782,7 @@ onBeforeUnmount(() => {
           :aria-label="steerTitle"
           @click="steer"
         >
-          {{ steering ? 'SteeringРІР‚В¦' : 'Steer run' }}
+          {{ steering ? 'Steering…' : 'Steer run' }}
         </n-button>
         <!-- Sending stays available while a run works: the submission queues
              behind it. A parked run (`waiting`) is the only chrome state that
@@ -1797,11 +1797,11 @@ onBeforeUnmount(() => {
           :aria-disabled="workspaceRequired ? 'true' : undefined"
           :aria-describedby="workspaceRequired ? workspaceNoteId : undefined"
         >
-          {{ submitting ? (busy ? 'QueueingРІР‚В¦' : 'SendingРІР‚В¦') : busy ? 'Queue' : 'Send' }}
+          {{ submitting ? (busy ? 'Queueing…' : 'Sending…') : busy ? 'Queue' : 'Send' }}
         </n-button>
       </div>
 
-      <!-- Truthful run status seats (models Р’В· permission preset Р’В· latest
+      <!-- Truthful run status seats (models · permission preset · latest
            prompt-audit context). Unknown seats hide themselves. The
            permissions seat is a button that deep-links to its settings. -->
       <ul v-if="statusSeats.length" class="composer-seats" aria-label="Run status">
@@ -1823,7 +1823,7 @@ onBeforeUnmount(() => {
           >
             <span class="seat-label">{{ seat.label }}</span>
             <span class="seat-value">{{ seat.value }}</span>
-            <span class="seat-chevron" aria-hidden="true">РІР‚С”</span>
+            <span class="seat-chevron" aria-hidden="true">›</span>
           </button>
           <template v-else>
             <span class="seat-label">{{ seat.label }}</span>
@@ -1971,7 +1971,7 @@ onBeforeUnmount(() => {
 }
 
 .composer-seat + .composer-seat::before {
-  content: 'Р’В·';
+  content: '·';
   margin-right: 0.3rem;
   opacity: 0.6;
 }

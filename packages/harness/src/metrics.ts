@@ -1,6 +1,6 @@
 ﻿/**
  * In-memory process-local metrics for the `serve` backend. No persistence, no
- * labels, no task/run/model content вЂ” just fixed counters and gauges for
+ * labels, no task/run/model content — just fixed counters and gauges for
  * local observability.
  *
  * Counters are monotonic; gauges are point-in-time values. The key set is

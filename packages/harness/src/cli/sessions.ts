@@ -1270,7 +1270,7 @@ async function importSessionCommand(
     );
   } else if (result.dry_run) {
     io.log(
-      `dry run вЂ” would import ${result.envelopes} envelope(s) into ${result.name} (${result.layout}, ${result.replaced ? "replace" : "new"})`,
+      `dry run — would import ${result.envelopes} envelope(s) into ${result.name} (${result.layout}, ${result.replaced ? "replace" : "new"})`,
     );
   } else {
     io.log(

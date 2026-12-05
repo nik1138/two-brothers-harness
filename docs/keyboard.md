@@ -1,6 +1,6 @@
 # Keyboard and Shortcuts
 
-This page collects the keys and help paths on the three surfaces вЂ” the CLI,
+This page collects the keys and help paths on the three surfaces — the CLI,
 the web workspace, and the terminal UI. The TUI tables mirror
 [`keymap.ts`](../packages/harness/src/tui/keymap.ts), the registry behind
 `tui --help`, the in-app `?`/`F1` help and the `Ctrl+P` palette, so CLI help
@@ -23,7 +23,7 @@ The CLI is command-driven; these are its help and discovery paths.
 | Search stored sessions | `two-brothers sessions search <query> [--json] [--limit N]` |
 | Export a session | `two-brothers sessions export <name> [--format markdown\|json] [--output <path>]` |
 | Completion script | `two-brothers completions <bash\|zsh\|fish\|powershell>` |
-| Live CLI transcript | `two-brothers run вЂ¦ --live` / `--no-live` (live is the default on a TTY; piped output always prints once) |
+| Live CLI transcript | `two-brothers run … --live` / `--no-live` (live is the default on a TTY; piped output always prints once) |
 | Workspace-bound TUI | `two-brothers tui --workspace <dir>` (tools, approval panel, `@path` mentions) |
 
 `help <command>` and `<command> --help` print the same page; a near-miss
@@ -57,35 +57,35 @@ From a checkout, replace `two-brothers` with `node dist/cli.js` after
 | Where | Keys | Action |
 |---|---|---|
 | Anywhere outside the palette | `Ctrl+K` / `Cmd+K` | open the command palette |
-| Palette search | `в†‘` / `в†“` | move the highlight; wraps at the ends |
+| Palette search | `↑` / `↓` | move the highlight; wraps at the ends |
 | Palette search | `Enter` | open the highlighted session or workspace, or run the action |
 | Palette | `Esc` | close it from anywhere inside |
 | Sidebar session filter (visible when sessions exist) | `Esc` | clear the filter and keep focus in the filter input |
 | Composer | `Enter` | send the task |
 | Composer | `Ctrl+Enter` / `Cmd+Enter` | send without waiting (accelerated submit) |
-| Composer | `Alt+Enter` | steer the followed run with the draft (applies at the run's next step; only while a run is working or waiting on an approval вЂ” it never queues a task) |
+| Composer | `Alt+Enter` | steer the followed run with the draft (applies at the run's next step; only while a run is working or waiting on an approval — it never queues a task) |
 | Composer | `Shift+Enter` | insert a newline |
-| Composer | `в†‘` / `в†“` | recall the previous/next accepted task at the draft edges (single-line draft: anywhere; multiline: only at the very start/end); stepping past the newest entry restores the draft you were writing exactly |
-| Composer `@` / line-start `/` | open the mention or command picker; `в†‘`/`в†“` move, `Enter`/`Tab` insert, `Shift+Tab`/`Esc` dismiss (the draft is kept) |
+| Composer | `↑` / `↓` | recall the previous/next accepted task at the draft edges (single-line draft: anywhere; multiline: only at the very start/end); stepping past the newest entry restores the draft you were writing exactly |
+| Composer `@` / line-start `/` | open the mention or command picker; `↑`/`↓` move, `Enter`/`Tab` insert, `Shift+Tab`/`Esc` dismiss (the draft is kept) |
 | Conversation (composer focused) | `Esc` `Esc` (within 500 ms) | stop the followed run; a single `Esc` keeps its normal layering |
 | Anywhere outside a text field | `?` | open the commands & shortcuts overlay |
 | Anywhere | `Ctrl+/` / `Cmd+/` | open the commands & shortcuts overlay |
-| Workspace group grip | drag / drop onto another group header | reorder workspaces (persisted; pointer only). The group `в‹Ї` menu `Move up`/`Move down` is the keyboard path |
+| Workspace group grip | drag / drop onto another group header | reorder workspaces (persisted; pointer only). The group `⋯` menu `Move up`/`Move down` is the keyboard path |
 | Approval card | `y` / `n` / `a` | allow once / deny / always allow this session while the card has focus |
 | Approval card preview | `Tab`, then `Enter` / `Space` | expand or collapse the bounded diff/command preview (native button; collapsed by default) |
 | Folded activity summary | `Tab`, then `Enter` / `Space` | expand or collapse that completed run's folded tool/activity rows (native button) |
 | Welcome hero starter | `Tab`, then `Enter` / `Space` | put the suggestion in the composer (editable, never sent) |
 | Mobile drawer | `Esc` | close the drawer when it is the topmost layer |
 | Dialog | `Esc` | close the topmost dialog |
-| Accent radio group (Settings в†’ Appearance) | `Tab` into the group, then `в†‘`/`в†“` | choose Blue, Violet, Teal or Amber; applies immediately and persists per device (independent of light/dark and density) |
-| Role colours radio group (Settings в†’ Appearance) | `Tab` into the group, then `в†‘`/`в†“` | choose Default, High contrast or Neutral; changes only the Senior/Junior/Operator identity colours (never the accent), applies immediately and persists per device |
-| Session actions trigger | `в†“` | open the row menu; `в†‘`/`в†“`/`Home`/`End` move, `Esc`/`Tab` close |
-| Workspace actions trigger | `в†“` | open the workspace group menu (`RenameвЂ¦`, `Move up`, `Move down`); same keys as the session menu; the trigger is revealed on hover/focus |
+| Accent radio group (Settings → Appearance) | `Tab` into the group, then `↑`/`↓` | choose Blue, Violet, Teal or Amber; applies immediately and persists per device (independent of light/dark and density) |
+| Role colours radio group (Settings → Appearance) | `Tab` into the group, then `↑`/`↓` | choose Default, High contrast or Neutral; changes only the Senior/Junior/Operator identity colours (never the accent), applies immediately and persists per device |
+| Session actions trigger | `↓` | open the row menu; `↑`/`↓`/`Home`/`End` move, `Esc`/`Tab` close |
+| Workspace actions trigger | `↓` | open the workspace group menu (`Rename…`, `Move up`, `Move down`); same keys as the session menu; the trigger is revealed on hover/focus |
 
 The workspace group menu renames a workspace (a small dialog pre-fills and
 selects the name: `Enter` saves, `Esc` cancels, blank names show an inline
 error, names are capped at 120 characters) or moves it up/down in the persisted
-order вЂ” `Move up`/`Move down` are disabled at the ends, the list updates
+order — `Move up`/`Move down` are disabled at the ends, the list updates
 optimistically and rolls back with a toast if the backend rejects the move.
 You can also drag a group by its pointer-only grip handle and drop it on
 another group header: an accent line shows the insert position, the order
@@ -98,12 +98,12 @@ group headers exist, and the trigger never collapses the group.
 The row menu also exports the session as Markdown, JSON or a single
 self-contained HTML page (`Export as Markdown` / `Export as JSON` / `Export as
 HTML`; the file downloads with a name derived from the session), and offers
-`Fork sessionвЂ¦` вЂ” a copy of the conversation into a new session file, with the
+`Fork session…` — a copy of the conversation into a new session file, with the
 original left untouched and forking unavailable while a run is active for that
 session. The session actions trigger row covers the menu's keyboard navigation
 (including these new items).
 
-A message bubble in the transcript also offers **Fork from hereвЂ¦** (the
+A message bubble in the transcript also offers **Fork from here…** (the
 accessible name of a compact `fork` button on operator messages). It copies the
 conversation up to and including that message into a new session (`{seq}`) and
 opens the fork; the original file and sidecar are untouched, and the action is
@@ -119,10 +119,10 @@ summary cannot be rewound. A rewind also clears the removed runs'
 tool/approval history from the runtime sidecar; it cannot be undone.
 
 Below the conversation, the newest completed run of the selected session also
-offers an **Undo file changesвЂ¦** bar (a real button: `Tab` to it, then
+offers an **Undo file changes…** bar (a real button: `Tab` to it, then
 `Enter`/`Space`; only while no run is live and no compaction is in flight).
 It opens a per-file preview and apply dialog for exactly the files that run
-mutated through the workspace tools вЂ” files changed since the run are refused,
+mutated through the workspace tools — files changed since the run are refused,
 never overwritten, and shell-made or untracked changes are out of scope. An
 older backend without the undo routes hides the bar after one honest notice.
 
@@ -132,14 +132,14 @@ older backend without the undo routes hides the bar after one honest notice.
   content after a short debounce and lists matching hits in a `Messages`
   group below Sessions; `Enter` on a hit opens that session. A backend
   without `/api/search` simply hides the group. The footer shows
-  `в†‘ в†“ navigate В· Enter select В· Esc close` and the match count. `Enter` is
+  `↑ ↓ navigate · Enter select · Esc close` and the match count. `Enter` is
   claimed only while the search field has focus (a focused footer button keeps
   its native behavior) and `Esc` closes from anywhere inside the palette. The
   chord is ignored while focus is already in the palette (no double toggle),
   and focus returns to the trigger when it closes. The header's Search chip
   opens the palette too.
 
-- **Platform difference.** On macOS the chip reads `вЊ K` and `Cmd+K` is the
+- **Platform difference.** On macOS the chip reads `⌘ K` and `Cmd+K` is the
   natural chord; `Ctrl+K` also works, and both modifiers are accepted on every
   platform.
 
@@ -152,7 +152,7 @@ older backend without the undo routes hides the bar after one honest notice.
 - **Composer.** `Enter` sends, `Shift+Enter` breaks the line and
   `Ctrl+Enter`/`Cmd+Enter` sends without waiting. Held-down `Enter` never
   machine-guns sends, and an IME composition never submits. Sending stays
-  available while the brothers work вЂ” the send control reads **Queue** and the
+  available while the brothers work — the send control reads **Queue** and the
   task joins the server's FIFO behind the current run (a queued task is
   cancelled with its row's **Stop** in the queue dock). `Enter` becomes a
   newline only while a run waits for approval (the box stays usable for a
@@ -169,18 +169,18 @@ older backend without the undo routes hides the bar after one honest notice.
   command menu. The `/` menu lists built-in commands first (priority order)
   then discovered templates (alphabetical), with action rows badged and
   described; searching also matches aliases (including the reference Chinese
-  spellings) and descriptions. `в†‘`/`в†“` move,
+  spellings) and descriptions. `↑`/`↓` move,
   `Enter`/`Tab` insert `@skill:name `, `@relative/path ` or `/name `,
   `Shift+Tab`/`Esc` dismisses and keeps the draft; while the picker is open
   `Enter` never submits. `@skill:` narrows to skills. Role-scoped
-  (senior/junior) skills are listed but not insertable вЂ” the server only
+  (senior/junior) skills are listed but not insertable — the server only
   attaches shared operator mentions. Selecting or typing an action command
   (`/compact`, `/export`, `/help`, `/status`, `/permission`, `/mode`, `/new`)
   performs it locally and never submits it as a run; a typed non-ASCII alias
-  (e.g. `/з›®ж ‡`) is answered with a notice naming the canonical spelling
+  (e.g. `/目标`) is answered with a notice naming the canonical spelling
   instead of being sent, and a typed `/mode consult|work` applies the
   composer mode (an invalid or missing argument shows the usage). While a
-  manual compaction runs, Send is locked with a "Compacting contextвЂ¦" hint
+  manual compaction runs, Send is locked with a "Compacting context…" hint
   until it finishes.
 
 - **Commands and shortcuts overlay.** `/help`, `?` or `Ctrl+/`/`Cmd+/` opens
@@ -196,18 +196,18 @@ older backend without the undo routes hides the bar after one honest notice.
   observational: it is never persisted, never part of the reply, and never
   searched by Ctrl+F.
 
-- **Prompt recall.** `в†‘`/`в†“` walk the tasks you have actually submitted
+- **Prompt recall.** `↑`/`↓` walk the tasks you have actually submitted
   (accepted runs, including queued ones) newest first, and the draft you were
   writing is preserved and restored exactly when you step past the newest
   entry. A recalled entry is not counted as a draft edit, so switching
   sessions never turns it into a saved draft. Recall only applies while the
   mention/command picker is closed; IME composition, auto-repeat, a held
-  modifier (`Shift`+arrow selects, `Ctrl`/`Alt`/`вЊ`+arrow jumps) and a
+  modifier (`Shift`+arrow selects, `Ctrl`/`Alt`/`⌘`+arrow jumps) and a
   non-collapsed selection keep their normal editing behavior. The history is a
   bounded local store (`two-brothers.composerHistory.v1`: newest first, 100
   entries, consecutive duplicates dropped) and survives a reload; an unsent
-  draft is never recallable. The history is **global** вЂ” it remembers tasks
-  from every session on this device вЂ” while an unsent draft belongs to its
+  draft is never recallable. The history is **global** — it remembers tasks
+  from every session on this device — while an unsent draft belongs to its
   session, so stepping past the newest recalled task restores that session's
   draft exactly. When there is nothing to recall (no history, or the caret is
   not at a recall edge) the arrow keys fall through to the textarea's normal
@@ -226,27 +226,27 @@ older backend without the undo routes hides the bar after one honest notice.
   session; against an older backend the card says it allowed once instead.
   The card shows a fixed honest reason for shell/delete requests (write/edit
   rely on their diff) and offers a collapsed-by-default diff/command preview
-  toggle вЂ” both are plain buttons, no new chords.
+  toggle — both are plain buttons, no new chords.
 
 - **Folded activity, plan and status seats.** Completed runs' tool/prompt-audit
-  rows fold into one disclosure button (`вЂ¦ N tool calls В· expand`, with
+  rows fold into one disclosure button (`… N tool calls · expand`, with
   `in M runs` when the group spans several runs; `Tab` + `Enter`/`Space` toggles
   it; the followed run and every conversation row stay open, and a collapsed
   row is absent from find). A **Plan** dock above
-  the composer mirrors the model's `todo_write` plan (`вњ“`/`в–ё`/`в—‹`, up to four
-  rows, a real expand button, a polite live announcement; display-only вЂ” no
+  the composer mirrors the model's `todo_write` plan (`✓`/`▸`/`○`, up to four
+  rows, a real expand button, a polite live announcement; display-only — no
   keys). The composer's status seats state the models, the real permission
   expectation and the latest prompt audit's exact char/tool counts; unknown
   data hides its seat, and no numbers are fabricated.
 
-- **Welcome hero.** With no session selected вЂ” or a selected empty session вЂ”
+- **Welcome hero.** With no session selected — or a selected empty session —
   the landing state shows the workspace context, actions (New session, Add a
   workspace, Set up models, Keyboard shortcuts) and starter suggestions that
   only prefill the composer (never sent). All are ordinary buttons: `Tab` to
   one and press `Enter` / `Space`.
 
 - **Theme.** The sidebar footer's Light/Dark/System radio group sets the theme
-  вЂ” Settings в†’ Appearance and the palette's `Theme: вЂ¦` actions do the same. The
+  — Settings → Appearance and the palette's `Theme: …` actions do the same. The
   choice persists in localStorage; System follows the OS and updates live.
 
 - **Find in the conversation.** `Ctrl+F` (or `Cmd+F` on macOS) opens the find
@@ -255,8 +255,8 @@ older backend without the undo routes hides the bar after one honest notice.
   current match out of the total and can switch to case-sensitive matching; the
   palette and dialogs stay above it, so `Esc` unwinds the find bar before them.
 
-- **Density.** Settings в†’ Appearance's Density radios (or the palette's
-  `Density: вЂ¦` actions) switch Comfortable/Compact spacing. The choice persists
+- **Density.** Settings → Appearance's Density radios (or the palette's
+  `Density: …` actions) switch Comfortable/Compact spacing. The choice persists
   and is applied before the first paint.
 
 - **Mobile drawer and focus.** At 768 px and narrower the sidebar starts
@@ -268,13 +268,13 @@ older backend without the undo routes hides the bar after one honest notice.
 
 ### Rebinding the three global chords
 
-Settings в†’ **Keyboard** rebinds three device-local chords: the command palette
-(default `Ctrl/вЊ K`), find in the conversation (default `Ctrl/вЊ F`) and this
-shortcut reference (default `Ctrl/вЊ /`). Ctrl and вЊ are treated as the same
-modifier вЂ” labels show your platform's key вЂ” so one binding works across
-devices. A chord needs `Ctrl/вЊ` plus one printable key; duplicates across the
+Settings → **Keyboard** rebinds three device-local chords: the command palette
+(default `Ctrl/⌘ K`), find in the conversation (default `Ctrl/⌘ F`) and this
+shortcut reference (default `Ctrl/⌘ /`). Ctrl and ⌘ are treated as the same
+modifier — labels show your platform's key — so one binding works across
+devices. A chord needs `Ctrl/⌘` plus one printable key; duplicates across the
 three actions, `Alt` combinations, plain keys and chords the browser reserves
-(`Ctrl/вЊ` + `L`/`W`/`T`/`N`/`R`/`Q`, plus their Shift variants) are refused
+(`Ctrl/⌘` + `L`/`W`/`T`/`N`/`R`/`Q`, plus their Shift variants) are refused
 inline and not saved. A Change button enters capture mode (announced through
 `role=status`); Escape cancels the capture without closing Settings, and
 conflicts show a `role=alert` message while capture stays active. `?` stays a
@@ -296,7 +296,7 @@ from the registry at runtime. The TUI is Ctrl-based: terminals do not deliver
 | Keys | Action |
 |---|---|
 | `Ctrl+P` | Command palette: search every command, key binding and slash template. |
-| `?` or `F1` | Keyboard help: a filterable list of every command and key. `?` opens it only while the composer is empty вЂ” with text there it types a literal question mark; `F1` always opens it. |
+| `?` or `F1` | Keyboard help: a filterable list of every command and key. `?` opens it only while the composer is empty — with text there it types a literal question mark; `F1` always opens it. |
 | `Ctrl+Y` / `/agents` | Helpers: the Senior's helper subagents for this session (status, live activity, elapsed time, tokens), with the selected child's transcript one `Enter` away. Opens (and closes) while a turn runs; `Esc` closes it. The same list is the **Helpers** row in the `Ctrl+P` palette. |
 | `/runs` | Run history: read-only overlay of the current session's persisted runs, newest first. `↑`/`↓` move, `Enter` opens detail, `Esc` closes detail then the overlay, `r` refreshes. No global chord. |
 
@@ -448,21 +448,21 @@ stored.
 |---|---|
 | `Enter` | Send the composer text as the next task. |
 | `Shift+Enter` or `Ctrl+J` | Insert a newline instead of sending. |
-| `Tab` | With an **empty composer**, switch the cooperation mode for the next turn (`consult` в†’ `work` в†’ `auto`, wrapping); the new mode shows in the status bar and applies from the next submitted turn. With text typed, complete a partially typed slash name when exactly one built-in or discovered template matches; inside an open picker it accepts the highlighted row. |
-| `Shift+Tab` | With an empty composer, switch the mode backwards (`auto` в†’ `work` в†’ `consult`); inside an open `/` or `@skill:` picker it dismisses the picker and keeps the draft. |
+| `Tab` | With an **empty composer**, switch the cooperation mode for the next turn (`consult` → `work` → `auto`, wrapping); the new mode shows in the status bar and applies from the next submitted turn. With text typed, complete a partially typed slash name when exactly one built-in or discovered template matches; inside an open picker it accepts the highlighted row. |
+| `Shift+Tab` | With an empty composer, switch the mode backwards (`auto` → `work` → `consult`); inside an open `/` or `@skill:` picker it dismisses the picker and keeps the draft. |
 | `Up` / `Down` | Recall earlier submitted tasks: a single-line draft recalls immediately; on a multi-line draft the arrows only leave the composer at its very start (Up) or very end (Down) and otherwise move the caret inside the draft. The live draft is preserved and restored exactly when you come back to it, and recall never adds to the persisted history. |
 | `Ctrl+R` | Incremental prompt-history search, newest first; accepting puts the entry back in the composer. |
 | `Ctrl+O` | Stash the draft, or restore the stashed draft. |
 | `Ctrl+G` | Edit the composer draft in `$VISUAL`/`$EDITOR` (Windows falls back to `notepad.exe` when no variable is set); idle-only, refuses while a turn/compaction runs or an overlay owns the keyboard. A nonzero exit leaves the draft untouched. |
 | `Ctrl+X` | Copy the last completed reply (the newest decision, or the newest completed senior reply) as plain text: the platform clipboard is tried first, then OSC 52 where no OS clipboard is reachable, with an honest route-specific notice. A fixed binding, not one of the three rebindable global chords. |
 | `Ctrl+N` | Queue the composer text for the **running** turn; it applies at the run's next step (never a new task). At most 4 000 characters and eight pending texts; a blank/oversized draft or a full queue is refused with an honest notice, never silently truncated. The draft clears only on acceptance, the notices distinguish a queued steer from still-pending leftovers (an applied steer appears in the transcript), and leftovers at turn end are reported. `Enter` while a turn runs still refuses (and names this chord). The `Ctrl+P` palette's **Steer the running turn** row does the same. |
-| `/` (line start) | Inline command picker. It groups the TUI's own commands first, then built-in prompts and built-in actions (each row badged `builtin`/`action`), then discovered `<name>.md` templates with a `usage вЂ” description` footer for the highlighted row. `в†‘`/`в†“` move, `Enter`/`Tab` insert or run, `Shift+Tab`/`Esc` closes and keeps the draft. |
+| `/` (line start) | Inline command picker. It groups the TUI's own commands first, then built-in prompts and built-in actions (each row badged `builtin`/`action`), then discovered `<name>.md` templates with a `usage — description` footer for the highlighted row. `↑`/`↓` move, `Enter`/`Tab` insert or run, `Shift+Tab`/`Esc` closes and keeps the draft. |
 | `@` (token start) | Inline mention picker. Shared skills insert `@skill:name ` and role-scoped rows are visible but disabled; in a `--workspace` run, a path-like `@dir/file` token opens the workspace-file picker and inserts the canonical `@path ` token (the file is attached read-only before the turn). File mentions stay literal text only when no workspace is bound. |
 | (held key) | A held-down `Enter`/`Tab` cannot repeat a submit: explicit key-repeat events and identical presses on unchanged text within 400 ms are ignored, while a deliberate press after typing is accepted. |
 
 ### Steering a running turn
 
-`Ctrl+N` sends the composer text into the **running** turn at its next step вЂ”
+`Ctrl+N` sends the composer text into the **running** turn at its next step —
 it is not a queued task and it never starts a run. The queue carries the
 runtime's bounds (eight pending texts, 4 000 characters each), the draft is
 cleared only when the steer is accepted, and the notice names how many texts
@@ -481,8 +481,8 @@ that works on every terminal.
 
 ### Copying and terminal attention
 
-`Ctrl+X` copies the last completed reply вЂ” the newest committed decision, or
-the newest completed senior reply when there is no decision yet вЂ” as plain
+`Ctrl+X` copies the last completed reply — the newest committed decision, or
+the newest completed senior reply when there is no decision yet — as plain
 text; junior proposals, tool results, streaming drafts and operator text are
 never selected. The platform clipboard is tried first; where there is no OS
 clipboard to reach (a remote/SSH session, a container, WSL without WSLg) or
@@ -491,21 +491,21 @@ is a request the terminal may ignore (and `tmux` only forwards it with
 clipboard passthrough configured), so when that is the only route the notice
 names it (`via OSC 52`) instead of claiming a clipboard write. One sequence
 carries at most 100 000 base64-encoded characters (75 000 bytes of text, so
-fewer characters for multi-byte UTF-8); a longer reply is never truncated вЂ” the
+fewer characters for multi-byte UTF-8); a longer reply is never truncated — the
 copy fails honestly with a notice naming the cap. A terminal that suppresses
 attention output (`TERM=dumb`) or a driver that is quitting or handing the
 screen to a child process emits no sequence at all, and the copy then fails
-honestly (`copy failed: OSC 52: вЂ¦`) instead of claiming a route it could not
+honestly (`copy failed: OSC 52: …`) instead of claiming a route it could not
 use. With nothing to copy yet it prints one honest notice and copies nothing.
 
 The terminal title (OSC 0) follows the session and run status:
-`Two Brothers вЂ” <session> В· working|approval|done|failed`, the plain
-`Two Brothers вЂ” <session>` when idle, and `Two Brothers` with no session. It
+`Two Brothers — <session> · working|approval|done|failed`, the plain
+`Two Brothers — <session>` when idle, and `Two Brothers` with no session. It
 changes on session start/switch and run transitions, is sanitized and capped at
 120 characters, and every exit path restores the title the driver set. When an
-approval parks, one attention notification is emitted вЂ” OSC 9 where the
+approval parks, one attention notification is emitted — OSC 9 where the
 terminal is known to support it, a tmux DCS passthrough inside `tmux`, a bare
-BEL otherwise вЂ” never on a normal turn end or a cancelled run. The notification
+BEL otherwise — never on a normal turn end or a cancelled run. The notification
 text is sanitized and bounded, and a non-TTY or `TERM=dumb` session writes no
 escape byte.
 
@@ -520,19 +520,19 @@ a turn/compaction runs or an overlay, find bar or approval owns the keyboard.
 
 | Keys | Action |
 |---|---|
-| `PgUp` / `PgDn` | Page the transcript without moving the composer cursor. A window parked above the newest content marks its lowest blank or continuation gutter row `в‹Ї n more` (the visual rows below that marked row); scrolling back to the newest row clears the mark. |
+| `PgUp` / `PgDn` | Page the transcript without moving the composer cursor. A window parked above the newest content marks its lowest blank or continuation gutter row `⋯ n more` (the visual rows below that marked row); scrolling back to the newest row clears the mark. |
 | Mouse wheel (opt-in) | `tui --mouse` or `TWO_BROTHERS_TUI_MOUSE=1` enables SGR mouse reporting: wheel up/down scrolls the transcript by 3 rows. Ignored while a modal overlay, picker or approval panel owns the screen. Native terminal text selection is a tradeoff while mouse reporting is on (use your terminal's selection override, e.g. Shift+drag in many terminals, or turn mouse off). |
 | `Home` / `End` | Jump the transcript to the top / latest position. While the composer has text, or while a picker, find bar, dialog or approval overlay owns input, Home/End keep their existing behavior. |
-| (streaming) | A live `THINKING` block (dim, bounded to the last six content rows with a `вЂ¦ +N lines` marker) appears above the streaming response while the provider emits reasoning; it clears when the reply/envelope arrives. Reasoning is live-only and never persisted. |
+| (streaming) | A live `THINKING` block (dim, bounded to the last six content rows with a `… +N lines` marker) appears above the streaming response while the provider emits reasoning; it clears when the reply/envelope arrives. Reasoning is live-only and never persisted. |
 | `Ctrl+F` | Find in the transcript: an inline bar above the status rows. Typing filters live (case-insensitive literal text), `Enter`/`Down` jumps to the next match and `Shift+Enter`/`Up` to the previous one (both wrap); the bar shows `current/total`, marks the active match and scrolls its block into view. `Esc` closes it and restores the composer draft and scroll position exactly. `/find [query]` opens it with a query already typed. |
-| `Ctrl+T` | Expand or collapse the most recent tool result: collapsed shows the first six result rows after width-aware wrapping plus a `вЂ¦ +N more lines` marker (N counts hidden visual rows), expanded shows the whole result. The model always keeps the full text. |
+| `Ctrl+T` | Expand or collapse the most recent tool result: collapsed shows the first six result rows after width-aware wrapping plus a `… +N more lines` marker (N counts hidden visual rows), expanded shows the whole result. The model always keeps the full text. |
 | `Ctrl+B` | Toggle the status side panel on wide terminals (it needs at least 100 columns and 20 rows; below that the transcript simply uses the full width). `/panel` does the same.
 When the turn's usage was measured per role, a `SENIOR USE` and/or `JUNIOR USE` row sits directly under the merged `TOKENS`/`CACHE` rows, carrying that role's own in/out tokens, cache-hit percentage, derived cache-miss count, cache writes when billed, and its own cost when priced; a role that answered no provider call gets no row (no fabricated zero half).
 The panel also lists each configured MCP server (`name connected (n tools)` /
-`name failed вЂ” error`) beneath its `MCP` row, and the footer chip `N MCP`
+`name failed — error`) beneath its `MCP` row, and the footer chip `N MCP`
 turns `N MCP failed` (error tone) while any server is failed. |
-| (plan dock) | A model-written plan shows above the composer (`вњ“` completed / `в–ё` in progress / `в—‹` pending, at most four rows plus a `+N more` tail). Display-only: no key answers it and the composer keeps its normal keys. |
-| (status bar) | The second status row rotates one registry-derived discoverability tip per accepted turn (`Ctrl+T fold tool output`, `Ctrl+F find in transcript`, `Ctrl+P commands`, вЂ¦) and can briefly show a transient hint instead. Tips and hints only describe existing bindings вЂ” they add none. |
+| (plan dock) | A model-written plan shows above the composer (`✓` completed / `▸` in progress / `○` pending, at most four rows plus a `+N more` tail). Display-only: no key answers it and the composer keeps its normal keys. |
+| (status bar) | The second status row rotates one registry-derived discoverability tip per accepted turn (`Ctrl+T fold tool output`, `Ctrl+F find in transcript`, `Ctrl+P commands`, …) and can briefly show a transient hint instead. Tips and hints only describe existing bindings — they add none. |
 
 ### Helper subagents (`Ctrl+Y` / `/agents`)
 
@@ -542,34 +542,34 @@ provider, so its usage never enters the brothers' numbers). `Ctrl+Y` (or
 `/agents`, or the palette's **Helpers** row) opens the observer overlay, also
 while a turn runs, which is when a live helper exists.
 
-- **List** вЂ” newest first: status glyph (`в—Џ` running, `вњ“` completed, `вњ•`
-  failed, `вЉ` cancelled), label, elapsed time, live activity and (when
+- **List** — newest first: status glyph (`●` running, `✓` completed, `✕`
+  failed, `⊘` cancelled), label, elapsed time, live activity and (when
   settled) tokens; a session with more than 20 helpers ends with
   `+N older (not shown)`. An empty session says whether it simply has not
   delegated yet or is in-memory (an in-memory session never lists a previous
-  run's helper logs вЂ” only its live helpers appear).
-- **Detail** вЂ” `Enter` opens the selected child: label, model В· role, status В·
+  run's helper logs — only its live helpers appear).
+- **Detail** — `Enter` opens the selected child: label, model · role, status ·
   elapsed (plus `background` when set), tokens, then the bounded transcript
   (task, helper replies, tool calls with a short preview, approvals, and
-  `Follow-up В· operator`/`Follow-up В· Senior` rows) and any error or final
+  `Follow-up · operator`/`Follow-up · Senior` rows) and any error or final
   report. The transcript keeps the newest 400 rows and follows the tail;
   `PgUp`/`PgDn` page back, and `Esc` (or `Enter`) returns to the list.
-  `Esc` layers detail в†’ list в†’ closed.
-- **Controls** вЂ” inside a child transcript, `i` interrupts the helper (the child
-  only, never the parent run; no optimistic status flip вЂ” the terminal event is
+  `Esc` layers detail → list → closed.
+- **Controls** — inside a child transcript, `i` interrupts the helper (the child
+  only, never the parent run; no optimistic status flip — the terminal event is
   the truth) and `m` drafts a one-line follow-up for the helper's next step. The
   follow-up is *queued*, never claimed delivered: the header shows the live
-  `N pending` badge, the `Follow-up В· operator` row appears in the transcript
+  `N pending` badge, the `Follow-up · operator` row appears in the transcript
   only when the child's next step consumes the queue, and an honest refusal
   (`helper already finished` / `queue is full (8 pending)` /
   `context is full (NNN chars)`) names the reason. With the draft open, `Esc`
-  cancels only the draft; otherwise `Esc` layers detail в†’ list в†’ closed as
+  cancels only the draft; otherwise `Esc` layers detail → list → closed as
   before. Both controls act on the open child and stay out of the palette.
 
 The list is rebuilt from the child logs when it opens and after each completion,
-and live `subagent_*` events only update the activity line вЂ” a row never
+and live `subagent_*` events only update the activity line — a row never
 appears in the brothers' transcript. While a helper exists the status bar gains
-one `helpers N running В· M done` segment after `cost`, and the side panel a
+one `helpers N running · M done` segment after `cost`, and the side panel a
 `HELPERS` row; both are absent (byte-identical frames) when there are no
 helpers. A helper's workspace write/edit/delete/shell request parks on the
 normal approval panel, which adds one dim `helper: <label>` row so the operator
@@ -587,28 +587,28 @@ permission preset decides whether the panel appears at all: Read only
 Workspace write (`edits`) lets writes and edits run, Always ask (`ask`) asks
 for every mutation, and Full access (`allow-all`) runs everything without
 asking (with a warning toast each turn). The preset is set from
-`/permission`, `/settings` в†’ Permissions, or
+`/permission`, `/settings` → Permissions, or
 `--approval-mode`/`TWO_BROTHERS_APPROVAL_MODE`; see
 [Approval modes](cli-reference.md#approval-modes). These keys
-belong to the panel while it is open (the checked `approval` key scope вЂ” they
+belong to the panel while it is open (the checked `approval` key scope — they
 cannot collide with the composer, pickers or quit chord):
 
 | Keys | Action |
 |---|---|
-| `1` / `y` | **Allow once** вЂ” approve this call only. |
-| `2` / `a` | **Always allow this session** вЂ” approve this call and identical `(action, target)` requests for the rest of this TUI process. Memory only: never written to `settings.json`. |
-| `3` / `n` / `Esc` | **Deny** вЂ” refuse the call. `Esc` denies exactly once and never answers a later request. |
+| `1` / `y` | **Allow once** — approve this call only. |
+| `2` / `a` | **Always allow this session** — approve this call and identical `(action, target)` requests for the rest of this TUI process. Memory only: never written to `settings.json`. |
+| `3` / `n` / `Esc` | **Deny** — refuse the call. `Esc` denies exactly once and never answers a later request. |
 | `Up` / `Down` | Move the highlight between the three numbered decisions (wraps). |
 | `Enter` | Answer with the highlighted decision. |
-| `Ctrl+E` | Open the full-screen preview of the pending diff or shell command. Closing the preview never answers the request вЂ” the panel stays parked. |
+| `Ctrl+E` | Open the full-screen preview of the pending diff or shell command. Closing the preview never answers the request — the panel stays parked. |
 
 The composer is paused while an approval is pending; stopping/cancelling the
 turn denies every pending request (fail closed), and a preview overlay closes
 before `Esc` can deny. The panel owns the decision keys while it is open, so
-`Ctrl+C` does nothing until the request is answered вЂ” the status bar shows
-`deny to continue вЂ” Ctrl+C stops the turn after it resolves`. Deny (or allow)
+`Ctrl+C` does nothing until the request is answered — the status bar shows
+`deny to continue — Ctrl+C stops the turn after it resolves`. Deny (or allow)
 first; `Ctrl+C`/`Esc` then stop the turn normally. After a stopped turn the
-status bar briefly shows `turn stopped вЂ” Ctrl+C Г—2 exits` (no key changes; the
+status bar briefly shows `turn stopped — Ctrl+C ×2 exits` (no key changes; the
 hint clears on its own).
 
 ### Cancel, clear, quit
@@ -616,7 +616,7 @@ hint clears on its own).
 | Keys | Action |
 |---|---|
 | `Esc` | Close the open overlay first; with no overlay, cancel the running turn, then clear a non-empty composer, then arm the quit confirmation (`Esc` or `Ctrl+C` again leaves). |
-| `Ctrl+C` | Labelled `Ctrl+C Г—2`: cancel the running turn, clear a non-empty composer, then arm the quit confirmation; press it again to leave. Close an open overlay with `Esc` first. |
+| `Ctrl+C` | Labelled `Ctrl+C ×2`: cancel the running turn, clear a non-empty composer, then arm the quit confirmation; press it again to leave. Close an open overlay with `Esc` first. |
 
 ### Overlays (palette, help, pickers)
 
@@ -624,10 +624,10 @@ hint clears on its own).
 |---|---|
 | `Up` / `Down` | Move the highlighted row. |
 | `Enter` | Open or run the highlighted item; a disabled row refuses and says why. In the helpers overlay it opens the selected child, and inside a child transcript it returns to the list. |
-| `Esc` | Close the overlay and restore the previous focus. In the helpers overlay: child transcript в†’ helper list в†’ closed. |
+| `Esc` | Close the overlay and restore the previous focus. In the helpers overlay: child transcript → helper list → closed. |
 | `Ctrl+Y` | With the helpers overlay open, close it (it toggles the overlay it opens). |
 | `PgUp` / `PgDn` | Inside an open helper transcript, page backwards/forwards; the window follows the tail until you scroll back. |
-| `i` | Inside an open helper transcript: interrupt that helper (the child only, never the parent run). The row keeps its live status вЂ” the helper's terminal event is the truth. |
+| `i` | Inside an open helper transcript: interrupt that helper (the child only, never the parent run). The row keeps its live status — the helper's terminal event is the truth. |
 | `m` | Inside an open helper transcript: draft a one-line follow-up (capped at 4000 chars); `Enter` queues it for the helper's next step, `Esc` cancels only the draft. |
 | `Tab` / `Shift+Tab` | In the `/`, `@skill:` and workspace-file pickers: accept / dismiss (the text input keeps focus; Left/Right keep editing the draft). |
 
@@ -637,8 +637,8 @@ before it can cancel a turn.
 
 ### Slash input
 
-Every registry command also has a typed slash form вЂ” even when it has no
-chord вЂ” and all are searchable in `Ctrl+P`: `/palette`, `/help` (`/h`),
+Every registry command also has a typed slash form — even when it has no
+chord — and all are searchable in `Ctrl+P`: `/palette`, `/help` (`/h`),
 `/commands`, `/find [query]`, `/agents`, `/runs`, `/workspace`, `/plugins`,
 `/retry`, `/stash`, `/exit` (`/quit`,
 `/q`),
@@ -665,13 +665,13 @@ through the same rewind service the CLI and web use, and it is destructive: it
 opens a confirmation first whose body names the operator turns and envelopes
 (and their removed `seq` range) that will be deleted and quotes the selected
 task. **Cancel is preselected**, so `Enter` there (or `Esc`) closes the dialog
-with the session file byte-identical; `в†ђ`/`в†’`/`Tab`/`в†‘`/`в†“` move between
+with the session file byte-identical; `←`/`→`/`Tab`/`↑`/`↓` move between
 Cancel and **Rewind and delete**, and only `Enter` on that action applies the
 cut. The preview captures the session file's identity, so a file changed while
-the dialog is open вЂ” the store lock is advisory, so `run --session-file`,
-`chat --resume` and `sessions rewind` can share it вЂ” makes the accept path
+the dialog is open — the store lock is advisory, so `run --session-file`,
+`chat --resume` and `sessions rewind` can share it — makes the accept path
 refuse the cut with zero bytes written and the sidecar intact: the notice reads
-`rewind: the session changed since the preview вЂ” nothing was deleted; re-run /rewind to preview again`
+`rewind: the session changed since the preview — nothing was deleted; re-run /rewind to preview again`
 (a changed file that no longer reads reports the strict reader's own error
 instead), so re-running `/rewind` previews the changed file afresh. A
 successful rewind then reloads the session through the same machinery
@@ -690,25 +690,25 @@ The first-party built-in commands from the shared catalogue are available next
 to the native set (a native command always wins its own name, and a discovered
 template shadows a same-named built-in):
 
-- **Prompt** вЂ” `/plan <objective>`, `/goal <objective>` and
+- **Prompt** — `/plan <objective>`, `/goal <objective>` and
   `/feedback [notes]` expand to a task and run that turn in `consult` mode;
   missing required arguments print `usage: /plan <objective>` and submit
   nothing.
-- **Action** вЂ” `/compact` (compacts the context between turns through the
+- **Action** — `/compact` (compacts the context between turns through the
   configured senior endpoint and rewrites the session file; the visible
   transcript is unchanged), `/export [path]` (Markdown export; in-memory
   sessions need an explicit path), `/status` (session/context/panel details),
   `/mcp` (MCP server status: the footer chip `N MCP` turns `N MCP failed`
   when a server fails; the status panel lists each configured server
-  connected/failed with its tool count and error вЂ” the command shows a
+  connected/failed with its tool count and error — the command shows a
   summary toast and opens the panel),
   `/permission` (the effective preset, its stored mode and honest description,
   the full-access warning, the bound workspace root, the decision keys and
   this process's in-memory session allows; without a `--approval-mode` pin
-  its buttons persist one of the four presets вЂ” Read only, Always ask,
-  Workspace write, Full access вЂ” to `sessions/settings.json`, with a pin it
+  its buttons persist one of the four presets — Read only, Always ask,
+  Workspace write, Full access — to `sessions/settings.json`, with a pin it
   says so and offers only Close, and `/permission <preset|mode>` applies one
-  directly вЂ” a pinned process refuses that change with the pin reason; an
+  directly — a pinned process refuses that change with the pin reason; an
   unbound TUI still states the preset and that it has no approval broker), and
   `/new` (a
   fresh in-memory session; on-disk sessions are refused honestly). Actions never
@@ -716,5 +716,5 @@ template shadows a same-named built-in):
 
 ## See also
 
-- [CLI reference](cli-reference.md) вЂ” every command, flag and environment variable.
-- [Quickstart](quickstart.md) вЂ” first run and the web/terminal walkthroughs.
+- [CLI reference](cli-reference.md) — every command, flag and environment variable.
+- [Quickstart](quickstart.md) — first run and the web/terminal walkthroughs.
