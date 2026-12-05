@@ -76,16 +76,37 @@ TUI app-namespace keybindings, trash retention).
   unlocked the legacy store, created `packages/harness/.two_brothers`, moved
   `sessions` to `.two_brothers/sessions`, restarted from the rebuilt dist; the
   API lists all 5 sessions and `/api/health` is OK.
-- [ ] **Confirm the live provider key and role settings** (see the shape audit
-  above). The app is currently pointed at the local `lmstudio` endpoint; if the
-  intended models differ, change them in Settings.
-- [ ] **Trash/GC housekeeping:** `sessions trash list` is empty today; a
+- [x] **Confirm the live provider key and role settings** (see the shape audit
+  above). Verified 2026-12-03: stored config is internally consistent and matches
+  the documented shape audit — roles `lmstudio` + `http://localhost:1234/v1` +
+  `lfm3-1.7b` (senior/junior), subagent `ternary-bonsai-2.5-27b` effort `low`;
+  `opencode-go` preset carries one encrypted key (`dpapi1:…`) and ~38 models;
+  `lmstudio` preset carries `spark-x2.6-4b@q4_k_m`, `lfm3-1.7b`,
+  `ternary-bonsai-2.5-27b`; schema valid v1; secret encrypted at rest. Owner
+  confirmed intended. Storage: `packages/harness/.two_brothers/sessions/settings.json`;
+  inspect via `config --json` or `GET /api/settings`. No changes made.
+- [x] **Trash/GC housekeeping:** `sessions trash list` is empty today; a
   `sessions gc --older-than-days 30 --dry-run` on a copy of the store (the live
-  serve holds the real lock) reported nothing older than 30 days. Decide a
-  routine purge cadence; nothing is automatic.
-- [ ] **D1 cleanup:** decide whether the 5 unmerged worktrees/branches above
-  should be merged, kept, or removed. Never delete without enumerating each
-  worktree's reparse points first (the 2026-11-14/25 junction incidents).
+  serve holds the real lock) reported nothing older than 30 days. Adopted routine
+  2026-12-03 (owner accepted): keep 30-day defaults and explicit-only deletion.
+  Weekly: `sessions trash list` + `sessions gc --older-than-days 30 --dry-run --json`
+  (against a copy or stop serve only for an actual purge). Purge trash only when
+  oldest age ≥ 30 days, first with `--dry-run`. Run `sessions gc --older-than-days 30`
+  monthly, or sooner if dry-run shows substantial volume; always `--dry-run` first.
+  Optional non-deleting weekly notification reminder; no automatic purge. Derived
+  artifacts only (undo/spill/runtime/subagents); session JSONL/metadata/settings/
+  lock/trash never touched. Evidence: trash 0 entries/oldest_days null; GC 0 files
+  /0 bytes in all four categories; runtime 4 files ~983 KB oldest 2026-11-26;
+  spill 1 file ~20 KB; subagents 2 files ~3 KB.
+- [x] **D1 cleanup:** decided 2026-12-03 (owner approved). Removed 5 branches/
+  worktrees: `test-stream-scroll-touch` (C:/code/tb-lane-touch), `docs-release-e2e-count`
+  (.tmp/worktrees/release-doc-count), `fix-stream-follow-touch-test`
+  (.tmp/worktrees/stream-follow-touch), `test-stream-scroll`
+  (.tmp/worktrees/stream-scroll-test), and old `dev` (75 unmerged commits, orphaned).
+  Junctions in the two e2e worktrees were removed first with `cmd /c rmdir`
+  (non-recursive, link-only) before `git worktree remove --force`. Kept
+  `docs-dev-reviewed-status` as historical record (not merged). Evidence:
+  D1 audit subagent report; worktree directories verified absent; branches deleted.
 
 ## Completed this checkpoint (2026-12-03, program 13)
 
@@ -128,11 +149,11 @@ TUI app-namespace keybindings, trash retention).
 
 Owner-gated: release decisions A1–A2 → D1 cleanup → A3b (only if the owner
 accepts the CLI/TUI contract break) → the design shelf. Optional polish that
-remains: the **full per-surface keybinding co-live model** (modal surfaces and
-cross-namespace chord reuse; the app/transcript slices shipped), a
-server-side **run-history pane** (the TUI `/runs` overlay and web dialog already
-exist; clarify whether a pane is still wanted), and the deferred/broad items
-below. Do not start OAuth.
+remains: a server-side **run-history pane** (kept deferred by owner decision
+2026-12-03; current modal/overlay surfaces sufficient). The **full per-surface
+keybinding co-live model** (S3–S5) is deferred by owner decision 2026-12-03 and
+recorded in [docs/backlog.md](docs/backlog.md); do not implement now. Do not start
+OAuth.
 
 ## Deferred register (technical reasons; do not start without a payoff)
 
@@ -152,7 +173,27 @@ below. Do not start OAuth.
 
 - [ ] Full per-surface keybinding co-live model (modal surfaces + reuse); the
       three globals, transcript actions and app-namespace actions are rebindable.
+      — S0 shipped 2026-12-03 (namespace metadata + policies + co-liveness table;
+      pure, no behavior change); S1 already shipped; S2 verified 2026-12-03
+      (find/agents rebound opener chords toggle-close inside find bar and helpers
+      overlay; tests added in tuifind.test.ts + tuihelpers.test.ts; targeted key
+      suites 173 pass/0 fail/1 skip, tuiintegration 61/61, typecheck+build PASS).
+      **Deferred by owner decision 2026-12-03 (do not implement now):** S3–S5
+      moved to [docs/backlog.md](docs/backlog.md) with scope, risks, and required
+      §8 owner decisions. Web parity decision: no schema parity (TUI file-backed
+      named keys/Alt/namespaces vs web Mod+printable/device-local); divergence
+      documented in [docs/keyboard.md](docs/keyboard.md).
 - [ ] Clarify/implement a run-history pane if still wanted (TUI overlay and web
-      dialog exist).
-- [ ] Finish the D1 worktree decision (see Operational).
-- [ ] Real Windows dialog manual check (see Operational).
+      dialog exist) — kept deferred 2026-12-03 (owner decision: current modal/
+      overlay surfaces sufficient; a pane would be a new unspecified persistent
+      surface).
+- [x] Finish the D1 worktree decision (see Operational) — completed 2026-12-03:
+  removed 5 branches/worktrees, kept docs-dev-reviewed-status.
+- [x] Real Windows dialog manual check (see Operational) — completed 2026-12-03.
+  Evidence: HANDOFF.md "Windows folder-dialog fix" — probe topmost=true (0x10109),
+  foreground=true, dialog z=5 vs DSH z=13; Escape→{"cancelled":true} (2574 ms),
+  Enter→{"path":"C:\\code"} (2600 ms); independent browser passes 6/7 on live server
+  (pid 199764) reproduced topmost/foreground + clean cancels twice. Hermetic coverage:
+  Windows-only Add-Type compile probe + contract assertions in
+  packages/harness/tests/fspick.test.ts; browser scenario workspace-system-picker
+  stubs the OS dialog (docs/backlog.md). No automated real-dialog test by design.

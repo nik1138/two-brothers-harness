@@ -279,7 +279,10 @@ inline and not saved. A Change button enters capture mode (announced through
 `role=status`); Escape cancels the capture without closing Settings, and
 conflicts show a `role=alert` message while capture stays active. `?` stays a
 fixed alias for the shortcut reference, and every other shortcut in the tables
-above is fixed. The choice is stored in this browser only
+above is fixed by design in the web UI. The TUI uses a different keybinding
+model (file-backed `tui-keys.json`, named keys/`Alt`, per-surface namespaces)
+and does not share schema or storage with the web; web parity is a separate
+lane, not implicit. The choice is stored in this browser only
 (`two-brothers.keybindings.v1`); `Reset all to defaults` restores the defaults.
 
 ## Terminal UI (TUI)

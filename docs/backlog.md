@@ -1992,14 +1992,34 @@ imported or executed on load/activation. Sources: `src/pluginbundle.ts`
   reload/watch and the `/keys edit` editor (`docs/keyboard.md`); the
   conflict model stays global-app-safe. **Shipped 2026-12-03:** v2 `bindings`
   also accepts the app-namespace commands `find`, `agents`, `steer` and
-  `external-edit` (v1 stays globals-only). What remains is the full per-surface
-  co-live model for modal/composer surfaces. Still fixed by design:
-  composer/typing keys (IME- and picker-sensitive), picker/overlay
-  navigation, the **web's** dual-Escape stop (`web/src/composerKeys.ts`,
-  `web/src/App.vue`; the TUI cancels a turn on a single `Esc` and arms quit
-  with Esc-Esc, `src/tui/app.ts` `cancelKey`/`requestQuit`, pinned by
-  `tests/tuiintegration.test.ts` "safe key precedence"), `?`/search/scroll
-  keys, approval-panel keys and the find bar.
+  `external-edit` (v1 stays globals-only). **S2 verified 2026-12-03:**
+  rebound `find`/`agents` openers toggle-close correctly inside the find bar
+  and helpers overlay (tests in `packages/harness/tests/tuifind.test.ts`,
+  `packages/harness/tests/tuihelpers.test.ts`; targeted key suites 173 pass /
+  0 fail / 1 skip, `tuiintegration` 61/61, typecheck+build PASS).
+  **Deferred by owner decision 2026-12-03 (do not implement now; backlog):**
+  S3 composer non-typing actions (`steer`, `external-edit`, `history-search`;
+  `history-search` hardcoded, needs registry lookup conversion; medium-high),
+  S4 transcript scroll `PgUp/PgDn` structural relaxation (per-surface
+  reservation, real `scroll` dispatch case; high), S5 overlay/find/mention
+  conversion (owner-gated, one surface at a time; convert hardcoded
+  `historysearch`/`dialog`/`provider`/`keyseditor` handlers; R6 required;
+  very high). `approval` is permanently out of scope. Owner decisions required
+  before resuming: §8 in `.tmp/keybinding-surfaces-design.md` (surface order,
+  R6 cross-namespace reuse, overlay-above-approval rule, structural keys,
+  printable-veto generalization, reset semantics, fixed-alias policy,
+  per-section atomicity, minimum-expressive-version writer).
+  **Web parity decision (2026-12-03):** no schema parity. The web model is
+  structurally different (`Mod`+printable only, no named keys, browser-reserved
+  refusal, no `Alt`, device-local storage) while TUI is file-backed with named
+  keys/`Alt`/per-surface namespaces. Keep the web at its three chords; document
+  the TUI divergence in `docs/keyboard.md`. Any parity work is a separate lane.
+  Still fixed by design: composer/typing keys (IME- and picker-sensitive),
+  picker/overlay navigation, the **web's** dual-Escape stop
+  (`web/src/composerKeys.ts`, `web/src/App.vue`; the TUI cancels a turn on a
+  single `Esc` and arms quit with Esc-Esc, `src/tui/app.ts`
+  `cancelKey`/`requestQuit`, pinned by `tests/tuiintegration.test.ts` "safe key
+  precedence"), `?`/search/scroll keys, approval-panel keys and the find bar.
 - **WAN fault / long-soak coverage (manual)** — WAN latency/load and
   real-provider fault injection are not covered by the offline gates, and long
   soaks are an operator choice; keep those manual (they need a real endpoint
