@@ -1,4 +1,4 @@
-# Release runbook — `@two-brothers/harness`
+﻿# Release runbook — `@two-brothers/harness`
 
 How the package ships to npm. **Status: 0.1.0 is prepared on `main` (version
 bumped, CHANGELOG cut, gates run) and awaits the owner's `v0.1.0` tag or
@@ -65,9 +65,16 @@ workaround to their web-build stages only).
    The one-command rehearsal passed **7/7 in 702.5 s** at `38662b8` (clean
    tree → build/check 3.4 s → offline smoke 337.2 s → tarball smoke 10.3 s
    **7/7** → `pack:check` 7.9 s → browser matrix **63 PASS / 0 FAIL / 1 opt-in
-   `real` SKIP** in 343.5 s → final clean tree). Still outstanding for the
-   publish: the independent subagent E2E lanes in step 3 and the WSL Linux
-   pass, both on the final commit.
+    `real` SKIP** in 343.5 s → final clean tree). Independent subagent E2E
+    lanes now run on `ace3544`: CLI E2E **20/20** sources + **20/20** `dist`,
+    faults **7/7**, selftest PASS (gate-cli2, deepseek-v4.1-flash); browser
+    matrix **56 PASS / 0 FAIL / 1 SKIP** `real` (gate-browser,
+    deepseek-v4.1-flash); packed-tarball smoke **7/7** + `pack:check` exit 0
+    (gate-tarball, beam-contributor). The WSL/Linux pass is **BLOCKED** —
+    Ubuntu-24.04 has no Linux Node >= 22 installed (full-filesystem search
+    found only `/proc/irq/*/node`); evidence in `.tmp/gate-linux-evidence.md`.
+    Owner must install Node 22/24 in WSL and re-run the suite before
+    publishing.
 4. Push and confirm CI green on the ubuntu Node 22/24 matrix and the
    `windows-latest` Node 24 leg.
 5. Only then follow the publishing checklist below (tag + workflow).

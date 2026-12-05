@@ -1,4 +1,4 @@
-# Two Brothers — working TODO (what is left)
+﻿# Two Brothers — working TODO (what is left)
 
 Local working plan, tracked as the checkpoint record alongside `HANDOFF.md`
 (owner decision 2026-11-14). Landed work is **not** listed here — see
@@ -143,11 +143,16 @@ committed, version + CHANGELOG cut, release gates run; no tag, publish or push).
   `ModelSwitchMenu.vue` (introduced by the extraction; caught by
   `composer-seats`) and pre-existing occurrences in `docs/keyboard.md`,
   `docs/backlog.md`, `src/metrics.ts`, `src/cli/chat.ts`, `src/cli/sessions.ts`.
-- [ ] **Owner: publish 0.1.0** — run the independent subagent E2E lanes + WSL on
-  the final commit (the full rehearsal already passed 7/7 at `38662b8`), then
-  `git tag v0.1.0 && git push origin v0.1.0` (or Actions → publish → Run
-  workflow), verify `@next`, promote to `latest`, update the three
-  install-version docs, create the GitHub Release page.
+- [x] **Independent subagent E2E lanes on `ace3544`** — CLI E2E **20/20**
+  sources + **20/20** `dist`, faults **7/7**, selftest PASS (gate-cli2);
+  browser matrix **56 PASS / 0 FAIL / 1 SKIP** `real` (gate-browser);
+  packed-tarball smoke **7/7** + `pack:check` exit 0 (gate-tarball).
+- [ ] **Owner: WSL/Linux pass** — BLOCKED: Ubuntu-24.04 has no Linux Node >= 22;
+  install Node 22/24 in WSL and run typecheck + full suite (see
+  `.tmp/gate-linux-evidence.md`).
+- [ ] **Owner: publish 0.1.0** — `git tag v0.1.0 && git push origin v0.1.0`
+  (or Actions → publish → Run workflow), verify `@next`, promote to `latest`,
+  update README/quickstart/package README, create the GitHub Release page.
 
 ## Completed this checkpoint (2026-12-03, program 13)
 

@@ -1,4 +1,4 @@
-# Two Brothers — handoff
+﻿# Two Brothers — handoff
 
 Local working handoff, tracked as the checkpoint record (owner decision
 2026-11-14). The frozen historical snapshot is `docs/history/handoff.md`; this
@@ -74,11 +74,14 @@ section below. Machine: Windows, Node v24.13.0, system Edge headless.
   **full rehearsal PASS 7/7 in 702.5 s at `38662b8`** — smoke 337.2 s, tarball
   smoke 10.3 s (7/7, `--version` → `0.1.0`), `pack:check` 7.9 s, browser
   matrix **63 PASS / 0 FAIL / 1 opt-in `real` SKIP** in 343.5 s, final tree
-  clean. **Not rerun for this cut:** the independent subagent E2E lanes and
-  the WSL/Linux pass.
-- **Remaining owner steps:** push the prep commits; run the independent E2E
-  lanes and the WSL/Linux pass on the final commit (the full rehearsal already
-  passed 7/7); `git tag v0.1.0 && git push
+  clean. **Independent subagent E2E lanes now run on `ace3544`:** CLI E2E
+  **20/20** sources + **20/20** `dist`, faults **7/7**, selftest PASS
+  (gate-cli2, deepseek-v4.1-flash); browser matrix **56 PASS / 0 FAIL / 1
+  SKIP** `real` (gate-browser, deepseek-v4.1-flash); packed-tarball smoke
+  **7/7** + `pack:check` exit 0 (gate-tarball, beam-contributor). The
+  WSL/Linux pass is **BLOCKED** — Ubuntu-24.04 has no Linux Node >= 22
+  installed; see `.tmp/gate-linux-evidence.md`. Owner must install Node 22/24
+  in WSL and re-run the suite before publishing.
   origin v0.1.0` (or Actions → publish → Run workflow); verify `@next`;
   `npm dist-tag add @two-brothers/harness@0.1.0 latest`; update README /
   quickstart / package README; create the GitHub Release page.
