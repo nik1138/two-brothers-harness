@@ -340,10 +340,9 @@ function spawnCapture(
       cancelled,
     });
 
-    const unrefTimer = (value: NodeJS.Timeout): void => {
-      (value as unknown as { unref?: () => void }).unref?.();
-    };
-
+    // Keep these timers referenced until finish() clears them: on Node 22 an
+    // unref'd fallback cannot keep the loop alive for children without real OS
+    // handles, letting timeout/abort settlement be cancelled before it fires.
     /** SIGTERM now, SIGKILL when the child ignores it (~2 s), like the timeout path. */
     const killChild = (): void => {
       try {
@@ -358,7 +357,6 @@ function spawnCapture(
           // ignore
         }
       }, 2_000);
-      unrefTimer(killTimer);
     };
 
     /**
@@ -370,7 +368,6 @@ function spawnCapture(
       settleTimer = setTimeout(() => {
         finish(result(null, null));
       }, 3_000);
-      unrefTimer(settleTimer);
     };
 
     /** Abort: mark the run cancelled, kill the dialog, settle bounded. */
@@ -426,7 +423,6 @@ function spawnCapture(
       if (settled) return;
       settleFallback();
     }, timeoutMs);
-    unrefTimer(timer);
 
     spawned.once("error", (err) => {
       finish(result(null, null, err as NodeJS.ErrnoException));

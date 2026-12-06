@@ -145,6 +145,14 @@ async function waitFor(predicate: () => boolean, timeoutMs = 5_000): Promise<boo
   return predicate();
 }
 
+/** Startup can be welcome-first or summary-first after restoring a compaction. */
+async function waitForStartup(output: FakeOutput): Promise<boolean> {
+  return waitFor(() => {
+    const text = textOf(output);
+    return text.includes("Two Brothers") || text.includes("SUMMARY context compacted");
+  });
+}
+
 async function quit(input: FakeInput, app: Promise<number>): Promise<number> {
   for (let press = 0; press < 5; press += 1) {
     input.key("escape");
@@ -663,7 +671,7 @@ test("/rewind honors the compaction floor: the summary and everything before it 
     cfg: resolveConfig({ provider: "mock", sessionFile: sourceFile, resume: true }),
   });
   try {
-    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+    assert.ok(await waitForStartup(output));
     input.type("/rewind");
     input.enter();
     assert.ok(await waitFor(() => lastFrameText(output).includes("Rewind session")));
@@ -698,7 +706,7 @@ test("/rewind with nothing rewindable reports the service reason and opens no di
     cfg: resolveConfig({ provider: "mock", sessionFile: sourceFile, resume: true }),
   });
   try {
-    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+    assert.ok(await waitForStartup(output));
     input.type("/rewind");
     input.enter();
     assert.ok(
@@ -735,7 +743,7 @@ test("/rewind --turns 5 clamps at the compaction floor and says so in the confir
     cfg: resolveConfig({ provider: "mock", sessionFile: sourceFile, resume: true }),
   });
   try {
-    assert.ok(await waitFor(() => textOf(output).includes("Two Brothers")));
+    assert.ok(await waitForStartup(output));
     input.type("/rewind --turns 5");
     input.enter();
     assert.ok(await waitFor(() => lastFrameText(output).includes("Rewind session")));
