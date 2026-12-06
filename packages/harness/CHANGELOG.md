@@ -3037,6 +3037,15 @@ no separate section of its own.
 
 ### Fixed
 
+- **fspick dialog settlement on Node 22**: the timeout, kill and abort
+  fallbacks in `src/fspick.ts` now stay referenced until `finish()` clears
+  them instead of being `unref`'d, so Node 22 can no longer cancel the
+  timeout/abort tests before they settle (`tests/fspick.test.ts`).
+- **TUI rewind startup after a restored compaction summary**: the rewind tests
+  now accept summary-first startup (`SUMMARY context compacted`) as well as
+  the welcome screen when a session resumes from a compaction summary, so
+  `tests/tuirewind.test.ts` exercises the real startup order instead of
+  timing out on the welcome marker.
 - **TUI provider connect view at narrow widths** (wave 4, lane D): the
   dialog's box title could widen the top border by one column at very narrow
   terminals because `renderBox` decorates and clips it only to the inner

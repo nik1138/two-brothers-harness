@@ -5,11 +5,10 @@
 # for a short-lived publish token when the repo is linked to the package as a
 # trusted publisher.
 #
-# ── Current state (2026-11-08) ──────────────────────────────────────────────
+# ── Current state (2026-12-06) ──────────────────────────────────────────────
 #
-# The @two-brothers org exists and @two-brothers/harness@0.0.0 is a live
-# placeholder, so the package settings page and Trusted Publisher UI are
-# available. The next publish is the real 0.0.1.
+# Version 0.1.0 is prepared on main at 8b54413; the Trusted Publisher setup
+# instructions below remain valid.
 #
 # Trusted Publisher fields:
 #   Organization/user:  nik1138 (the GitHub owner, not the npm org)
@@ -75,6 +74,9 @@ jobs:
         run: npm run build
         working-directory: packages/harness
 
+      - name: Dependency checks
+        run: npm run check
+
       - name: Test (in-process)
         run: npm test
         working-directory: packages/harness
@@ -108,6 +110,9 @@ jobs:
       - name: Build web workspace
         run: npm run build
         working-directory: web
+
+      - name: Tarball install smoke
+        run: node scripts/tarball-smoke.mjs
 
       - name: Offline selftest
         run: node dist/selftest.js

@@ -1,12 +1,14 @@
 ﻿# Release runbook — `@two-brothers/harness`
 
-How the package ships to npm. **Status: 0.1.0 is prepared on `main` (version
-bumped, CHANGELOG cut, gates run) and awaits the owner's `v0.1.0` tag or
-`workflow_dispatch` run; 0.0.2 remains the published release on `latest` and
-`next` — tag `v0.0.2` at `354df89`, published to `next` and promoted to
-`latest` on 2026-11-18.** The publish workflow runs the full gate with
-trusted-publishing provenance before `npm publish --tag next`; promotion
-followed after the soak check (`two-brothers --version` → `0.0.2`).
+How the package ships to npm. **Status: as of 2026-12-06, 0.1.0 is prepared
+on `main` (code commit `8b54413`, with release docs/workflow updates on top)
+and awaits the owner's push plus a `v0.1.0` tag or `workflow_dispatch` run;
+0.0.2 remains the
+published release on `latest` and `next` — tag `v0.0.2` at `354df89`,
+published to `next` and promoted to `latest` on 2026-11-18.** The publish
+workflow runs the full gate with trusted-publishing provenance before
+`npm publish --tag next`; promotion followed after the soak check
+(`two-brothers --version` → `0.0.2`).
 
 Mechanics live in `.github/workflows/publish.yml` — read its header comment
 first; it documents the same one-time setup inline. Pushing a `v*` tag (or
@@ -56,25 +58,36 @@ workaround to their web-build stages only).
    lane must report its command, count and PASS; one FAIL blocks publishing.
    The rehearsal above is the single-machine counterpart, not a replacement.
 
-   Latest recorded gate evidence — **0.1.0 release prep, 2026-12-05**
-   (Windows, Node v24.13.0): package suite **3 471 tests — 3 457 pass, 0 fail,
-   14 skips** in both `npm test` and `npm run test:spawn`; typecheck and build
-   PASS; hermetic CLI E2E **20/20** on sources and **20/20** on `dist`;
-   real-socket fault injection **7/7**; offline selftest PASS; web suite
-   **947/947** with the `vue-tsc`/Vite build PASS; `publint` + `attw` PASS.
-   The one-command rehearsal passed **7/7 in 702.5 s** at `38662b8` (clean
-   tree → build/check 3.4 s → offline smoke 337.2 s → tarball smoke 10.3 s
-   **7/7** → `pack:check` 7.9 s → browser matrix **63 PASS / 0 FAIL / 1 opt-in
-    `real` SKIP** in 343.5 s → final clean tree). Independent subagent E2E
-    lanes now run on `ace3544`: CLI E2E **20/20** sources + **20/20** `dist`,
-    faults **7/7**, selftest PASS (gate-cli2, deepseek-v4.1-flash); browser
-    matrix **56 PASS / 0 FAIL / 1 SKIP** `real` (gate-browser,
-    deepseek-v4.1-flash); packed-tarball smoke **7/7** + `pack:check` exit 0
-    (gate-tarball, beam-contributor). The WSL/Linux pass is **BLOCKED** —
-    Ubuntu-24.04 has no Linux Node >= 22 installed (full-filesystem search
-    found only `/proc/irq/*/node`); evidence in `.tmp/gate-linux-evidence.md`.
-    Owner must install Node 22/24 in WSL and re-run the suite before
-    publishing.
+   Latest recorded gate evidence — **0.1.0 release prep, 2026-12-06 at
+   `8b54413`** (Windows, gate PATH Node v24.13.0/npm 11.21.2; default PATH
+   Node v22.23.4/npm 10.9.9): the one-command rehearsal reached **steps 1-3
+   PASS** only — clean tree, build + pinned/runtime dependency checks, and an
+   offline smoke covering package typecheck/build, the package suite,
+   hermetic CLI E2E sources, faults, dist selftest, protocol reference
+   selftest/tests, and web **947/947** + build. It **stopped at step 4**:
+   this WorkBuddy sandbox's safe-delete shim rejected `npm pack`'s
+   `rmSync('dist', {recursive:true})` with
+   `SAFE_DELETE_BULK_CONFIRM_REQUIRED` (727 files, threshold 50); steps 5-7
+   were not reached, so **no full-rehearsal PASS is recorded**. Standalone
+   gates on this commit: tarball smoke **PASS 7/7** and `npm run pack:check`
+   exit 0 (`publint` "All good!", `attw` ESM/bundler green). Independent CLI
+   lane: `node e2e/cli.ts` **20/20**, `node e2e/cli.ts --dist` **20/20**,
+   `node e2e/faults.ts` **7/7**, `node dist/selftest.js` PASS, and
+   `npm run test:spawn` **3471 total / 3457 pass / 0 fail / 14 skipped**.
+   Independent browser matrix is **ENVIRONMENT-BLOCKED**: 100 total /
+   50 pass / 49 fail / 1 expected `real` SKIP — 48 failures were the
+   sandbox safe-delete guard on `.e2e-tmp` cleanup and 1 a transient
+   server-readiness failure; no product assertion failures were observed,
+   and an isolated `TWO_BROTHERS_E2E_ONLY=stop` rerun passed **2/2** (`stop`,
+   `stop-switch-leak`). Linux/WSL is **BLOCKED**: `wsl.exe` is denied by the
+   sandbox security policy, so no Linux suite ran on this commit; older WSL
+   evidence in `docs/distribution-readiness.md` does not cover it. Metadata
+   audit: package version 0.1.0 consistent across lockfiles, `[0.1.0]`
+   CHANGELOG present, README/quickstart correctly still say 0.0.2 until
+   publish, tags only `v0.0.1`/`v0.0.2`, npm registry `latest` and `next`
+   both 0.0.2, `main` ahead of `origin/main` by 9 commits (push not done),
+   no `v0.1.0` tag. The full rehearsal must be re-run outside this sandbox
+   before publishing.
 4. Push and confirm CI green on the ubuntu Node 22/24 matrix and the
    `windows-latest` Node 24 leg.
 5. Only then follow the publishing checklist below (tag + workflow).
@@ -83,8 +96,10 @@ workaround to their web-build stages only).
 
 1. **npm org and package existence are done.** `@two-brothers` exists and
    `@two-brothers/harness@0.0.0` is a live placeholder, so the package settings
-   and Trusted Publisher UI are available. `npm whoami` is `nik1138`; local npm
-   is **11.21.2**, which supports `npm trust`.
+   and Trusted Publisher UI are available. `npm whoami` is `nik1138`; the gate
+   PATH uses Node **v24.13.0** / npm **11.21.2** (supports `npm trust`), while
+   the default PATH has Node **v22.23.4** / npm **10.9.9**. The publish
+   workflow upgrades to npm 11 itself.
 2. **Link the Trusted Publisher.** Open the package's
    **Settings → Trusted publishing** on npmjs.com (or
    <https://www.npmjs.com/package/@two-brothers/harness/access>) and add a
@@ -121,18 +136,21 @@ workaround to their web-build stages only).
 
 ## Publishing 0.1.0 (current release)
 
-Prepared 2026-12-05; the owner runs the publish. The version, CHANGELOG and
-package lockfile are already cut in the prep commit.
+Prepared 2026-12-06 at `8b54413`; the owner runs the publish. The version,
+CHANGELOG and lockfiles are already cut in the final release-candidate commit.
 
 1. Confirm `packages/harness/package.json` is `0.1.0`, the tree is clean
-   (`git status --short` empty) and `git log -1 --oneline` is the prep commit.
+   (`git status --short` empty) and `git log -1 --oneline` is the final
+   release-candidate commit. Gate evidence below was collected on code commit
+   `8b54413`; later prep commits are docs/workflow only. `main` is ahead of
+   `origin/main`, so a push is required first; no `v0.1.0` tag exists yet.
 2. Run the full rehearsal on that commit:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-rehearsal.ps1`
    (or its steps individually: `scripts/smoke-test.ps1`,
    `node scripts/tarball-smoke.mjs`, `npm run pack:check`,
    `scripts/e2e-test.ps1`), plus the independent subagent E2E lanes and the
    WSL Linux pass from step 3 above.
-3. Publish: push the prep commit to `main`, then either
+3. Publish: after the `8b54413` push to `main` in step 1, either
    `git tag v0.1.0 && git push origin v0.1.0` or Actions → publish → Run
    workflow. Both triggers run the same gate and publish to the `next`
    dist-tag.
