@@ -118,7 +118,6 @@ import { httpUrlOrigin, normalizeEndpointBaseUrl, sameHttpOrigin } from "./crede
 import { defaultSecretBox, type SecretBox } from "./secretbox.ts";
 import {
   acceptanceConfigFromPersisted,
-  acceptanceConfigToPersisted,
   normalizeAcceptanceConfigPatch,
   type AcceptanceConfig,
   type AcceptanceConfigPatch,
@@ -1359,18 +1358,26 @@ export class SettingsStore {
       const normalized = strictPersistedAcceptanceSettings(sections.acceptance);
       if (Object.keys(normalized).length > 0) payload[ACCEPTANCE_SECTION] = normalized;
     } else {
-      // Preserve valid acceptance fields independently. In particular, a damaged
-      // command must not erase a separately persisted `required: true` directive.
+      // Preserve valid acceptance fields independently and exactly as stored:
+      // never materialize the effective default timeout into the document. In
+      // particular, a damaged command must not erase a separately persisted
+      // `required: true` directive.
       const rawAcceptance = raw[ACCEPTANCE_SECTION];
       if (isRecord(rawAcceptance)) {
         const config = acceptanceConfigFromPersisted(rawAcceptance);
-        const validTimeout =
+        const preserved: PersistedAcceptanceSettings = {};
+        if (config.command !== undefined) preserved.command = [...config.command];
+        if (
           typeof rawAcceptance.timeout_ms === "number" &&
           Number.isSafeInteger(rawAcceptance.timeout_ms) &&
-          rawAcceptance.timeout_ms > 0;
-        if (config.command !== undefined || config.required || validTimeout) {
-          payload[ACCEPTANCE_SECTION] = acceptanceConfigToPersisted(config);
+          rawAcceptance.timeout_ms > 0
+        ) {
+          preserved.timeout_ms = config.timeoutMs;
         }
+        if (typeof rawAcceptance.required === "boolean") {
+          preserved.required = rawAcceptance.required;
+        }
+        if (Object.keys(preserved).length > 0) payload[ACCEPTANCE_SECTION] = preserved;
       }
     }
 
