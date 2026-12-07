@@ -21,7 +21,7 @@ npm install
 npm run build                          # tsc → dist/
 ```
 
-Or install the published package (v0.0.2 is the latest release):
+Or install the published package (v0.1.0 is the latest release):
 
 ```powershell
 npm install -g @two-brothers/harness

@@ -1,16 +1,14 @@
 ﻿# Release runbook — `@two-brothers/harness`
 
-How the package ships to npm. **Status: as of 2026-12-07, 0.1.0 is prepared
-on `main` at release-candidate code `3ce7c20` (a docs commit sits on top and
-changes no tested code), with the full Windows rehearsal, the browser matrix
-and a WSL Linux pass recorded as PASS (see the gate evidence below). It
-awaits the owner's push plus a `v0.1.0` tag or `workflow_dispatch` run;
-0.0.2 remains the
-published release on `latest` and `next` — tag `v0.0.2` at `354df89`,
-published to `next` and promoted to `latest` on 2026-11-18.** The publish
+How the package ships to npm. **Status: as of 2026-12-07, 0.1.0 is the
+current release: published by the `v0.1.0` tag workflow and promoted to
+`latest` — both `latest` and `next` point at 0.1.0. The release-candidate
+code is `3ce7c20` (release docs on top); the full Windows rehearsal, the
+browser matrix and a WSL Linux pass are recorded as PASS below. 0.0.2 is
+superseded (tag `v0.0.2` at `354df89`, published 2026-11-18).** The publish
 workflow runs the full gate with trusted-publishing provenance before
 `npm publish --tag next`; promotion followed after the soak check
-(`two-brothers --version` → `0.0.2`).
+(`two-brothers --version`).
 
 Mechanics live in `.github/workflows/publish.yml` — read its header comment
 first; it documents the same one-time setup inline. Pushing a `v*` tag (or
@@ -84,9 +82,9 @@ workaround to their web-build stages only).
    sign-off required by step 3 above has not been recorded separately: these
    runs were executed in one agent session. Metadata audit: package version
    0.1.0 consistent across lockfiles, `[0.1.0]` CHANGELOG present,
-   README/quickstart correctly still say 0.0.2 until publish, tags only
-   `v0.0.1`/`v0.0.2`, npm registry `latest` and `next` both 0.0.2, no
-   `v0.1.0` tag. At publish time, verify
+   README/quickstart/package README now say 0.1.0, tags are
+   `v0.0.1`/`v0.0.2`/`v0.1.0`, and the npm registry's `latest` and `next`
+   both point at 0.1.0. For a future release, verify
    `git rev-list --count origin/main..HEAD` and push all local commits before
    publishing.
 
@@ -143,15 +141,18 @@ workaround to their web-build stages only).
 
 ## Publishing 0.1.0 (current release)
 
-Prepared 2026-12-07; release-candidate code is `3ce7c20` (docs commit on
-top). The owner runs the publish. The version,
-CHANGELOG and lockfiles are already cut in the final release-candidate commits.
+**Done on 2026-12-07:** the `v0.1.0` tag was pushed (publish workflow) and the
+package was promoted to `latest`; both `latest` and `next` point at 0.1.0.
+The version, CHANGELOG and lockfiles were cut at release-candidate code
+`3ce7c20` (docs commit on top). The checklist below is the record of that
+release and the template for the next one; the GitHub Release page (step 6)
+is still owner-manual.
 
 1. Confirm `packages/harness/package.json` is `0.1.0`, the tree is clean
    (`git status --short` empty; `.workbuddy/` is locally excluded, not
    tracked) and `git log -1 --oneline` is the final release-candidate commit
-   (`3ce7c20` at the time of writing). `main` is ahead of `origin/main`, so a
-   push is required first; no `v0.1.0` tag exists yet.
+   (`3ce7c20` at the time of writing); `main` was pushed and `v0.1.0` tagged
+   on 2026-12-07.
 2. The full rehearsal, browser matrix and WSL pass are recorded as PASS on
    `3ce7c20` (see the gate evidence in step 3 above). Step 3's independent
    subagent sign-off is still an owner step. Re-run the rehearsal after any
@@ -167,8 +168,9 @@ CHANGELOG and lockfiles are already cut in the final release-candidate commits.
 4. Verify: `npm view @two-brothers/harness version` and `dist-tags`, then
    `npm install -g @two-brothers/harness@next` and
    `two-brothers --version` → `0.1.0`.
-5. Promote and refresh the release docs. These edits are deliberately **not**
-   made before publishing, so the docs never claim availability early:
+5. Promote and refresh the release docs (done 2026-12-07). Keep the rule of
+   making these edits only **after** publishing, so the docs never claim
+   availability early:
    - `npm dist-tag add @two-brothers/harness@0.1.0 latest`
    - `README.md`: "The current release is **0.1.0**"
    - `docs/quickstart.md`: "v0.1.0 is the latest release"
@@ -205,7 +207,7 @@ two-brothers run "Plan a migration from Redis to Valkey" --provider mock
 two-brothers serve --port 8600   # http://127.0.0.1:8600 serves the packaged web UI
 ```
 
-Expected: `--version` prints `0.1.0` once 0.1.0 is published (`0.0.2` today);
+Expected: `--version` prints `0.1.0`;
 the mock run prints a decision with the
 compact `tokens … in / … out` usage footer and exits 0; `serve` serves the
 built Vue workspace from the tarball (no separate frontend build).
@@ -244,8 +246,9 @@ the next release repeats.
 
 ## Promote to `latest` and drop the `@next` suffix
 
-**Done on 2026-11-18:** 0.0.2 was promoted the same way — `latest` now
-points at `0.0.2`. The steps remain for future pre-releases.
+**Done on 2026-12-07:** 0.1.0 was promoted the same way — `latest` and
+`next` both point at `0.1.0` (0.0.2 was promoted on 2026-11-18). The steps
+remain for future pre-releases.
 
 When `@next` has soaked and you are ready to make it the default install:
 

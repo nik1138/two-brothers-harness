@@ -28,7 +28,7 @@ MCP). MIT.
 
 ## Install
 
-v0.0.2 is the latest published release:
+v0.1.0 is the latest published release:
 
 ```bash
 npm install -g @two-brothers/harness

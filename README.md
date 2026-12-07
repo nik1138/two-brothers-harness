@@ -14,7 +14,7 @@ subagent hierarchy. The implementation is the TypeScript package in
 
 ## Quick start
 
-Requires **Node ≥ 22.19**. The current release is **0.0.2**, published on npm:
+Requires **Node ≥ 22.19**. The current release is **0.1.0**, published on npm:
 
 ```bash
 npm install -g @two-brothers/harness
