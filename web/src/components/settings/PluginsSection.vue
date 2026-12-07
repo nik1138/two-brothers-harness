@@ -299,15 +299,15 @@ async function applyOptions(descriptor: PluginDescriptor) {
             MCP servers: {{ descriptor.mcpServers!.join(', ') }}
           </p>
 
-          <p v-if="fieldsFor(descriptor).length === 0" class="plugin-no-options">
-            This plugin declares no configurable options.
-          </p>
-          <p v-else-if="!isSavedEnabled(descriptor.name)" class="plugin-no-options">
+          <p v-if="!isSavedEnabled(descriptor.name)" class="plugin-no-options">
             {{
               isEnabled(descriptor.name)
-                ? 'Save your enable change to configure options.'
-                : 'Enable and Save this plugin to configure its options.'
+                ? 'Save your enable change to load this plugin.'
+                : 'Enable and Save this plugin to load its details and options.'
             }}
+          </p>
+          <p v-else-if="fieldsFor(descriptor).length === 0" class="plugin-no-options">
+            This plugin declares no configurable options.
           </p>
 
           <div v-else class="plugin-options-form">

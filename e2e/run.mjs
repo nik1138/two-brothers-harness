@@ -10021,20 +10021,19 @@ async function scenarioPlugins(runner) {
     let demoCard = pane.locator('article.plugin-card[data-plugin="demo"]')
     await demoCard.waitFor({ state: 'visible' })
     assert.equal(await demoCard.getAttribute('data-enabled'), 'false', 'demo starts disabled')
-    await waitFor(
-      async () => (await demoCard.locator('.plugin-card-desc').innerText()).includes('E2E demo plugin v1'),
-      { desc: 'demo description v1 visible' },
+    // Strict opt-in: unselected code is discovered from metadata only and is
+    // never imported, so its exported description/tools are unknown here.
+    assert.equal(
+      await demoCard.locator('.plugin-card-desc').count(),
+      0,
+      'unselected demo has no imported description',
     )
     assert.equal(
       (await demoCard.locator('.plugin-kind').innerText()).trim().toLowerCase(),
       'code',
       'demo kind is code',
     )
-    const sharedScope = demoCard.locator('.plugin-tool-scope[data-scope="shared"]')
-    await waitFor(
-      async () => (await sharedScope.innerText()).includes('e2e_demo'),
-      { desc: 'demo shared scope lists e2e_demo' },
-    )
+    assert.doesNotMatch(await demoCard.innerText(), /e2e_demo/, 'unselected demo exposes no tool scope')
     const enableInput = demoCard.locator('.plugin-enable')
     assert.equal(await enableInput.isChecked(), false, 'demo enable checkbox starts unchecked')
     // Options belong to an enabled plugin: a disabled card must not offer an
@@ -10046,21 +10045,16 @@ async function scenarioPlugins(runner) {
     )
     assert.match(
       await demoCard.innerText(),
-      /Enable and Save this plugin to configure its options/,
-      'disabled plugin explains how to configure options',
+      /Enable and Save this plugin to load its details and options/,
+      'unloaded plugin explains how to load its details',
     )
 
-    // c. Broken plugin load error.
+    // c. Broken plugin stays unimported while unselected (strict opt-in), so
+    // its load error cannot surface until an operator enables it.
     const brokenError = pane.locator('.plugin-error', {
       has: page.locator('summary', { hasText: 'broken' }),
     })
-    await waitFor(async () => (await brokenError.count()) > 0, {
-      desc: 'broken plugin error is listed',
-    })
-    await waitFor(
-      async () => (await brokenError.first().textContent().catch(() => '') ?? '').includes('e2e plugin boom'),
-      { desc: 'broken plugin error shows e2e plugin boom' },
-    )
+    assert.equal(await brokenError.count(), 0, 'unselected broken plugin is never imported')
 
     // d. Always-on bundle.
     const packItem = pane.locator('.bundle-list-item', {
@@ -10085,8 +10079,8 @@ async function scenarioPlugins(runner) {
     )
     assert.match(
       await demoCard.innerText(),
-      /Save your enable change to configure options/,
-      'staged enable asks for Save before configuring options',
+      /Save your enable change to load this plugin/,
+      'staged enable asks for Save before loading the plugin',
     )
     const saveButton = dialog.locator('.settings-footer-actions button[type="submit"]').first()
     await saveButton.click()
@@ -10114,6 +10108,17 @@ async function scenarioPlugins(runner) {
     await waitFor(
       async () => (await demoCard.getAttribute('data-enabled')) === 'true',
       { desc: 'demo card is enabled after save', timeout: 15000 },
+    )
+    await waitFor(
+      async () => (await demoCard.locator('.plugin-card-desc').innerText()).includes('E2E demo plugin v1'),
+      { desc: 'enabled demo description v1 visible' },
+    )
+    await waitFor(
+      async () =>
+        (await demoCard.locator('.plugin-tool-scope[data-scope="shared"]').innerText()).includes(
+          'e2e_demo',
+        ),
+      { desc: 'enabled demo shared scope lists e2e_demo' },
     )
 
     // f. Per-plugin options apply.
