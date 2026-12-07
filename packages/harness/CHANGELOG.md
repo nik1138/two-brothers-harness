@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `@earendil-works/pi-mcp` 1.5.0 → 1.8.0 (cross-spawn 7.0.x → 7.1.2), clearing
+  the Windows command-injection advisories in the MCP runtime dependency
+  chain. Lockfile-reviewed; the full gate is re-run before 0.1.0.
+
 ## [0.1.0] — 2026-12-05
 
 First minor release after 0.0.2 (2026-11-18). The entries below record every

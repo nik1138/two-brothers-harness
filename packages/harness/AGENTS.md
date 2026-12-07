@@ -76,7 +76,7 @@ the protocol reference and is not modified by work here either.
    that surfaces as an `MCP tool error: timed out …` result. Namespacing,
    the cap and the timeout are deliberate TS-first divergences from
    the original prototype (raw names, no cap/timeout). pi-mcp is pinned at the exact
-   `1.5.0` (ledger).
+   `1.8.0` (ledger).
    **Plugins are in scope and shipped (module 4):** `src/plugins.ts`
    (fail-soft `plugins/` loader + `PluginContext`, the original
    prototype's plugin contract port) —

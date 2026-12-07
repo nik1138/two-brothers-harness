@@ -100,5 +100,5 @@ preview budget counts visual rows rather than logical lines, and the hidden
 count is exact. The implementation is local (no pi-tui dependency, no copied
 block); a point-of-use provenance comment names the upstream file.
 
-`@earendil-works/pi-mcp` 1.5.0 is a runtime dependency (MIT, Copyright (c) 2025
+`@earendil-works/pi-mcp` 1.8.0 is a runtime dependency (MIT, Copyright (c) 2025
 Mario Zechner). It is installed from npm, not vendored.
