@@ -252,6 +252,21 @@ export interface PersistedAcceptanceSettings {
 /** Schema version written by every settings write path. */
 export const SETTINGS_SCHEMA_VERSION = 1;
 
+/** Process-local suffix for collision-free atomic-write temp names. */
+let settingsWriteTempCounter = 0;
+
+/**
+ * Optional sections for one atomic `write()` call. Present entries replace
+ * their section; omitted entries keep today's preserve-when-absent behavior.
+ * An empty compaction/run_budget/acceptance object clears that section.
+ */
+export interface SettingsWriteSections {
+  approval_policy?: ApprovalMode;
+  compaction?: PersistedCompactionSettings;
+  run_budget?: PersistedRunBudgetSettings;
+  acceptance?: PersistedAcceptanceSettings;
+}
+
 /**
  * Base class for every typed settings-write refusal. The server maps it (and
  * both subclasses) to HTTP 409 so a write never becomes a generic 500.
@@ -1058,12 +1073,17 @@ export class SettingsStore {
    * module docstring). The optional `subagent` argument writes the dedicated
    * helper route in the same atomic pass (its key is sealed with the role
    * keys); omitting it preserves whatever `subagent` section is on disk.
+   *
+   * The optional `sections` argument replaces the approval/compaction/budget/
+   * acceptance sections in the same atomic write. Omitted sections keep the
+   * preserve-when-absent rules above; an empty object clears that section.
    */
   write(
     settings: Record<string, unknown>,
     plugins?: unknown,
     providers?: unknown[],
     subagent?: unknown,
+    sections?: SettingsWriteSections,
   ): void {
     const raw = this.readRaw();
     this.assertWritable(raw);
@@ -1299,35 +1319,58 @@ export class SettingsStore {
 
     const storedApprovals = approvalSection(raw.approvals);
     if (Object.keys(storedApprovals).length > 0) payload.approvals = storedApprovals;
-    // Preserve the operator approval mode on every role-settings save; a
-    // corrupt section is normalized to the fail-closed shape here.
-    if (Object.hasOwn(raw, APPROVAL_POLICY_SECTION)) {
+    // Present sections replace their stored counterpart in this one write;
+    // omitted ones keep the preserve-when-absent rules below. All strict
+    // validation happens before writeRaw, so a bad section never half-applies.
+    if (sections?.approval_policy !== undefined) {
+      const mode = normalizeApprovalMode(sections.approval_policy);
+      if (mode === null) {
+        throw new TypeError(`invalid approval mode: ${String(sections.approval_policy)}`);
+      }
+      payload[APPROVAL_POLICY_SECTION] = { mode };
+    } else if (Object.hasOwn(raw, APPROVAL_POLICY_SECTION)) {
+      // Preserve the operator approval mode on every role-settings save; a
+      // corrupt section is normalized to the fail-closed shape here.
       payload[APPROVAL_POLICY_SECTION] = { mode: approvalPolicyOf(raw[APPROVAL_POLICY_SECTION]) };
     }
-    // Preserve the run-level compaction budgets on every role-settings save;
-    // a corrupt section normalizes to absent fields (never invented values).
-    const storedCompaction = compactionSection(raw[COMPACTION_SECTION]);
-    if (Object.keys(storedCompaction).length > 0) {
-      payload[COMPACTION_SECTION] = storedCompaction;
+    if (sections?.compaction !== undefined) {
+      const normalized = strictCompactionSettings(sections.compaction);
+      if (Object.keys(normalized).length > 0) payload[COMPACTION_SECTION] = normalized;
+    } else {
+      // Preserve the run-level compaction budgets on every role-settings save;
+      // a corrupt section normalizes to absent fields (never invented values).
+      const storedCompaction = compactionSection(raw[COMPACTION_SECTION]);
+      if (Object.keys(storedCompaction).length > 0) {
+        payload[COMPACTION_SECTION] = storedCompaction;
+      }
     }
-    // A whole-run allowance survives unrelated role/plugin/provider saves. Zero
-    // is valid and retained; malformed values are dropped rather than invented.
-    const storedRunBudget = runBudgetSection(raw[RUN_BUDGET_SECTION]);
-    if (Object.keys(storedRunBudget).length > 0) {
-      payload[RUN_BUDGET_SECTION] = storedRunBudget;
+    if (sections?.run_budget !== undefined) {
+      const normalized = strictRunBudgetSettings(sections.run_budget);
+      if (Object.keys(normalized).length > 0) payload[RUN_BUDGET_SECTION] = normalized;
+    } else {
+      // A whole-run allowance survives unrelated saves. Zero is valid and
+      // retained; malformed values are dropped rather than invented.
+      const storedRunBudget = runBudgetSection(raw[RUN_BUDGET_SECTION]);
+      if (Object.keys(storedRunBudget).length > 0) {
+        payload[RUN_BUDGET_SECTION] = storedRunBudget;
+      }
     }
-    // Preserve valid acceptance fields independently. In particular, a damaged
-    // command must not erase a separately persisted `required: true` fail-closed
-    // directive during an unrelated role/plugin/provider save.
-    const rawAcceptance = raw[ACCEPTANCE_SECTION];
-    if (isRecord(rawAcceptance)) {
-      const config = acceptanceConfigFromPersisted(rawAcceptance);
-      const validTimeout =
-        typeof rawAcceptance.timeout_ms === "number" &&
-        Number.isSafeInteger(rawAcceptance.timeout_ms) &&
-        rawAcceptance.timeout_ms > 0;
-      if (config.command !== undefined || config.required || validTimeout) {
-        payload[ACCEPTANCE_SECTION] = acceptanceConfigToPersisted(config);
+    if (sections?.acceptance !== undefined) {
+      const normalized = strictPersistedAcceptanceSettings(sections.acceptance);
+      if (Object.keys(normalized).length > 0) payload[ACCEPTANCE_SECTION] = normalized;
+    } else {
+      // Preserve valid acceptance fields independently. In particular, a damaged
+      // command must not erase a separately persisted `required: true` directive.
+      const rawAcceptance = raw[ACCEPTANCE_SECTION];
+      if (isRecord(rawAcceptance)) {
+        const config = acceptanceConfigFromPersisted(rawAcceptance);
+        const validTimeout =
+          typeof rawAcceptance.timeout_ms === "number" &&
+          Number.isSafeInteger(rawAcceptance.timeout_ms) &&
+          rawAcceptance.timeout_ms > 0;
+        if (config.command !== undefined || config.required || validTimeout) {
+          payload[ACCEPTANCE_SECTION] = acceptanceConfigToPersisted(config);
+        }
       }
     }
 
@@ -1351,18 +1394,44 @@ export class SettingsStore {
    */
   private writeRaw(payload: Record<string, unknown>): void {
     const document = { ...payload, version: SETTINGS_SCHEMA_VERSION };
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    // write-then-rename so a crash mid-write cannot corrupt the file
-    const tmpPath = this.filePath + ".tmp";
-    fs.writeFileSync(tmpPath, JSON.stringify(document, null, 2), "utf-8");
-    fs.renameSync(tmpPath, this.filePath);
-    if (process.platform !== "win32") {
-      // no DPAPI off Windows — restrict file access instead (best effort)
-      try {
-        fs.chmodSync(this.filePath, 0o600);
-      } catch {
-        // ignore
+    const dir = path.dirname(this.filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    // A directory parked at the historical temp path means this settings
+    // location is unusable. Fail closed rather than silently writing under a
+    // different name and hiding the broken layout. A missing/stale temp file
+    // is harmless: the unique name below never reuses that path.
+    let legacyTmpIsDirectory = false;
+    try {
+      legacyTmpIsDirectory = fs.statSync(`${this.filePath}.tmp`).isDirectory();
+    } catch {
+      // No legacy temp entry, or it cannot be inspected; keep writing.
+    }
+    if (legacyTmpIsDirectory) {
+      throw new Error(`settings temp path ${this.filePath}.tmp is a directory; refusing to write`);
+    }
+    // A unique temp name keeps overlapping writers from clipping each other's
+    // bytes; restrictive mode from creation means the file is never briefly
+    // world-readable before the rename. Windows keeps the plain write path
+    // because DPAPI protects the keys there.
+    const suffix = `${process.pid}.${++settingsWriteTempCounter}.${Math.random()
+      .toString(16)
+      .slice(2)}`;
+    const tmpPath = path.join(dir, `.${path.basename(this.filePath)}.${suffix}.tmp`);
+    try {
+      const json = JSON.stringify(document, null, 2);
+      if (process.platform === "win32") {
+        fs.writeFileSync(tmpPath, json, "utf-8");
+      } else {
+        fs.writeFileSync(tmpPath, json, { encoding: "utf-8", mode: 0o600 });
       }
+      fs.renameSync(tmpPath, this.filePath);
+    } catch (exc) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // best-effort cleanup only; keep the original failure
+      }
+      throw exc;
     }
   }
 

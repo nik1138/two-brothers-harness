@@ -661,8 +661,11 @@ interface RunningServer {
 async function startServer(
   pluginsDir: string,
   skillsDirs: string[] = [],
+  sessionsDir?: string,
 ): Promise<RunningServer> {
-  const sessions = tmpdir("tb-bundle-srv-");
+  const sessions = sessionsDir
+    ? { root: sessionsDir, cleanup: () => undefined }
+    : tmpdir("tb-bundle-srv-");
   const handle = createServer({
     configFactory: () => resolveConfig({ provider: "mock", mode: "consult" }),
     sessionsDir: sessions.root,
@@ -751,6 +754,116 @@ test("server API lists bundles and serves namespaced bundle commands", async () 
   } finally {
     await server.close();
     tmp.cleanup();
+  }
+});
+
+test("serve imports only selected code plugins but still discovers unselected ones on reload", async () => {
+  const tmp = tmpdir("tb-strict-optin-plugins-");
+  const sessions = tmpdir("tb-strict-optin-sessions-");
+  const selectedMarker = path.join(tmp.root, "selected.imported.marker");
+  const unselectedMarker = path.join(tmp.root, "unselected.imported.marker");
+  try {
+    fs.writeFileSync(
+      path.join(tmp.root, "selected.mjs"),
+      [
+        'import * as fs from "node:fs";',
+        `fs.writeFileSync(${JSON.stringify(selectedMarker)}, "imported");`,
+        'export const description = "selected plugin";',
+        "export function register(ctx) {",
+        '  ctx.add_tool("selected_tool", () => "ok");',
+        "}",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    fs.writeFileSync(
+      path.join(tmp.root, "unselected.mjs"),
+      [
+        'import * as fs from "node:fs";',
+        `fs.writeFileSync(${JSON.stringify(unselectedMarker)}, "imported");`,
+        "export function register(ctx) {",
+        '  ctx.add_tool("unselected_tool", () => "must not run");',
+        "}",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    // A bundle must remain visible alongside metadata-only code plugins.
+    writeBundle(tmp.root, "demo", VALID_MANIFEST("demo"), {
+      "commands/run.md": COMMAND_TEMPLATE,
+    });
+    // Only the first module is selected; the second must never be imported.
+    fs.writeFileSync(
+      path.join(sessions.root, "settings.json"),
+      JSON.stringify({ plugins: ["selected"], version: 1 }),
+      "utf-8",
+    );
+
+    const server = await startServer(tmp.root, [], sessions.root);
+    try {
+      const view = await api<{
+        plugins: Array<Record<string, any>>;
+        errors: Array<{ plugin: string; error: string }>;
+        diagnostics?: string[];
+      }>(server.base, "GET", "/api/plugins");
+      assert.equal(view.status, 200);
+      assert.deepEqual(
+        view.body.plugins.map((p) => p.name).sort(),
+        ["demo", "selected", "unselected"],
+      );
+      assert.deepEqual(view.body.errors, []);
+
+      const selected = view.body.plugins.find((p) => p.name === "selected");
+      assert.equal(selected?.description, "selected plugin");
+      assert.deepEqual(selected?.toolsByScope?.shared, ["selected_tool"]);
+      assert.equal(fs.existsSync(selectedMarker), true, "selected module imported at startup");
+
+      const unselected = view.body.plugins.find((p) => p.name === "unselected");
+      assert.equal(unselected?.kind, "code");
+      assert.equal(unselected?.file, path.join(tmp.root, "unselected.mjs"));
+      assert.equal(unselected?.description, "");
+      assert.deepEqual(unselected?.roles, []);
+      assert.equal(unselected?.configSchema, null);
+      assert.deepEqual(unselected?.options, {});
+      assert.deepEqual(unselected?.toolsByScope, { shared: [], senior: [], junior: [] });
+      assert.deepEqual(unselected?.hooks, []);
+      assert.deepEqual(unselected?.mcpServers, []);
+      assert.equal(fs.existsSync(unselectedMarker), false, "unselected module imported at startup");
+
+      const reloaded = await api<{
+        plugins: Array<Record<string, any>>;
+        errors: Array<{ plugin: string; error: string }>;
+        diagnostics?: string[];
+      }>(server.base, "POST", "/api/plugins/reload");
+      assert.equal(reloaded.status, 200);
+      assert.deepEqual(
+        reloaded.body.plugins.map((p) => p.name).sort(),
+        ["demo", "selected", "unselected"],
+      );
+      assert.equal(
+        fs.existsSync(unselectedMarker),
+        false,
+        "unselected module imported by reload",
+      );
+      assert.equal(fs.existsSync(selectedMarker), true, "selected module not reloaded");
+
+      const after = await api<{
+        plugins: Array<Record<string, any>>;
+        errors: Array<{ plugin: string; error: string }>;
+        diagnostics?: string[];
+      }>(server.base, "GET", "/api/plugins");
+      assert.equal(after.status, 200);
+      assert.deepEqual(
+        after.body.plugins.map((p) => p.name).sort(),
+        ["demo", "selected", "unselected"],
+      );
+      assert.equal(fs.existsSync(unselectedMarker), false, "unselected module imported after reload");
+    } finally {
+      await server.close();
+    }
+  } finally {
+    tmp.cleanup();
+    sessions.cleanup();
   }
 });
 

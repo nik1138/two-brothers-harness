@@ -5021,20 +5021,30 @@ test("google model discovery: upstream failures are a clean 502 without key mate
 // Misc contract endpoints
 // ---------------------------------------------------------------------------
 
-test("plugins endpoint lists the plugins discovered in the default dir", async () => {
+test("plugins endpoint lists default-dir plugins via metadata-only discovery", async () => {
   // The default plugins dir is the repo-root plugins/ (python
-  // default_plugins_dir parity), which ships the notes example.
+  // default_plugins_dir parity), which ships the notes example. With strict
+  // opt-in, that unselected module is listed but never imported.
   const srv = await startServer();
   try {
     const res = await get<{
-      plugins: Array<{ name: string; description: string; roles: string[] }>;
+      plugins: Array<{
+        name: string;
+        description: string;
+        roles: string[];
+        kind: string;
+        file: string;
+      }>;
       errors: Array<{ plugin: string; error: string }>;
     }>(srv.base, "/api/plugins");
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.errors, []);
     const notes = res.body.plugins.find((p) => p.name === "notes");
-    assert.equal(notes?.description, "Keep short notes inside the workspace");
-    assert.deepEqual(notes?.roles, ["shared"]);
+    assert.ok(notes, "notes plugin is discovered");
+    assert.equal(notes.kind, "code");
+    assert.ok(notes.file.length > 0, "metadata-only entry has a file path");
+    assert.equal(notes.description, "");
+    assert.deepEqual(notes.roles, []);
   } finally {
     await srv.close();
   }

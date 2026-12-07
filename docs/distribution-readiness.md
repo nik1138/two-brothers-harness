@@ -42,12 +42,16 @@ operator-controlled data policy, not automatic injection prevention.
 
 ## Current status
 
-Updated 2026-11-29. The current validation candidate is `1dd28f4`, with mandatory
-executable acceptance for workspace-bound work. All planned engineering,
-offline and independent release gates below passed on that SHA; the previous
-`85a6e2f` full-gate evidence is retained as historical. The engineering portion
-of the pre-distribution program is complete. The overall objective remains open
-at P0 because real-model marginal cooperation value is still unproven. There
+**HISTORICAL (2026-11-29):** `1dd28f4` was the validation candidate for the
+pre-distribution program described below, with mandatory executable acceptance
+for workspace-bound work; the `85a6e2f` full-gate evidence is older still. For
+current 0.1.0 release evidence see `docs/release.md` (hardened working tree on
+`465ae0a`, uncommitted hardening on top of `8b54413`, as of 2026-12-07; package
+suite 3 493 total / 3 479 pass / 0 fail / 14 skipped, web 947/947, CLI E2E
+20/20; the sandbox-blocked full rehearsal and browser matrix are not recorded
+as passed). The engineering portion of the
+pre-distribution program is complete. The overall objective remains open at P0
+because real-model marginal cooperation value is still unproven. There
 are no release side effects: nothing is pushed, tagged or published.
 
 | Priority | Concern | Lane state | Evidence |
@@ -79,16 +83,21 @@ are no release side effects: nothing is pushed, tagged or published.
 - **Deferred — architectural refactoring:** no architectural refactor is
   justified by the current integration and real-model evidence.
 
-**Final candidate gate (`1dd28f4`):**
+**HISTORICAL final candidate gate (`1dd28f4`):** superseded for current 0.1.0
+code by the hardened working tree on `465ae0a` (uncommitted hardening on top of
+`8b54413`); see `docs/release.md` for current evidence (package suite
+3 493 total / 3 479 pass / 0 fail / 14 skipped, web 947/947, CLI E2E 20/20;
+the sandbox-blocked full rehearsal and browser matrix are not recorded as
+passed). Do not read the counts below as current.
 
 - Windows release rehearsal: 7/7 steps passed in 603.9 s; the detached worktree
   was clean before and after.
-- Package `npm test` and `npm run test:spawn`: each 3052 total / 3039 pass /
-  0 fail / 13 skip. Typecheck, build, package selftest and pinned/runtime
-  dependency checks passed.
+- Package `npm test` and `npm run test:spawn`: each **3052 total / 3039 pass /
+  0 fail / 13 skip (HISTORICAL)**. Typecheck, build, package selftest and
+  pinned/runtime dependency checks passed.
 - Offline smoke: PASS — hermetic CLI E2E 19/19, loopback fault injection 7/7,
-  hermetic server E2E 4/4, reference selftest passed, web tests 780/780 and web
-  build passed.
+  hermetic server E2E 4/4, reference selftest passed, web tests **780/780
+  (HISTORICAL)** and web build passed.
 - Independent CLI/tarball lane: CLI source 19/19 and dist 19/19; tarball smoke
   7/7; publint `All good!`; attw ESM/bundler profiles passed with only ignored
   CJS/Node 10 profile warnings.
@@ -97,7 +106,8 @@ are no release side effects: nothing is pushed, tagged or published.
   aggregate). The Windows rehearsal independently passed the same 44-scenario
   matrix.
 - WSL Ubuntu-24.04 on Node `v22.23.5` and `v24.16.0`: each passed typecheck,
-  package `npm test` (3052 total / 3048 pass / 0 fail / 4 Windows-only skips),
+  package `npm test` (3052 total / 3048 pass / 0 fail / 4 Windows-only skips;
+  HISTORICAL),
   focused acceptance (29 total / 27 pass / 0 fail / 2 Windows-only skips),
   reference selftest and reference tests (35/35). Both root lockfiles retained
   SHA-256 `c6c5473ed65622fb23dc1f29168d109832cdac6b5adad90eea00936df354bbac`.
@@ -174,6 +184,16 @@ larger local model. No capable endpoint or API-key environment variables are
 currently available. Across the recorded runs there are zero valid cooperative
 runs; valid solo results do not establish cooperation, so marginal cooperation
 value remains unproven.
+
+**Owner decision: DEFERRED until after 0.1.0.** Rationale: the six-arm harness,
+runner and evidence surfaces are integrated, but no capable endpoint or API key
+is available here, and publishing must not depend on an empirical claim this
+environment cannot verify. Re-open when a frontier endpoint with a key, or a
+larger local model, is available and a fresh six-arm run against the final tree
+produces valid cooperative runs plus a clear marginal comparison; at that point
+the owner decides whether to revise the product thesis or keep `solo` as a
+valid outcome. This deferral does not change the evidence gap recorded above.
+
 **Other residual gaps.** No architectural refactor was implemented because the
 integration and real-model evidence did not justify one. Dedicated web acceptance
 settings and confirmed clear-key controls are integrated at `f05a719`; the visible

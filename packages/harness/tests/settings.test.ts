@@ -12,9 +12,14 @@
  */
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+
+import { resolveConfig } from "../src/config.ts";
+import { PluginManager } from "../src/plugins.ts";
+import { createServer, type ServerHandle } from "../src/server.ts";
 
 import {
   DPAPI_PREFIX,
@@ -39,8 +44,8 @@ import {
 // helpers
 // ---------------------------------------------------------------------------
 
-function tmpdir(): { root: string; cleanup: () => void } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-settings-"));
+function tmpdir(prefix = "tb-settings-"): { root: string; cleanup: () => void } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   return { root, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -99,6 +104,44 @@ function fakeCipher(): DpapiCipher & { protectedBatches: number[]; failProtect: 
       });
     },
   });
+}
+
+/** Poll for an overlap condition without sleeping on a fixed interval. */
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+async function startSettingsServer(root: string): Promise<{
+  base: string;
+  close: () => Promise<void>;
+}> {
+  const handle: ServerHandle = createServer({
+    configFactory: () => resolveConfig({ provider: "mock", mode: "consult" }),
+    webDist: null,
+    commandsDirs: [],
+    pluginsDir: path.join(root, "plugins"),
+    sessionsDir: root,
+  });
+  const server = await handle.listen("127.0.0.1", 0);
+  const port = (server.address() as AddressInfo).port;
+  return {
+    base: `http://127.0.0.1:${port}`,
+    close: () => handle.close(),
+  };
+}
+
+async function putSettings(base: string, body: unknown): Promise<number> {
+  const res = await fetch(`${base}/api/settings`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  await res.text();
+  return res.status;
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,6 +1152,122 @@ test("compaction: a role-settings save normalizes a corrupt section to absent fi
     const raw2 = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
     assert.equal(Object.hasOwn(raw2, COMPACTION_SECTION), false);
   } finally {
+    cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Atomic multi-section writes
+// ---------------------------------------------------------------------------
+
+test("write() replaces every operator section in one v1 document", () => {
+  const { root, cleanup } = tmpdir("tb-settings-sections-");
+  try {
+    const file = path.join(root, "settings.json");
+    const store = new SettingsStore(file);
+    store.write(
+      { senior: { model: "senior-model" } },
+      ["notes"],
+      [ACME],
+      { model: "helper-model" },
+      {
+        approval_policy: "edits",
+        compaction: { threshold_chars: 1234 },
+        run_budget: { max_tokens: 99 },
+        acceptance: { required: true },
+      },
+    );
+    const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, any>;
+    assert.equal(raw.version, 1);
+    assert.deepEqual(raw.approval_policy, { mode: "edits" });
+    assert.deepEqual(raw.compaction, { threshold_chars: 1234 });
+    assert.deepEqual(raw.run_budget, { max_tokens: 99 });
+    assert.deepEqual(raw.acceptance, { required: true });
+    assert.deepEqual(new SettingsStore(file).readPlugins(), ["notes"]);
+    assert.equal(new SettingsStore(file).readSubagent().model, "helper-model");
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600, "POSIX file is mode 0600");
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test("overlapping settings PUTs persist both patches without losing fields", async () => {
+  const { root, cleanup } = tmpdir("tb-settings-race-");
+  type WriteRaw = (payload: Record<string, unknown>) => void;
+  const proto = SettingsStore.prototype as unknown as { writeRaw: WriteRaw };
+  const originalWriteRaw = proto.writeRaw;
+  const originalReload = PluginManager.prototype.reload;
+  const writes: Array<Record<string, any>> = [];
+  const gates: Array<() => void> = [];
+  let reloadCount = 0;
+
+  proto.writeRaw = function (this: SettingsStore, payload: Record<string, unknown>): void {
+    writes.push(JSON.parse(JSON.stringify(payload)) as Record<string, any>);
+    return originalWriteRaw.call(this, payload);
+  };
+  // createServer's startup reload is call #1; gate the two PUT reloads so the
+  // handlers are genuinely in flight together before either writes.
+  PluginManager.prototype.reload = function (this: PluginManager): Promise<void> {
+    reloadCount += 1;
+    if (reloadCount > 1 && gates.length < 2) {
+      return new Promise<void>((resolve) => {
+        gates.push(resolve);
+      }).then(() => originalReload.call(this));
+    }
+    return originalReload.call(this);
+  };
+
+  try {
+    const srv = await startSettingsServer(root);
+    try {
+      // Ignore any writes from startup env overlays; count only the PUTs.
+      writes.length = 0;
+      const pending = Promise.all([
+        putSettings(srv.base, {
+          plugins: [],
+          senior: { model: "senior-race" },
+          approval_policy: { mode: "edits" },
+          compaction: { threshold_chars: 1234 },
+        }),
+        putSettings(srv.base, {
+          plugins: [],
+          junior: { model: "junior-race" },
+          run_budget: { max_tokens: 42 },
+          acceptance: { required: true },
+        }),
+      ]);
+      try {
+        await waitFor(() => gates.length === 2, "both settings PUTs to reload plugins");
+        for (const release of gates.splice(0)) release();
+        const statuses = await pending;
+        assert.deepEqual(statuses, [200, 200]);
+
+        assert.equal(writes.length, 2, "one atomic document write per PUT");
+        const raw = JSON.parse(fs.readFileSync(path.join(root, "settings.json"), "utf-8")) as Record<string, any>;
+        assert.equal(raw.version, 1);
+        assert.equal(raw.senior.model, "senior-race");
+        assert.equal(raw.junior.model, "junior-race");
+        assert.deepEqual(raw.approval_policy, { mode: "edits" });
+        assert.deepEqual(raw.compaction, { threshold_chars: 1234 });
+        assert.deepEqual(raw.run_budget, { max_tokens: 42 });
+        assert.deepEqual(raw.acceptance, { required: true });
+        assert.deepEqual(raw.plugins, []);
+        assert.deepEqual(
+          fs.readdirSync(root).filter((name) => name.includes(".tmp")),
+          [],
+          "no temp file leaks",
+        );
+      } finally {
+        for (const release of gates.splice(0)) release();
+      }
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    PluginManager.prototype.reload = originalReload;
+    proto.writeRaw = originalWriteRaw;
     cleanup();
   }
 });

@@ -40,6 +40,30 @@ import {
   type CliIO,
 } from "./args.ts";
 
+const SERVE_PORT_MIN = 1;
+const SERVE_PORT_MAX = 65535;
+const SERVE_WORKERS_MIN = 1;
+const SERVE_WORKERS_MAX = 1024;
+
+function parseServeInteger(raw: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
+}
+
+function reportServeIntegerProblem(
+  label: "port" | "workers",
+  raw: string,
+  min: number,
+  max: number,
+  io: CliIO,
+): number {
+  io.error(`[error] invalid ${label}: ${raw} (use an integer from ${min} to ${max})`);
+  io.error(`Usage: ${commandUsage("serve")}`);
+  io.error("Run 'two-brothers serve --help'.");
+  return 2;
+}
+
 export async function doServe(
   argv: string[],
   io: CliIO,
@@ -70,12 +94,23 @@ export async function doServe(
   const budgetProblem = runBudgetCliProblem(values);
   if (budgetProblem !== null) return reportRunBudgetCliProblem("serve", budgetProblem, io);
   const host = values.host ?? "127.0.0.1";
-  const port = Number.parseInt(values.port ?? "8600", 10);
-  if (!Number.isFinite(port)) {
-    io.error(`[error] invalid port: ${String(values.port)}`);
-    return 2;
+  const portRaw = String(values.port ?? "8600");
+  const port = parseServeInteger(portRaw, SERVE_PORT_MIN, SERVE_PORT_MAX);
+  const workersRaw = values.workers !== undefined ? String(values.workers) : undefined;
+  let workers: number | undefined;
+  if (workersRaw !== undefined) {
+    const parsedWorkers = parseServeInteger(workersRaw, SERVE_WORKERS_MIN, SERVE_WORKERS_MAX);
+    if (parsedWorkers === null) {
+      return reportServeIntegerProblem(
+        "workers",
+        workersRaw,
+        SERVE_WORKERS_MIN,
+        SERVE_WORKERS_MAX,
+        io,
+      );
+    }
+    workers = parsedWorkers;
   }
-  const workers = values.workers !== undefined ? Number.parseInt(values.workers, 10) : undefined;
   // Opt-in startup retention: absent means no automatic deletion. The value is
   // a positive whole number of days; gc's duration syntax stays a CLI-only
   // convenience for the manual command.
@@ -142,6 +177,9 @@ export async function doServe(
     approvalPolicy = normalized;
     const warning = approvalModeWarning(normalized);
     if (warning !== null) io.error(`[warn] ${warning}`);
+  }
+  if (port === null) {
+    return reportServeIntegerProblem("port", portRaw, SERVE_PORT_MIN, SERVE_PORT_MAX, io);
   }
   const thinkingProblem = thinkingBudgetProblem(values);
   if (thinkingProblem !== null) return reportThinkingBudgetProblem("serve", thinkingProblem, io);

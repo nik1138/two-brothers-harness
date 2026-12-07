@@ -4,6 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { sanitizePayload } from "../src/harness.ts";
+import { SharedContext } from "../src/context.ts";
+import { MockProvider } from "../src/provider.ts";
 import {
   createMessage,
   parseModelOutput,
@@ -116,4 +118,44 @@ test("bad review verdict becomes revise", () => {
 test("unknown keys are dropped", () => {
   const out = sanitizePayload("message", { text: "hi", bogus: 1 }, "t");
   assert.deepEqual(Object.keys(out).sort(), ["text"]);
+});
+
+test("mock references the last user message or consult in a resumed context", async () => {
+  const context = new SharedContext();
+  context.append(createMessage(1, "user", "senior", "message", { text: "first task" }));
+  context.append(createMessage(2, "user", "senior", "message", { text: "second task" }));
+  context.append(createMessage(3, "senior", "junior", "consult", {
+    task: "latest consult task",
+    ask: "proceed",
+  }));
+
+  const reply = await new MockProvider().chat(
+    [{ role: "user", content: context.renderTranscript() }],
+    "proposal",
+  );
+  const payload = JSON.parse(reply) as { title: string; answer: string };
+  assert.equal(payload.title, "Plan for «latest consult task»");
+  assert.ok(payload.answer.includes("latest consult task"));
+  assert.ok(!payload.answer.includes("first task"));
+});
+
+test("mock ignores a subagent tool-call consult after a human task", async () => {
+  const context = new SharedContext();
+  context.append(createMessage(1, "user", "senior", "message", { text: "human steer task" }));
+  context.append(createMessage(2, "senior", "junior", "consult", {
+    task: JSON.stringify({ tool: "subagent", name: "helper", task: "ignore this tool call" }),
+    ask: "proceed",
+  }));
+
+  const transcript = context.renderTranscript();
+  assert.ok(transcript.includes("subagent"));
+
+  const reply = await new MockProvider().chat(
+    [{ role: "user", content: transcript }],
+    "proposal",
+  );
+  const payload = JSON.parse(reply) as { title: string; answer: string };
+  assert.equal(payload.title, "Plan for «human steer task»");
+  assert.ok(payload.answer.includes("human steer task"));
+  assert.ok(!payload.answer.includes("subagent"));
 });

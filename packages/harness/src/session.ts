@@ -29,6 +29,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Message } from "./protocol.ts";
+import { reserveMessageIds } from "./protocol.ts";
 import { SharedContext } from "./context.ts";
 
 export class SessionError extends Error {
@@ -498,6 +499,9 @@ export function restoreContextResult(store: SessionStore): RestoreContextResult 
   for (const msg of result.events) {
     loaded.append(msg); // validates; throws on a bad envelope
   }
+  // Restored ids already exist on disk: reserve them so the next generated id
+  // cannot collide (a fresh process restarts its counter at 1).
+  reserveMessageIds(loaded.events.map((event) => event.id));
   const ctx = new SharedContext(store);
   ctx.events = loaded.events;
   return {

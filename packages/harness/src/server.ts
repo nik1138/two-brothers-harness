@@ -457,6 +457,7 @@ import {
   type PersistedCompactionSettings,
   type PersistedRunBudgetSettings,
   type PluginSelection,
+  type SettingsWriteSections,
   type ProviderPreset,
 } from "./settings_store.ts";
 import { discoverSkills, type SkillCatalog } from "./skills.ts";
@@ -484,6 +485,8 @@ import {
   type LiveTokenHook,
   type PersistHook,
   type PublicRuntimeSettings,
+  type RuntimeSettingsSnapshot,
+  type RuntimeSubagentSnapshot,
   type RoleEndpoint,
   normalizeUsageByRole,
   usageByRoleFromEvents,
@@ -1121,7 +1124,9 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
   // after every settings change carrying a `plugins` section; a broken
   // plugin logs a warning and is skipped — never breaks startup. The
   // selection doubles as the load-time settings source for per-plugin options.
-  const plugins = new PluginManager(options.pluginsDir, pluginSelection);
+  // Strict opt-in: only selected code is imported; unselected files stay
+  // visible through metadata-only discovery in GET /api/plugins.
+  const plugins = new PluginManager(options.pluginsDir, pluginSelection, { selectedOnly: true });
   const pluginsReady = plugins.reload();
 
   // Skill discovery is re-run on demand (a run, `GET /api/skills`), so a new
@@ -3567,25 +3572,41 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
           throw new HttpError(400, errorDetail(exc));
         }
       }
-      let updated: PublicRuntimeSettings;
-      try {
+      // Validate roles/helper before any plugin mutation: an invalid body must
+      // stay a 400 with no side effects. The detached RuntimeSettings is seeded
+      // from deep snapshots and never touches `state`.
+      const stagePatch = (): RuntimeSettings => {
+        const previousSettings: RuntimeSettingsSnapshot = state.settings.snapshot();
+        const previousSubagent: RuntimeSubagentSnapshot = state.settings.snapshotSubagent();
+        const stagingStore = {
+          read: () => previousSettings,
+          readSubagent: () => previousSubagent,
+        } as unknown as SettingsStore;
+        const staged = new RuntimeSettings(stagingStore);
         if (body.subagent !== undefined) {
           // Validate the provider/effort fields on a copy before any mutation;
           // the route's role save below must not half-apply a bad helper route.
-          state.settings.validateSubagentPatch(body.subagent);
+          staged.validateSubagentPatch(body.subagent);
         }
-        updated = state.settings.update(body);
-        if (body.subagent !== undefined) state.settings.applySubagentInMemory(body.subagent);
+        staged.applyInMemory(body);
+        if (body.subagent !== undefined) staged.applySubagentInMemory(body.subagent);
+        return staged;
+      };
+      try {
+        stagePatch();
       } catch (exc) {
         if (exc instanceof SettingsWriteRefusedError) throw exc;
         throw new HttpError(400, errorDetail(exc));
       }
+      const previousPluginSelection = [...state.pluginSelection];
+      const previousSavedPluginSelection = [...savedPluginSelection];
+      let nextSavedPluginSelection = savedPluginSelection;
       if (pluginsPatch !== null) {
         // Saves replace the stored list; the deprecated per-role env aliases
         // are an overlay on top and stay out of the file, like other
         // `TWO_BROTHERS_*` env values.
-        savedPluginSelection = [...pluginsPatch];
-        const effective = [...savedPluginSelection];
+        nextSavedPluginSelection = [...pluginsPatch];
+        const effective = [...nextSavedPluginSelection];
         addPluginNames(effective, envPluginSelectionNames());
         state.pluginSelection = effective;
         // Per-plugin options travel inside `{path, options}` entries: hand
@@ -3595,55 +3616,53 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
         state.plugins.setSettings(effective);
         await state.plugins.reload();
       }
-      // Persist the plugin selection; role settings were already persisted by
-      // RuntimeSettings.update (env-pinned fields stripped by the store).
-      // Writing the list shape also drops any legacy per-role keys on disk.
-      state.settingsStore.write(
-        state.settings.snapshot(),
-        savedPluginSelection,
-        undefined,
-        state.settings.snapshotSubagent(),
-      );
-      if (approvalPatch !== null) {
-        // Persist AFTER the role/plugin save: that write preserves an existing
-        // `approval_policy` section, and the policy write then reads it back
-        // so every other section survives. A failed write is a 500 (the
-        // response never claims a mode settings.json does not carry).
-        try {
-          state.settingsStore.writeApprovalPolicy(approvalPatch);
-        } catch (exc) {
-          if (exc instanceof SettingsWriteRefusedError) throw exc;
-          throw new HttpError(500, `could not persist the approval policy: ${errorDetail(exc)}`);
-        }
+      // Re-stage after the awaited reload so overlapping PUTs build on the
+      // latest committed in-memory roles. `state.settings` is still untouched
+      // until the atomic write below succeeds.
+      let updated: PublicRuntimeSettings;
+      let stagedSettings: RuntimeSettings;
+      try {
+        stagedSettings = stagePatch();
+        updated = stagedSettings.public();
+      } catch (exc) {
+        if (exc instanceof SettingsWriteRefusedError) throw exc;
+        throw new HttpError(400, errorDetail(exc));
       }
-      if (compactionPatch !== null) {
-        // Same after-the-save rule for the compaction budgets: the store write
-        // above preserves the section and this strict write replaces it. A
-        // failed write is a 500 (the response never claims budgets the file
-        // does not carry).
-        try {
-          state.settingsStore.writeCompaction(compactionPatch);
-        } catch (exc) {
-          if (exc instanceof SettingsWriteRefusedError) throw exc;
-          throw new HttpError(500, `could not persist the compaction settings: ${errorDetail(exc)}`);
+      // One atomic document for every changed section. Absent sections are
+      // omitted so the store keeps its preserve-when-absent rules; present
+      // ones replace their section (an empty object clears budgets/acceptance).
+      const sections: SettingsWriteSections = {
+        ...(approvalPatch !== null ? { approval_policy: approvalPatch } : {}),
+        ...(compactionPatch !== null ? { compaction: compactionPatch } : {}),
+        ...(runBudgetPatch !== null ? { run_budget: runBudgetPatch } : {}),
+        ...(acceptancePatch !== null ? { acceptance: acceptancePatch } : {}),
+      };
+      try {
+        state.settingsStore.write(
+          stagedSettings.snapshot(),
+          nextSavedPluginSelection,
+          undefined,
+          stagedSettings.snapshotSubagent(),
+          sections,
+        );
+      } catch (exc) {
+        // The role/helper mirrors were never staged on `state`, and the
+        // approval/compaction/budget/acceptance views re-read the untouched
+        // document. Roll back the plugin mirrors staged above so every
+        // in-memory setting agrees with the persisted file on a failed write.
+        if (pluginsPatch !== null) {
+          savedPluginSelection = previousSavedPluginSelection;
+          state.pluginSelection = previousPluginSelection;
+          state.plugins.setSettings(previousPluginSelection);
         }
+        if (exc instanceof SettingsWriteRefusedError) throw exc;
+        throw new HttpError(500, `could not persist settings: ${errorDetail(exc)}`);
       }
-      if (runBudgetPatch !== null) {
-        try {
-          state.settingsStore.writeRunBudget(runBudgetPatch);
-        } catch (exc) {
-          if (exc instanceof SettingsWriteRefusedError) throw exc;
-          throw new HttpError(500, `could not persist the run budget: ${errorDetail(exc)}`);
-        }
-      }
-      if (acceptancePatch !== null) {
-        try {
-          state.settingsStore.writeAcceptance(acceptancePatch);
-        } catch (exc) {
-          if (exc instanceof SettingsWriteRefusedError) throw exc;
-          throw new HttpError(500, `could not persist the acceptance settings: ${errorDetail(exc)}`);
-        }
-      }
+      // Commit only after the atomic save: the body was already validated
+      // against the same snapshot, so these in-memory patches cannot fail.
+      state.settings.applyInMemory(body);
+      if (body.subagent !== undefined) state.settings.applySubagentInMemory(body.subagent);
+      savedPluginSelection = nextSavedPluginSelection;
       return {
         ...updated,
         subagent: state.settings.publicSubagent(),
@@ -3738,6 +3757,10 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       const loaded = state.plugins.plugins.get(name);
       const bundle = state.plugins.bundles.get(name);
       const failed = state.plugins.errors.find((entry) => entry.plugin === name);
+      // Strict opt-in leaves unselected code unimported; the metadata-only
+      // scan still knows the name, so it is "discovered but not enabled"
+      // rather than unknown (and needs no import to answer that).
+      const discovered = state.plugins.codePluginFiles.has(name);
       if (loaded === undefined && bundle === undefined) {
         if (failed !== undefined) {
           throw new HttpError(
@@ -3745,7 +3768,11 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
             `plugin ${JSON.stringify(name)} is unavailable: ${errorDetail(failed.error)}`,
           );
         }
-        throw new HttpError(404, `unknown plugin: ${JSON.stringify(name)}`);
+        if (!discovered) throw new HttpError(404, `unknown plugin: ${JSON.stringify(name)}`);
+        throw new HttpError(
+          409,
+          `plugin ${JSON.stringify(name)} is not enabled; enable it before saving options`,
+        );
       }
       if (loaded === undefined && bundle !== undefined) {
         throw new HttpError(
@@ -3785,6 +3812,8 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       // Replace (or append) the `{path, options}` entry in the persisted
       // selection; plain-name entries for this plugin upgrade to the object
       // form. Env overlay names keep riding on top and stay out of the file.
+      const previousSavedPluginSelection = [...savedPluginSelection];
+      const previousPluginSelection = [...state.pluginSelection];
       const next: PluginSelection = [];
       let replaced = false;
       for (const entry of savedPluginSelection) {
@@ -3805,12 +3834,20 @@ export function createServer(options: ServerOptions = {}): ServerHandle {
       state.pluginSelection = effective;
       state.plugins.setSettings(effective);
       await state.plugins.reload();
-      state.settingsStore.write(
-        state.settings.snapshot(),
-        savedPluginSelection,
-        undefined,
-        state.settings.snapshotSubagent(),
-      );
+      try {
+        state.settingsStore.write(
+          state.settings.snapshot(),
+          savedPluginSelection,
+          undefined,
+          state.settings.snapshotSubagent(),
+        );
+      } catch (exc) {
+        // Keep the in-memory mirrors aligned with the untouched document.
+        savedPluginSelection = previousSavedPluginSelection;
+        state.pluginSelection = previousPluginSelection;
+        state.plugins.setSettings(previousPluginSelection);
+        throw exc;
+      }
       const applied = state.plugins.plugins.get(name);
       return { name, options: applied ? { ...applied.options } : {} };
     }),

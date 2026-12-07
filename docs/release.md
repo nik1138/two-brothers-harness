@@ -58,9 +58,16 @@ workaround to their web-build stages only).
    lane must report its command, count and PASS; one FAIL blocks publishing.
    The rehearsal above is the single-machine counterpart, not a replacement.
 
-   Latest recorded gate evidence — **0.1.0 release prep, 2026-12-06 at
-   `8b54413`** (Windows, gate PATH Node v24.13.0/npm 11.21.2; default PATH
-   Node v22.23.4/npm 10.9.9): the one-command rehearsal reached **steps 1-3
+   Latest recorded gate evidence — **0.1.0 release prep, as of 2026-12-07:
+   the hardened working tree on `465ae0a` (uncommitted hardening on top of
+   `8b54413`; HEAD is still `465ae0a`, so the hardening is not committed)**
+   (Windows, gate PATH Node v24.13.0/npm 11.21.2; default PATH
+   Node v22.23.4/npm 10.9.9). **Final verification on the hardened tree:**
+   `npm run typecheck` clean (exit 0); full package suite `npm test`
+   **3 493 total / 3 479 pass / 0 fail / 0 cancelled / 14 skipped** (exit 0,
+   log `.tmp/final-full.log`); reference `node tests/run-all.ts` **37 total /
+   37 pass / 0 fail / 0 skipped**; web `npm test` **947/947** plus a successful
+   `npm run build`. Separately, the one-command rehearsal reached **steps 1-3
    PASS** only — clean tree, build + pinned/runtime dependency checks, and an
    offline smoke covering package typecheck/build, the package suite,
    hermetic CLI E2E sources, faults, dist selftest, protocol reference
@@ -68,26 +75,35 @@ workaround to their web-build stages only).
    this WorkBuddy sandbox's safe-delete shim rejected `npm pack`'s
    `rmSync('dist', {recursive:true})` with
    `SAFE_DELETE_BULK_CONFIRM_REQUIRED` (727 files, threshold 50); steps 5-7
-   were not reached, so **no full-rehearsal PASS is recorded**. Standalone
-   gates on this commit: tarball smoke **PASS 7/7** and `npm run pack:check`
-   exit 0 (`publint` "All good!", `attw` ESM/bundler green). Independent CLI
-   lane: `node e2e/cli.ts` **20/20**, `node e2e/cli.ts --dist` **20/20**,
-   `node e2e/faults.ts` **7/7**, `node dist/selftest.js` PASS, and
-   `npm run test:spawn` **3471 total / 3457 pass / 0 fail / 14 skipped**.
-   Independent browser matrix is **ENVIRONMENT-BLOCKED**: 100 total /
+   were not reached, so **no full-rehearsal PASS is recorded**. The counts
+   below in this paragraph are **HISTORICAL and valid for `8b54413` only**.
+   Standalone gates on `8b54413`: tarball smoke **PASS 7/7** and
+   `npm run pack:check` exit 0 (`publint` "All good!", `attw` ESM/bundler
+   green). Independent CLI lane on `8b54413`: `node e2e/cli.ts` **20/20**,
+   `node e2e/cli.ts --dist` **20/20**, `node e2e/faults.ts` **7/7**,
+   `node dist/selftest.js` PASS, and `npm run test:spawn` **3471 total /
+   3457 pass / 0 fail / 14 skipped**. Independent browser matrix is
+   **ENVIRONMENT-BLOCKED**: 100 total /
    50 pass / 49 fail / 1 expected `real` SKIP — 48 failures were the
    sandbox safe-delete guard on `.e2e-tmp` cleanup and 1 a transient
    server-readiness failure; no product assertion failures were observed,
    and an isolated `TWO_BROTHERS_E2E_ONLY=stop` rerun passed **2/2** (`stop`,
    `stop-switch-leak`). Linux/WSL is **BLOCKED**: `wsl.exe` is denied by the
-   sandbox security policy, so no Linux suite ran on this commit; older WSL
+   sandbox security policy, so no Linux suite ran for either tree; older WSL
    evidence in `docs/distribution-readiness.md` does not cover it. Metadata
    audit: package version 0.1.0 consistent across lockfiles, `[0.1.0]`
    CHANGELOG present, README/quickstart correctly still say 0.0.2 until
    publish, tags only `v0.0.1`/`v0.0.2`, npm registry `latest` and `next`
-   both 0.0.2, `main` ahead of `origin/main` by 9 commits (push not done),
-   no `v0.1.0` tag. The full rehearsal must be re-run outside this sandbox
+   both 0.0.2, no `v0.1.0` tag. At publish time, verify
+   `git rev-list --count origin/main..HEAD` and push all local commits before
+   publishing. The full rehearsal must be re-run outside this sandbox
    before publishing.
+
+   Deferred requirements (not release gates): multi-question clarification is
+   `docs/design-review.md` limitation #4; unproven real-model cooperation value
+   is `docs/distribution-readiness.md` "Still open". Both carry an explicit
+   owner decision to defer until after 0.1.0.
+
 4. Push and confirm CI green on the ubuntu Node 22/24 matrix and the
    `windows-latest` Node 24 leg.
 5. Only then follow the publishing checklist below (tag + workflow).
@@ -141,9 +157,10 @@ CHANGELOG and lockfiles are already cut in the final release-candidate commit.
 
 1. Confirm `packages/harness/package.json` is `0.1.0`, the tree is clean
    (`git status --short` empty) and `git log -1 --oneline` is the final
-   release-candidate commit. Gate evidence below was collected on code commit
-   `8b54413`; later prep commits are docs/workflow only. `main` is ahead of
-   `origin/main`, so a push is required first; no `v0.1.0` tag exists yet.
+   release-candidate commit. Gate evidence below includes `8b54413` plus the
+   hardened working tree on `465ae0a`; the hardening fixes are uncommitted, so
+   commit them before publishing. `main` is ahead of `origin/main`, so a push
+   is required first; no `v0.1.0` tag exists yet.
 2. Run the full rehearsal on that commit:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-rehearsal.ps1`
    (or its steps individually: `scripts/smoke-test.ps1`,

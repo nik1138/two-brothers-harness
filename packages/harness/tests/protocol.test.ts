@@ -13,6 +13,16 @@ import {
   validateMessage,
 } from "../src/protocol.ts";
 
+const VALID_PAYLOADS: Array<[string, Record<string, unknown>]> = [
+  ["consult", { task: "t", ask: "a", expect: "proposal", deadline_hint: "today" }],
+  ["proposal", { title: "P", answer: "A", rationale: "R", risks: [], confidence: 0.7, asks: [] }],
+  ["delegation", { work: "W", acceptance: ["done"], return: "deliverable", notes: "" }],
+  ["deliverable", { result: "R", artifacts: [], notes: "", confidence: 0.8 }],
+  ["review", { verdict: "accept", notes: "", points: [] }],
+  ["decision", { decision: "D", rationale: "", confidence: 0.7, dissent: null, accepted_proposals: [] }],
+  ["message", { text: "hi" }],
+];
+
 test("valid message passes validation", () => {
   const msg = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
   assert.deepEqual(validateMessage(msg), []);
@@ -52,6 +62,84 @@ test("unknown payload key is rejected", () => {
     bogus: 1,
   });
   assert.ok(validateMessage(msg).some((e) => e.includes("not allowed")));
+});
+
+test("id must be a non-empty string", () => {
+  const msg = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
+  msg.id = "";
+  assert.ok(validateMessage(msg).some((e) => e.includes("invalid 'id'")));
+});
+
+test("invalid version is rejected", () => {
+  const msg = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
+  msg.v = 2;
+  assert.ok(validateMessage(msg).some((e) => e.includes("invalid 'v'")));
+});
+
+test("seq must be a positive integer", () => {
+  for (const seq of [0, -1, 1.5, "1"]) {
+    const msg = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
+    msg.seq = seq as unknown as number;
+    assert.ok(
+      validateMessage(msg).some((e) => e.includes("invalid 'seq'")),
+      `seq ${String(seq)} should be rejected`,
+    );
+  }
+});
+
+test("ts must be an ISO-8601 UTC timestamp", () => {
+  for (const ts of ["not-a-date", "2026-10-24T13:50:00", "2026-10-24T13:50:00+02:00", "2026-10-24T13:50Z"]) {
+    const msg = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
+    msg.ts = ts;
+    assert.ok(
+      validateMessage(msg).some((e) => e.includes("invalid 'ts'")),
+      `ts ${ts} should be rejected`,
+    );
+  }
+  const withMillis = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
+  withMillis.ts = "2026-10-24T13:50:00.123Z";
+  assert.deepEqual(validateMessage(withMillis), []);
+});
+
+test("extra envelope fields are rejected", () => {
+  const msg = createMessage(1, "senior", "junior", "consult", { task: "t", ask: "a" });
+  (msg as unknown as Record<string, unknown>).bogus = 1;
+  assert.ok(validateMessage(msg).some((e) => e.includes("envelope.bogus is not allowed")));
+});
+
+test("extra payload keys are rejected for every kind", () => {
+  assert.deepEqual(VALID_PAYLOADS.map(([kind]) => kind), [...KINDS]);
+  for (const [kind, payload] of VALID_PAYLOADS) {
+    const msg = createMessage(1, "senior", "junior", kind, { ...payload, bogus: 1 });
+    assert.ok(
+      validateMessage(msg).some((e) => e.includes("payload.bogus is not allowed")),
+      `extra payload key should be rejected for ${kind}`,
+    );
+  }
+});
+
+test("all seven kinds produce valid messages", () => {
+  for (const [kind, payload] of VALID_PAYLOADS) {
+    const msg = createMessage(1, "senior", "junior", kind, payload);
+    assert.deepEqual(validateMessage(msg), [], `valid ${kind} message`);
+  }
+});
+
+test("generated ids are unique and explicit ids are de-duplicated", () => {
+  const generated = Array.from({ length: 5 }, () =>
+    createMessage(1, "senior", "junior", "message", { text: "hi" }),
+  );
+  const ids = generated.map((msg) => msg.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) assert.match(id, /^msg-[0-9a-f]{8}$/);
+
+  const first = createMessage(1, "senior", "junior", "message", { text: "hi" }, "explicit-id");
+  const second = createMessage(1, "senior", "junior", "message", { text: "hi" }, "explicit-id");
+  assert.equal(first.id, "explicit-id");
+  assert.notEqual(second.id, first.id);
+  assert.ok(second.id.startsWith("explicit-id-"));
+  assert.ok(!ids.includes(second.id));
+  assert.deepEqual(validateMessage(second), []);
 });
 
 test("enum values are enforced", () => {

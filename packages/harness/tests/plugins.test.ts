@@ -91,6 +91,15 @@ function makePluginsDir(files: Record<string, string>): {
   return tmp;
 }
 
+/** Persist the shared selection before startup: `serve` imports only selected code. */
+function seedSelection(sessionsDir: string, plugins: string[]): void {
+  fs.writeFileSync(
+    path.join(sessionsDir, "settings.json"),
+    JSON.stringify({ plugins, version: 1 }),
+    "utf-8",
+  );
+}
+
 const GOOD_PLUGIN = [
   'export function register(ctx) {',
   '  ctx.set_description("A good test plugin");',
@@ -1021,8 +1030,11 @@ interface PluginsView {
 
 test("GET /api/plugins lists discovered plugins and load errors", async () => {
   const dir = makePluginsDir({ "good.ts": GOOD_PLUGIN, "broken.ts": BROKEN_PLUGIN });
+  const sessions = tmpdir("tb-sessions-");
+  // Strict opt-in: both fixtures must be selected to be imported and fail/succeed.
+  seedSelection(sessions.root, ["good", "broken"]);
   try {
-    const srv = await startServer({ pluginsDir: dir.root });
+    const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
     try {
       const res = await api<PluginsView>(srv.base, "GET", "/api/plugins");
       assert.equal(res.status, 200);
@@ -1062,6 +1074,7 @@ test("GET /api/plugins lists discovered plugins and load errors", async () => {
     }
   } finally {
     dir.cleanup();
+    sessions.cleanup();
   }
 });
 
@@ -1465,6 +1478,8 @@ test("PUT /api/plugins/{name}/options: 404 unknown, 400 bundle, 409 broken", asy
     "utf-8",
   );
   const sessions = tmpdir("tb-sessions-");
+  // Select the broken fixture so its load error remains observable under strict opt-in.
+  seedSelection(sessions.root, ["broken"]);
   try {
     const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
     try {
@@ -1667,6 +1682,8 @@ test("POST /api/plugins/reload picks up an on-disk edit and keeps selection", as
 test("POST /api/plugins/reload clears a fixed plugin error", async () => {
   const dir = makePluginsDir({ "broken.ts": BROKEN_PLUGIN });
   const sessions = tmpdir("tb-sessions-");
+  // The error case only exists when the plugin is selected/imported.
+  seedSelection(sessions.root, ["broken"]);
   try {
     const srv = await startServer({ pluginsDir: dir.root, sessionsDir: sessions.root });
     try {
@@ -1709,8 +1726,11 @@ test("POST /api/plugins/reload reports diagnostics when present and omits when n
       "",
     ].join("\n"),
   });
+  const sessions = tmpdir("tb-sessions-");
+  // Deprecation notes come from register(ctx), so the fixture must be selected.
+  seedSelection(sessions.root, ["legacy"]);
   try {
-    const srv = await startServer({ pluginsDir: withDiag.root });
+    const srv = await startServer({ pluginsDir: withDiag.root, sessionsDir: sessions.root });
     try {
       const res = await api<PluginsView>(srv.base, "POST", "/api/plugins/reload");
       assert.equal(res.status, 200);
@@ -1738,6 +1758,7 @@ test("POST /api/plugins/reload reports diagnostics when present and omits when n
     }
   } finally {
     withDiag.cleanup();
+    sessions.cleanup();
   }
 });
 

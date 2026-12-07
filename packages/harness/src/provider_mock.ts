@@ -12,6 +12,58 @@ function clip(text: string, limit = 120): string {
   return collapsed.length <= limit ? collapsed : collapsed.slice(0, limit - 1) + "…";
 }
 
+/** True when a consult task is an internal JSON tool-call payload. */
+function isToolCallConsultTask(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("{")) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof (parsed as Record<string, unknown>).tool === "string"
+    );
+  } catch {
+    // Rendered transcripts clip long payloads, so the JSON may end in "…".
+    return /^\{\s*"tool"\s*:\s*"[^"]+"/.test(trimmed);
+  }
+}
+
+/**
+ * Recover the current task from a rendered transcript. Both mocks use the same
+ * event-line scan: the last genuine task message or non-tool consult wins.
+ * Tool-call consults, repair notes and operator steers are not tasks.
+ */
+function taskFromTranscript(text: string): string {
+  const marker = "\nContext events:\n";
+  const markerAt = text.indexOf(marker);
+  if (markerAt === -1) return extractTask(text);
+  let task = "";
+  const pattern = /^\[(\d+)\] \[([^\]]+) -> ([^\]]+)\] ([a-z_]+): (.+)$/;
+  for (const line of text.slice(markerAt + marker.length).split("\n")) {
+    const match = pattern.exec(line);
+    if (match === null) continue;
+    const from = match[2];
+    const kind = match[4];
+    if (!((from === "user" && kind === "message") || kind === "consult")) continue;
+    try {
+      const payload = JSON.parse(match[5]) as Record<string, unknown>;
+      const value = kind === "consult" ? payload.task : payload.text;
+      if (typeof value !== "string") continue;
+      if (
+        from === "user" &&
+        (value.includes("[[REPAIR_REQUEST]]") || value.startsWith("[[OPERATOR STEER]] "))
+      ) continue;
+      if (kind === "consult" && isToolCallConsultTask(value)) continue;
+      task = value;
+    } catch {
+      // An unparseable payload keeps the previous task.
+    }
+  }
+  return task || extractTask(text);
+}
+
 /**
  * One scripted step for MockProvider's tool-calling mode: either a tool call
  * the model "makes" or a plain-text reply. Steps are consumed in order by
@@ -113,7 +165,7 @@ export class MockProvider implements Provider {
   }
 
   private buildPayload(text: string, kind: string): string {
-    const task = extractTask(text);
+    const task = taskFromTranscript(text);
     const quoted = task ? clip(task) : "(no task)";
 
     let payload: Record<string, unknown>;

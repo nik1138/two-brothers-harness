@@ -40,10 +40,15 @@ The script runs:
 11. the `web/` build
 
 Expected final line: `SMOKE TEST: PASS`. It is an offline pre-flight, not the
-whole product gate — run the package gates below for that. On the latest
-recorded validation run (commit `9f353c4`) the smoke gate passed with the
-package suite at 2 488 tests (2 480 pass, 0 fail, 8 skips), fault injection
-7/7 and the hermetic server suites 4/4.
+whole product gate — run the package gates below for that. **HISTORICAL:**
+the `9f353c4` run (smoke gate PASS, package suite 2 488 tests: 2 480 pass,
+0 fail, 8 skips; fault injection 7/7; hermetic server suites 4/4) is older
+evidence, not the current release gate. For current 0.1.0 release evidence
+see `docs/release.md`: hardened working tree on `465ae0a` (uncommitted
+hardening on top of `8b54413`), as of 2026-12-07, package suite
+3 493 total / 3 479 pass / 0 fail / 14 skipped, web 947/947,
+CLI E2E 20/20. The sandbox-blocked full rehearsal and browser matrix are not
+recorded as passed.
 
 Stop a local `serve`/web backend that uses `packages/harness/sessions` before
 running the gate: the TUI tests take the same single-writer lock, and a live
@@ -166,17 +171,23 @@ npm test                # in-process node:test runner
 npm run test:spawn      # node --test tests/ (child processes allowed)
 ```
 
-On the canonical integrated run for this round — validated at commit
-`9f353c4` (the goal-integration code merge; the docs-only cleanup `92af62a`
-after it does not change tested code) — the package suite is
+**HISTORICAL:** the canonical integrated run for this round was validated at
+commit `9f353c4` (the goal-integration code merge; the docs-only cleanup
+`92af62a` after it does not change tested code): the package suite was
 **2 488 tests: 2 480 pass, 0 fail, 8 skipped** (exit 0) in both `npm test`
-and `npm run test:spawn`; the eight skips are environment/platform-gated and
+and `npm run test:spawn`; the eight skips were environment/platform-gated and
 never failures. `npm run typecheck`
-and `npm run build` pass, the hermetic CLI E2E is 19/19 on sources and 19/19
+and `npm run build` passed, the hermetic CLI E2E was 19/19 on sources and 19/19
 against `--dist`; the tarball smoke (7/7, `pack:check` passing) was last run
 at `3fe647f` and not re-run for the goal wave. The tarball smoke pins its own consumer manifest inside the temp dir, so it also
 passes when `TEMP`/`TMP` points inside the checkout (the documented Windows
 Vite workaround).
+
+For current 0.1.0 release evidence see `docs/release.md`: hardened working
+tree on `465ae0a` (uncommitted hardening on top of `8b54413`), as of
+2026-12-07, package suite **3 493 total / 3 479 pass / 0 fail / 14 skipped**,
+web **947/947**, CLI E2E **20/20** (sources and `--dist`). The sandbox-blocked
+full rehearsal and browser matrix are not recorded as passed.
 
 Wave 24 added or extended, all hermetic: `tests/usagecache.test.ts`
 (cache-write usage extraction/merge/tracking, cache-aware estimation and the

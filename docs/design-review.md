@@ -77,6 +77,14 @@ limitation #2).
 `--max-rounds` limits revise rounds, but the senior cannot ask several
 questions in a row or clarify details without a new revise cycle.
 
+**Owner decision: DEFERRED until after 0.1.0.** Rationale: the current
+single-question revise cycle is bounded and tested; multi-question clarification
+would change the protocol and review-loop contract, so it should not land in
+the release candidate. Re-open when an operator-reported task cannot be clarified
+within the existing revise budget and a bounded multi-question change can be
+specified and tested without weakening the G1-G4 guardrails. No feature work is
+planned for 0.1.0.
+
 ### 5. Request/response provider only
 
 No streaming, no retry/backoff, no fallback to another model on 429/5xx.

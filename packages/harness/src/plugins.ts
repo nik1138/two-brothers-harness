@@ -1121,6 +1121,38 @@ export function pluginSelectionNames(
 }
 
 /**
+ * Metadata-only code-plugin discovery: name -> absolute module path for every
+ * plugin file in `pluginsDir`. No module is imported and no `register(ctx)`
+ * runs, so the strict opt-in server view can list unselected plugins without
+ * executing their code. Fail-soft like `loadPlugins`: a missing or unreadable
+ * directory is simply empty.
+ */
+export function discoverCodePluginFiles(pluginsDir: string): Map<string, string> {
+  const files = new Map<string, string>();
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(pluginsDir);
+  } catch {
+    return files;
+  }
+  if (!stat.isDirectory()) return files;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(pluginsDir, { withFileTypes: true });
+  } catch {
+    return files;
+  }
+  const names = entries
+    .filter((entry) => entry.isFile() && PLUGIN_FILE_RE.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  for (const fileName of names) {
+    files.set(fileName.replace(/\.[^.]+$/, ""), path.join(pluginsDir, fileName));
+  }
+  return files;
+}
+
+/**
  * Check a plugin's declared options against its optional exported
  * `configSchema` (the `toolschema.ts` subset).
  *
@@ -1212,9 +1244,11 @@ export function validatePluginOptions(
  * persisted/env selection. It is not an error for a directory to hold
  * unselected plugins: they are skipped silently (the caller's selection is
  * the single source of truth, and a noisy skip list would just train
- * operators to ignore diagnostics). The server passes null: its discovery
- * view (`GET /api/plugins`) lists every discovered plugin and per-run
- * binding is opt-in through `bindingsFor`.
+ * operators to ignore diagnostics). `serve` now passes the same filter with
+ * `{ selectedOnly: true }`: its discovery view (`GET /api/plugins`) still
+ * lists every discovered plugin, but that list comes from metadata-only
+ * filesystem scanning (`discoverCodePluginFiles`) and never from importing
+ * an unselected module.
  *
  * Each plugin's module is imported under `PLUGIN_IMPORT_TIMEOUT_MS` and its
  * `register(ctx)` is awaited under `PLUGIN_REGISTER_TIMEOUT_MS` (both
@@ -1429,14 +1463,13 @@ export interface ScopedTools {
  */
 export interface PluginManagerOptions {
   /**
-   * Strict opt-in loading for the CLI/TUI surfaces (owner decision for the
-   * CLI/TUI plugin-parity slice): only the plugins named by `settings` — the
-   * persisted selection + env overlay resolved by
+   * Strict opt-in loading (owner decision for the CLI/TUI plugin-parity
+   * slice, now also used by `serve`): only the plugins named by `settings` —
+   * the persisted selection + env overlay resolved by
    * `settings_store.ts::resolvePluginSelection` — are imported; code files
    * discovered in the plugins directory that the operator did not select are
-   * never read, imported or executed. The server leaves this off: its
-   * discovery view lists every discovered plugin, selected or not, and its
-   * per-run binding is already opt-in through `bindingsFor`.
+   * never imported or executed. Discovery views still list them from
+   * metadata-only filesystem scanning, so no code runs just to be visible.
    */
   selectedOnly?: boolean;
   /**
@@ -1484,9 +1517,10 @@ export interface PluginBindings {
  * The optional `settings` list supplies per-plugin options
  * (`{path, options}` entries; plain strings keep the historical shape) used
  * for the load-time registration; `bindingsFor` re-resolves them per run.
- * With `{ selectedOnly: true }` (CLI/TUI) the same list doubles as the strict
- * opt-in import filter: only the named code plugins are ever imported, so
- * unselected repository code is not executed.
+ * With `{ selectedOnly: true }` (CLI/TUI and `serve`) the same list doubles as
+ * the strict opt-in import filter: only the named code plugins are ever
+ * imported, so unselected repository code is not executed. `describe()` still
+ * lists unselected files from metadata-only discovery.
  *
  * The constructor stays synchronous and leaves the manager empty: ESM
  * `import()` is async, so the eager load Python does in `__init__` lives in
@@ -1508,6 +1542,12 @@ export class PluginManager {
    * same name wins the collision and the bundle is skipped with a diagnostic.
    */
   bundles = new Map<string, LoadedPluginBundle>();
+  /**
+   * Metadata-only view of every discovered code-plugin file (name -> path),
+   * refreshed on each reload. Unselected code is listed here but never
+   * imported, so `describe()` can keep the full discovery payload.
+   */
+  codePluginFiles = new Map<string, string>();
   private readonly selectedOnly: boolean;
   private readonly registerTimeoutMs: number;
   private readonly importTimeoutMs: number;
@@ -1566,6 +1606,10 @@ export class PluginManager {
     this.plugins = plugins;
     this.errors = errors;
     this.diagnostics = diagnostics;
+    // Filesystem/name metadata only: no import, no register(ctx). Strict
+    // opt-in loading can skip unselected modules without hiding them from
+    // the discovery view.
+    this.codePluginFiles = discoverCodePluginFiles(this.pluginsDir);
     this.bundles = new Map();
     for (const [name, bundle] of discovered.bundles) {
       if (this.plugins.has(name)) {
@@ -1594,7 +1638,9 @@ export class PluginManager {
    * `roles` is the historical shared view and stays byte-compatible with the
    * shipped API: a code plugin with at least one tool reports `["shared"]`, a
    * plugin that registered nothing reports `[]` — and a declarative bundle
-   * (which never registers tools) reports `[]` too.
+   * (which never registers tools) reports `[]` too. With strict opt-in
+   * loading, unselected code is listed from metadata only: same entry shape,
+   * empty description/roles/schema/options/tools/hooks/servers, no import.
    *
    * Additive `kind` discriminates the two plugin kinds (`"code"` | `"bundle"`)
    * and bundles carry their manifest `version` — old consumers ignore both.
@@ -1680,6 +1726,29 @@ export class PluginManager {
         toolsByScope,
         hooks,
         mcpServers,
+      });
+    }
+    // Strict opt-in leaves unselected code unimported. List it from the
+    // metadata-only scan so the discovery payload still shows every plugin;
+    // no schema/options/tools can be known without executing the module.
+    // A selected plugin that failed to load stays in `errors` only, as
+    // before, and an active bundle owns its name.
+    const failedNames = new Set(this.errors.map((entry) => entry.plugin));
+    for (const [name, file] of [...this.codePluginFiles.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      if (this.plugins.has(name) || this.bundles.has(name) || failedNames.has(name)) continue;
+      items.push({
+        name,
+        description: "",
+        roles: [],
+        kind: "code",
+        file,
+        configSchema: null,
+        options: {},
+        toolsByScope: { shared: [], senior: [], junior: [] },
+        hooks: [],
+        mcpServers: [],
       });
     }
     for (const name of [...this.bundles.keys()].sort()) {

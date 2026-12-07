@@ -42,6 +42,13 @@ const ENUM_CHECKS: Array<[string, string, readonly string[]]> = [
   ["delegation", "return", ["deliverable", "proposal"]],
 ];
 
+const ENVELOPE_FIELDS = ["v", "id", "seq", "ts", "from", "to", "kind", "payload"];
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+function isIsoUtc(value: unknown): boolean {
+  return typeof value === "string" && ISO_UTC_RE.test(value) && Number.isFinite(Date.parse(value));
+}
+
 const FENCE_RE = /```(?:json|JSON)?\s*([\s\S]*?)\s*```/;
 
 export interface Message {
@@ -65,6 +72,30 @@ export function nowIso(): string {
 }
 
 let idCounter = 0;
+const issuedIds = new Set<string>();
+
+function issueId(msgId?: string): string {
+  idCounter += 1;
+  let id = msgId ?? `msg-${idCounter.toString(16).padStart(8, "0")}`;
+  while (issuedIds.has(id)) {
+    idCounter += 1;
+    id = msgId === undefined
+      ? `msg-${idCounter.toString(16).padStart(8, "0")}`
+      : `${msgId}-${idCounter.toString(16)}`;
+  }
+  issuedIds.add(id);
+  return id;
+}
+
+/**
+ * Reserve ids that already exist outside this process's issuer (a session
+ * restored from disk) so newly generated ids can never collide with them.
+ */
+export function reserveMessageIds(ids: Iterable<string>): void {
+  for (const id of ids) {
+    if (typeof id === "string" && id.length > 0) issuedIds.add(id);
+  }
+}
 
 export function createMessage(
   seq: number | null,
@@ -81,7 +112,7 @@ export function createMessage(
       : { text: String(payload) };
   return {
     v: 1,
-    id: msgId ?? `msg-${Math.random().toString(16).slice(2, 10)}`,
+    id: issueId(msgId),
     seq: seq ?? 0,
     ts: nowIso(),
     from: fromRole,
@@ -98,8 +129,24 @@ export function validateMessage(msg: unknown): string[] {
   }
   const record = msg as Record<string, unknown>;
 
-  for (const field of ["id", "seq", "ts", "from", "to", "kind", "payload"]) {
+  for (const field of ENVELOPE_FIELDS) {
     if (!(field in record)) errors.push(`missing required field: ${field}`);
+  }
+  for (const key of Object.keys(record)) {
+    if (!ENVELOPE_FIELDS.includes(key)) errors.push(`envelope.${key} is not allowed`);
+  }
+
+  if ("id" in record && (typeof record.id !== "string" || record.id.length === 0)) {
+    errors.push(`invalid 'id': ${String(record.id)}`);
+  }
+  if ("v" in record && record.v !== 1) {
+    errors.push(`invalid 'v': ${String(record.v)}`);
+  }
+  if ("seq" in record && (!Number.isInteger(record.seq) || (record.seq as number) < 1)) {
+    errors.push(`invalid 'seq': ${String(record.seq)}`);
+  }
+  if ("ts" in record && !isIsoUtc(record.ts)) {
+    errors.push(`invalid 'ts': ${String(record.ts)}`);
   }
 
   if ("from" in record && !ROLES.includes(record.from as (typeof ROLES)[number])) {

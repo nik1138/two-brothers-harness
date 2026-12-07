@@ -77,6 +77,28 @@ test("restore_context rebuilds a validated context without duplicating lines", a
   }
 });
 
+test("restored session ids are reserved so a new id can never collide", () => {
+  const dir = tmpdir();
+  try {
+    const store = new SessionStore(path.join(dir, "s.jsonl"));
+    const ctx = new SharedContext(store);
+    const existing = ctx.makeAndAppend("user", "senior", "message", { text: "task" });
+
+    const restored = restoreContext(store);
+    assert.equal(restored.events.length, 1);
+
+    // A fresh process restarts its id counter at 1, so a restored id must be
+    // reserved; an explicit request for the same id is de-duplicated.
+    const next = createMessage(2, "senior", "user", "decision", { decision: "final" }, existing.id);
+    assert.notEqual(next.id, existing.id);
+    assert.ok(next.id.startsWith(`${existing.id}-`));
+    restored.append(next);
+    assert.equal(store.load().length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("resume continues the cooperation loop with dense seq numbering", async () => {
   const dir = tmpdir();
   try {

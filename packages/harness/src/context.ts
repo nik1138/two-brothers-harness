@@ -76,6 +76,9 @@ export class SharedContext {
     if (errors.length > 0) {
       throw new Error(`invalid message appended to context: ${errors.join("; ")}`);
     }
+    if (this.events.some((event) => event.id === next.id)) {
+      throw new Error(`duplicate message id appended to context: ${next.id}`);
+    }
     this.events.push(next);
     if (this.store !== null) this.store.append(next);
     return next;
