@@ -1,8 +1,10 @@
 ﻿# Release runbook — `@two-brothers/harness`
 
-How the package ships to npm. **Status: as of 2026-12-06, 0.1.0 is prepared
-on `main` (code commit `8b54413`, with release docs/workflow updates on top)
-and awaits the owner's push plus a `v0.1.0` tag or `workflow_dispatch` run;
+How the package ships to npm. **Status: as of 2026-12-07, 0.1.0 is prepared
+on `main` at release-candidate code `10a91d1` (a docs commit sits on top and
+changes no tested code), with the full Windows rehearsal, the browser matrix
+and a WSL Linux pass recorded as PASS (see the gate evidence below). It
+awaits the owner's push plus a `v0.1.0` tag or `workflow_dispatch` run;
 0.0.2 remains the
 published release on `latest` and `next` — tag `v0.0.2` at `354df89`,
 published to `next` and promoted to `latest` on 2026-11-18.** The publish
@@ -43,8 +45,9 @@ workaround to their web-build stages only).
    captured output tail and exit 1: clean tree → candidate build +
    `npm run check` → `scripts/smoke-test.ps1` (`SMOKE TEST: PASS`) →
    `node scripts/tarball-smoke.mjs` (`TARBALL SMOKE: PASS (7/7)`) and
-   `npm run pack:check` → `scripts/e2e-test.ps1` (39 PASS / 0 FAIL / 1 SKIP;
-   needs system Edge, not run in CI) → final clean-tree check.
+   `npm run pack:check` → `scripts/e2e-test.ps1` (0 failures; the opt-in
+   `real` scenario skips; needs system Edge, not run in CI) → final
+   clean-tree check.
 
    Fast iterations: `-SkipBrowser` (skip the system-Edge pass) and
    `-SkipTarball` (skip tarball smoke + pack:check); a release candidate
@@ -58,46 +61,32 @@ workaround to their web-build stages only).
    lane must report its command, count and PASS; one FAIL blocks publishing.
    The rehearsal above is the single-machine counterpart, not a replacement.
 
-   Latest recorded gate evidence — **0.1.0 release prep, as of 2026-12-07:
-   the hardened working tree on `465ae0a` (uncommitted hardening on top of
-   `8b54413`; HEAD is still `465ae0a`, so the hardening is not committed)**
-   (Windows, gate PATH Node v24.13.0/npm 11.21.2; default PATH
-   Node v22.23.4/npm 10.9.9). **Final verification on the hardened tree:**
-   `npm run typecheck` clean (exit 0); full package suite `npm test`
-   **3 493 total / 3 479 pass / 0 fail / 0 cancelled / 14 skipped** (exit 0,
-   log `.tmp/final-full.log`); reference `node tests/run-all.ts` **37 total /
-   37 pass / 0 fail / 0 skipped**; web `npm test` **947/947** plus a successful
-   `npm run build`. Separately, the one-command rehearsal reached **steps 1-3
-   PASS** only — clean tree, build + pinned/runtime dependency checks, and an
-   offline smoke covering package typecheck/build, the package suite,
-   hermetic CLI E2E sources, faults, dist selftest, protocol reference
-   selftest/tests, and web **947/947** + build. It **stopped at step 4**:
-   this WorkBuddy sandbox's safe-delete shim rejected `npm pack`'s
-   `rmSync('dist', {recursive:true})` with
-   `SAFE_DELETE_BULK_CONFIRM_REQUIRED` (727 files, threshold 50); steps 5-7
-   were not reached, so **no full-rehearsal PASS is recorded**. The counts
-   below in this paragraph are **HISTORICAL and valid for `8b54413` only**.
-   Standalone gates on `8b54413`: tarball smoke **PASS 7/7** and
-   `npm run pack:check` exit 0 (`publint` "All good!", `attw` ESM/bundler
-   green). Independent CLI lane on `8b54413`: `node e2e/cli.ts` **20/20**,
-   `node e2e/cli.ts --dist` **20/20**, `node e2e/faults.ts` **7/7**,
-   `node dist/selftest.js` PASS, and `npm run test:spawn` **3471 total /
-   3457 pass / 0 fail / 14 skipped**. Independent browser matrix is
-   **ENVIRONMENT-BLOCKED**: 100 total /
-   50 pass / 49 fail / 1 expected `real` SKIP — 48 failures were the
-   sandbox safe-delete guard on `.e2e-tmp` cleanup and 1 a transient
-   server-readiness failure; no product assertion failures were observed,
-   and an isolated `TWO_BROTHERS_E2E_ONLY=stop` rerun passed **2/2** (`stop`,
-   `stop-switch-leak`). Linux/WSL is **BLOCKED**: `wsl.exe` is denied by the
-   sandbox security policy, so no Linux suite ran for either tree; older WSL
-   evidence in `docs/distribution-readiness.md` does not cover it. Metadata
-   audit: package version 0.1.0 consistent across lockfiles, `[0.1.0]`
-   CHANGELOG present, README/quickstart correctly still say 0.0.2 until
-   publish, tags only `v0.0.1`/`v0.0.2`, npm registry `latest` and `next`
-   both 0.0.2, no `v0.1.0` tag. At publish time, verify
+   Latest recorded gate evidence — **0.1.0 release prep, release-candidate
+   code `10a91d1` (docs commit on top changes no tested code), 2026-12-07** (Windows, gate PATH Node v24.13.0/npm 11.21.2;
+   default PATH Node v22.23.4/npm 10.9.9). **Final verification on the
+   committed tree:** `npm run typecheck` clean (exit 0); full package suite
+   `npm test` **3 494 total / 3 480 pass / 0 fail / 0 cancelled / 14 skipped**
+   (exit 0); reference `node tests/run-all.ts` **37 total / 37 pass / 0 fail /
+   0 skipped**; web `npm test` **947/947** plus a successful `npm run build`;
+   hermetic CLI E2E **20/20** on sources and **20/20** against `dist`;
+   `node e2e/faults.ts` **7/7**; `node dist/selftest.js` PASS; tarball smoke
+   **PASS 7/7**; `npm run pack:check` exit 0 (`publint` "All good!", `attw`
+   ESM/bundler green). The one-command rehearsal is **PASS (7/7)** in 691.4 s,
+   including the browser matrix (**0 failures**; the opt-in `real` scenario
+   skipped) and a final clean-tree check. A WSL Linux pass on Ubuntu-24.04
+   (Node v24.16.0) ran typecheck clean and the full package suite:
+   **3 494 total / 3 489 pass / 0 fail / 5 skipped** (Windows-only cases
+   skip). That pass caught one Linux-only settings race (a preserve-write
+   materialized the default acceptance timeout); it is fixed in `10a91d1`
+   and the suite is green on both platforms. The independent subagent
+   sign-off required by step 3 above has not been recorded separately: these
+   runs were executed in one agent session. Metadata audit: package version
+   0.1.0 consistent across lockfiles, `[0.1.0]` CHANGELOG present,
+   README/quickstart correctly still say 0.0.2 until publish, tags only
+   `v0.0.1`/`v0.0.2`, npm registry `latest` and `next` both 0.0.2, no
+   `v0.1.0` tag. At publish time, verify
    `git rev-list --count origin/main..HEAD` and push all local commits before
-   publishing. The full rehearsal must be re-run outside this sandbox
-   before publishing.
+   publishing.
 
    Deferred requirements (not release gates): multi-question clarification is
    `docs/design-review.md` limitation #4; unproven real-model cooperation value
@@ -152,22 +141,24 @@ workaround to their web-build stages only).
 
 ## Publishing 0.1.0 (current release)
 
-Prepared 2026-12-06 at `8b54413`; the owner runs the publish. The version,
-CHANGELOG and lockfiles are already cut in the final release-candidate commit.
+Prepared 2026-12-07; release-candidate code is `10a91d1` (docs commit on
+top). The owner runs the publish. The version,
+CHANGELOG and lockfiles are already cut in the final release-candidate commits.
 
 1. Confirm `packages/harness/package.json` is `0.1.0`, the tree is clean
-   (`git status --short` empty) and `git log -1 --oneline` is the final
-   release-candidate commit. Gate evidence below includes `8b54413` plus the
-   hardened working tree on `465ae0a`; the hardening fixes are uncommitted, so
-   commit them before publishing. `main` is ahead of `origin/main`, so a push
-   is required first; no `v0.1.0` tag exists yet.
-2. Run the full rehearsal on that commit:
+   (`git status --short` empty; `.workbuddy/` is locally excluded, not
+   tracked) and `git log -1 --oneline` is the final release-candidate commit
+   (`10a91d1` at the time of writing). `main` is ahead of `origin/main`, so a
+   push is required first; no `v0.1.0` tag exists yet.
+2. The full rehearsal, browser matrix and WSL pass are recorded as PASS on
+   `10a91d1` (see the gate evidence in step 3 above). Step 3's independent
+   subagent sign-off is still an owner step. Re-run the rehearsal after any
+   further commit:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-rehearsal.ps1`
    (or its steps individually: `scripts/smoke-test.ps1`,
    `node scripts/tarball-smoke.mjs`, `npm run pack:check`,
-   `scripts/e2e-test.ps1`), plus the independent subagent E2E lanes and the
-   WSL Linux pass from step 3 above.
-3. Publish: after the `8b54413` push to `main` in step 1, either
+   `scripts/e2e-test.ps1`), plus the WSL Linux pass.
+3. Publish: after the push to `main` in step 1, either
    `git tag v0.1.0 && git push origin v0.1.0` or Actions → publish → Run
    workflow. Both triggers run the same gate and publish to the `next`
    dist-tag.

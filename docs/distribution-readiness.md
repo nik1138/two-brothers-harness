@@ -45,11 +45,12 @@ operator-controlled data policy, not automatic injection prevention.
 **HISTORICAL (2026-11-29):** `1dd28f4` was the validation candidate for the
 pre-distribution program described below, with mandatory executable acceptance
 for workspace-bound work; the `85a6e2f` full-gate evidence is older still. For
-current 0.1.0 release evidence see `docs/release.md` (hardened working tree on
-`465ae0a`, uncommitted hardening on top of `8b54413`, as of 2026-12-07; package
-suite 3 493 total / 3 479 pass / 0 fail / 14 skipped, web 947/947, CLI E2E
-20/20; the sandbox-blocked full rehearsal and browser matrix are not recorded
-as passed). The engineering portion of the
+current 0.1.0 release evidence see `docs/release.md` (release-candidate code
+`10a91d1`, docs commit on top, 2026-12-07; Windows rehearsal PASS 7/7
+including the browser matrix, package
+suite 3 494 total / 3 480 pass / 0 fail / 14 skipped, web 947/947, CLI E2E
+20/20, WSL Ubuntu-24.04 3 494 total / 3 489 pass / 0 fail / 5 skipped). The
+engineering portion of the
 pre-distribution program is complete. The overall objective remains open at P0
 because real-model marginal cooperation value is still unproven. There
 are no release side effects: nothing is pushed, tagged or published.
@@ -84,11 +85,11 @@ are no release side effects: nothing is pushed, tagged or published.
   justified by the current integration and real-model evidence.
 
 **HISTORICAL final candidate gate (`1dd28f4`):** superseded for current 0.1.0
-code by the hardened working tree on `465ae0a` (uncommitted hardening on top of
-`8b54413`); see `docs/release.md` for current evidence (package suite
-3 493 total / 3 479 pass / 0 fail / 14 skipped, web 947/947, CLI E2E 20/20;
-the sandbox-blocked full rehearsal and browser matrix are not recorded as
-passed). Do not read the counts below as current.
+code by `10a91d1`; see `docs/release.md` for current evidence (Windows
+rehearsal PASS 7/7 including the browser matrix, package suite 3 494 total /
+3 480 pass / 0 fail / 14 skipped, web 947/947, CLI E2E 20/20, WSL Ubuntu-24.04
+3 494 total / 3 489 pass / 0 fail / 5 skipped). Do not read the counts below as
+current.
 
 - Windows release rehearsal: 7/7 steps passed in 603.9 s; the detached worktree
   was clean before and after.
