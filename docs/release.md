@@ -1,7 +1,7 @@
 ﻿# Release runbook — `@two-brothers/harness`
 
 How the package ships to npm. **Status: as of 2026-12-07, 0.1.0 is prepared
-on `main` at release-candidate code `10a91d1` (a docs commit sits on top and
+on `main` at release-candidate code `3ce7c20` (a docs commit sits on top and
 changes no tested code), with the full Windows rehearsal, the browser matrix
 and a WSL Linux pass recorded as PASS (see the gate evidence below). It
 awaits the owner's push plus a `v0.1.0` tag or `workflow_dispatch` run;
@@ -62,7 +62,7 @@ workaround to their web-build stages only).
    The rehearsal above is the single-machine counterpart, not a replacement.
 
    Latest recorded gate evidence — **0.1.0 release prep, release-candidate
-   code `10a91d1` (docs commit on top changes no tested code), 2026-12-07** (Windows, gate PATH Node v24.13.0/npm 11.21.2;
+   code `3ce7c20` (docs commit on top changes no tested code), 2026-12-07** (Windows, gate PATH Node v24.13.0/npm 11.21.2;
    default PATH Node v22.23.4/npm 10.9.9). **Final verification on the
    committed tree:** `npm run typecheck` clean (exit 0); full package suite
    `npm test` **3 494 total / 3 480 pass / 0 fail / 0 cancelled / 14 skipped**
@@ -71,7 +71,9 @@ workaround to their web-build stages only).
    hermetic CLI E2E **20/20** on sources and **20/20** against `dist`;
    `node e2e/faults.ts` **7/7**; `node dist/selftest.js` PASS; tarball smoke
    **PASS 7/7**; `npm run pack:check` exit 0 (`publint` "All good!", `attw`
-   ESM/bundler green). The one-command rehearsal is **PASS (7/7)** in 691.4 s,
+   ESM/bundler green). The MCP runtime dependency is
+   `@earendil-works/pi-mcp@1.8.0` (cross-spawn 7.1.2; `npm audit --omit=dev`
+   reports 0 vulnerabilities). The one-command rehearsal is **PASS (7/7)** in 680.7 s,
    including the browser matrix (**0 failures**; the opt-in `real` scenario
    skipped) and a final clean-tree check. A WSL Linux pass on Ubuntu-24.04
    (Node v24.16.0) ran typecheck clean and the full package suite:
@@ -141,17 +143,17 @@ workaround to their web-build stages only).
 
 ## Publishing 0.1.0 (current release)
 
-Prepared 2026-12-07; release-candidate code is `10a91d1` (docs commit on
+Prepared 2026-12-07; release-candidate code is `3ce7c20` (docs commit on
 top). The owner runs the publish. The version,
 CHANGELOG and lockfiles are already cut in the final release-candidate commits.
 
 1. Confirm `packages/harness/package.json` is `0.1.0`, the tree is clean
    (`git status --short` empty; `.workbuddy/` is locally excluded, not
    tracked) and `git log -1 --oneline` is the final release-candidate commit
-   (`10a91d1` at the time of writing). `main` is ahead of `origin/main`, so a
+   (`3ce7c20` at the time of writing). `main` is ahead of `origin/main`, so a
    push is required first; no `v0.1.0` tag exists yet.
 2. The full rehearsal, browser matrix and WSL pass are recorded as PASS on
-   `10a91d1` (see the gate evidence in step 3 above). Step 3's independent
+   `3ce7c20` (see the gate evidence in step 3 above). Step 3's independent
    subagent sign-off is still an owner step. Re-run the rehearsal after any
    further commit:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release-rehearsal.ps1`

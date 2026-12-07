@@ -46,7 +46,7 @@ operator-controlled data policy, not automatic injection prevention.
 pre-distribution program described below, with mandatory executable acceptance
 for workspace-bound work; the `85a6e2f` full-gate evidence is older still. For
 current 0.1.0 release evidence see `docs/release.md` (release-candidate code
-`10a91d1`, docs commit on top, 2026-12-07; Windows rehearsal PASS 7/7
+`3ce7c20`, docs commit on top, 2026-12-07; Windows rehearsal PASS 7/7
 including the browser matrix, package
 suite 3 494 total / 3 480 pass / 0 fail / 14 skipped, web 947/947, CLI E2E
 20/20, WSL Ubuntu-24.04 3 494 total / 3 489 pass / 0 fail / 5 skipped). The
@@ -85,7 +85,7 @@ are no release side effects: nothing is pushed, tagged or published.
   justified by the current integration and real-model evidence.
 
 **HISTORICAL final candidate gate (`1dd28f4`):** superseded for current 0.1.0
-code by `10a91d1`; see `docs/release.md` for current evidence (Windows
+code by `3ce7c20`; see `docs/release.md` for current evidence (Windows
 rehearsal PASS 7/7 including the browser matrix, package suite 3 494 total /
 3 480 pass / 0 fail / 14 skipped, web 947/947, CLI E2E 20/20, WSL Ubuntu-24.04
 3 494 total / 3 489 pass / 0 fail / 5 skipped). Do not read the counts below as

@@ -44,7 +44,7 @@ whole product gate — run the package gates below for that. **HISTORICAL:**
 the `9f353c4` run (smoke gate PASS, package suite 2 488 tests: 2 480 pass,
 0 fail, 8 skips; fault injection 7/7; hermetic server suites 4/4) is older
 evidence, not the current release gate. For current 0.1.0 release evidence
-see `docs/release.md`: release-candidate code `10a91d1` (docs on top change
+see `docs/release.md`: release-candidate code `3ce7c20` (docs on top change
 no tested code), as of 2026-12-07, package suite
 3 494 total / 3 480 pass / 0 fail / 14 skipped, web 947/947, CLI E2E 20/20,
 Windows rehearsal PASS 7/7 (browser matrix included), WSL Ubuntu-24.04
@@ -184,7 +184,7 @@ passes when `TEMP`/`TMP` points inside the checkout (the documented Windows
 Vite workaround).
 
 For current 0.1.0 release evidence see `docs/release.md`: release-candidate
-code `10a91d1` (docs on top change no tested code), as of 2026-12-07,
+code `3ce7c20` (docs on top change no tested code), as of 2026-12-07,
 package suite **3 494 total / 3 480 pass / 0
 fail / 14 skipped**, web **947/947**, CLI E2E **20/20** (sources and
 `--dist`), Windows rehearsal **PASS 7/7** (browser matrix included), WSL
